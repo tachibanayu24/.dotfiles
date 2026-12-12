@@ -10,7 +10,32 @@
     // Ghostty の分割線と同じ青（Tokyo Night）
     "accentColor": "#7aa2f7",
     "sendAnonymousTelemetry": false,
-    "warnBeforeClosingTab": true
+    "warnBeforeClosingTab": true,
+    // タブが 1 枚のペインではタブバーを描かない
+    "tabBarVisibility": "multiple-tabs",
+    // ワークスペースのタイトルバーを消し、操作をサイドバーに寄せる
+    "minimalMode": true
+  },
+  "sidebar": {
+    // 1 ワークスペース 1 行で、状態を色付きアイコンで出す
+    "compactAgentStatus": true,
+    // 選択中のワークスペースの見せ方（leftRail, solidFill, rail, border, wash, lift, typography, washRail, blueWashColorRail）
+    "activeTabIndicatorStyle": "wash",
+    "pathLastSegmentOnly": true,
+    // 右サイドバー（Dock）の最大幅。agent view が折り返さない幅にする
+    "rightMaxWidth": 560
+  },
+  // ワークスペースの色を Tokyo Night に揃える
+  "workspaceColors": {
+    "colors": {
+      "Blue": "#7aa2f7",
+      "Purple": "#bb9af7",
+      "Cyan": "#7dcfff",
+      "Green": "#9ece6a",
+      "Yellow": "#e0af68",
+      "Red": "#f7768e",
+      "Gray": "#414868"
+    }
   },
   "terminal": {
     "copyOnSelect": false
