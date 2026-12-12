@@ -13,9 +13,10 @@
     "warnBeforeClosingTab": true,
     // タブが 1 枚のペインではタブバーを描かない
     "tabBarVisibility": "multiple-tabs",
-    // タイトルバーを残す。消す設定（true）にすると、いちばん上のペインのタブバーがタイトルバーを兼ねるので、
-    // 上の tabBarVisibility が効かず、分割するたびに各ペインにタブバーが出る
-    "minimalMode": false
+    // ワークスペースのタイトルバーを消し、操作をサイドバーに寄せる。
+    // いちばん上のペインのタブバーがタイトルバーを兼ねるので、上の tabBarVisibility は効かず、
+    // 分割するたびに各ペインにタブバーが出る。タイトルバーだけを消す設定は cmux に要望が出ている（manaflow-ai/cmux#13679）
+    "minimalMode": true
   },
   "sidebar": {
     // 1 ワークスペース 1 行で、状態を色付きアイコンで出す
