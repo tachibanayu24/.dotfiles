@@ -110,6 +110,67 @@ os.environ["GH_FAIL"] = "1"
 assert counts() is None, "検索の一部が失敗したのに値を返した"
 PY
 
+echo "== サイドバーのエージェント状態 =="
+cat > "$STUB/agent-board" <<'BOARD'
+#!/bin/sh
+[ "$*" = "--states" ] || exit 1
+case "$RESULT" in
+    ok) echo '[{"phase":"busy","workspaceId":"w","surfaceId":"s","sinceEpoch":10,"lastActivityAt":12}]' ;;
+    empty) echo '[]' ;;
+    broken) echo '[null]' ;;
+    timeout) exec /usr/bin/python3 -c 'import time; time.sleep(3); print("[]")' ;;
+    *) exit 1 ;;
+esac
+BOARD
+chmod +x "$STUB/agent-board"
+HOME="$TMP" PATH="$STUB:$SAFE_PATH" /usr/bin/python3 - <<'PY'
+import json
+import os
+import runpy
+from pathlib import Path
+from unittest.mock import patch
+
+main = runpy.run_path("cmux/sidebar-feed.py")["main"]
+feed = main.__globals__
+notes = []
+original_sh = feed["sh"]
+
+def sh(*cmd, **kwargs):
+    if cmd[0] == feed["CMUX"]:
+        assert "--description" in cmd
+        notes.append(json.loads(cmd[-1].removeprefix("@sys ")))
+        return "ok"
+    if cmd[0] == "sysctl":
+        return "1"
+    return original_sh(*cmd, **kwargs)
+
+def collect(result):
+    os.environ["RESULT"] = result
+    with patch.dict(feed, sh=sh, cmux_pid=lambda: 1, take_lock=lambda host: True,
+                    carrier=lambda: (True, "anchor"), alive=lambda host: not notes, counters=lambda: None,
+                    battery=lambda: None, cpu=lambda cores: None, memory=lambda total: None), \
+         patch("threading.Thread.start"), patch("time.sleep"):
+        main()
+    return notes.pop()
+
+assert collect("ok").get("agents") == [
+    {"phase":"busy", "workspaceId":"w", "surfaceId":"s", "sinceEpoch":10, "lastActivityAt":12}
+], "agent-board の結果が説明文に載らない"
+stub = Path(os.environ["PATH"].split(":")[0]) / "agent-board"
+local = Path.home() / ".local/bin/agent-board"
+local.parent.mkdir(parents=True)
+stub.rename(local)
+assert collect("empty").get("agents") == [], "空の一覧を載せない"
+for result in ("fail", "broken", "timeout"):
+    assert "agents" not in collect(result), result
+local.unlink()
+assert "agents" not in collect("absent"), "未導入でも一覧を載せている"
+PY
+
+if command -v node >/dev/null 2>&1; then
+    node scripts/test-fleet.js
+fi
+
 echo "== 誤操作防止 =="
 zsh -f scripts/test-guards.zsh .zshrc
 

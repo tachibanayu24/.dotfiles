@@ -33,10 +33,10 @@ LOCK = os.path.expanduser("~/.cache/cmux-sidebar-feed.lock")
 CMUX = shutil.which("cmux") or "/Applications/cmux.app/Contents/Resources/bin/cmux"
 
 
-def sh(*cmd):
+def sh(*cmd, timeout=10):
     try:
-        done = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
         return ""
     return done.stdout if done.returncode == 0 else ""
 
@@ -78,6 +78,25 @@ def counters():
         if len(fields) >= 10 and fields[2].startswith("<Link"):
             return route.group(1), int(fields[6]), int(fields[9])
     return None
+
+
+def agent_states():
+    path = os.pathsep.join((os.path.expanduser("~/.local/bin"), os.environ.get("PATH", "")))
+    board = shutil.which("agent-board", path=path)
+    if not board:
+        return None
+    try:
+        rows = json.loads(sh(board, "--states", timeout=1))
+    except ValueError:
+        return None
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("phase"), str):
+            return None
+        if any(key not in row or not isinstance(row[key], (str, type(None))) for key in ("workspaceId", "surfaceId")):
+            return None
+    return rows
 
 
 def github_counts():
@@ -227,7 +246,12 @@ def main():
                 return
         if not target:
             continue  # グループが無いか、どのアンカーにも人が書いた説明文がある
-        note = MARK + json.dumps({"at": int(at), "bat": battery(), "cpu": cpu(cores), "mem": memory(total), "net": net, "github": github.latest()}, separators=(",", ":"))
+        payload = {"at": int(at), "bat": battery(), "cpu": cpu(cores), "mem": memory(total),
+                   "net": net, "github": github.latest()}
+        agents = agent_states()
+        if agents is not None:
+            payload["agents"] = agents
+        note = MARK + json.dumps(payload, separators=(",", ":"))
         if not sh(CMUX, "workspace-action", "--workspace", target, "--action", "set-description", "--description", note):
             target = None  # 書き先が消えた。次の周期で探し直す
 

@@ -70,10 +70,53 @@ const list = (v) => (Array.isArray(v) ? v : []);
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const now = () => Math.floor(num(data.clock()?.epoch) ?? 0); // 1 秒ごとに進む
 
+const SYS_MARK = "@sys ";
+const SYS_STALE = 30; // これより古い数字は出さない（秒）
+const sysData = computed(() => {
+  let latest = null;
+  for (const w of list(data.workspaces())) {
+    const note = String(w.description || "");
+    if (!note.startsWith(SYS_MARK)) continue;
+    try {
+      const parsed = JSON.parse(note.slice(SYS_MARK.length));
+      if (!latest || num(parsed.at) > latest.at) latest = parsed;
+    } catch (e) { /* 書きかけは読み飛ばす */ }
+  }
+  return latest && now() - latest.at < SYS_STALE ? latest : null;
+});
+
+// cmux の w.id は UUID.uuidString。CLI や環境変数から来る UUID とは大小文字をそろえて引く。
+const boardAgents = computed(() => {
+  const sys = sysData();
+  if (!Array.isArray(sys?.agents) || num(sys.at) === null) return null;
+  const age = now() - sys.at;
+  if (age < 0 || age > 20) return null;
+  const visible = new Set(list(data.workspaces()).map((w) => w.id.toLowerCase()));
+  const groups = new Map();
+  for (const row of sys.agents) {
+    const id = row.workspaceId?.toLowerCase();
+    // 行のないセッション（別ウィンドウやバックグラウンド）も計器には数える。
+    const key = visible.has(id) ? id : null;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({
+      status: ({ busy: "working", waiting: "needs_input" })[row.phase] ?? row.phase,
+      sinceEpoch: row.sinceEpoch, lastActivityAt: row.lastActivityAt, surfaceId: row.surfaceId,
+    });
+  }
+  return groups;
+});
+
+function agentsOf(w) {
+  const native = list(w?.agents);
+  const board = boardAgents();
+  if (!board || !w) return native;
+  return [...(board.get(w.id.toLowerCase()) ?? []), ...native.filter((a) => a.kind !== "claude")];
+}
+
 // いちばん手が要る状態のエージェントを 1 つ返す
 function lead(w) {
   let best = null;
-  for (const a of list(w?.agents)) {
+  for (const a of agentsOf(w)) {
     if (!STATE[a.status]) continue;
     if (!best || RANK[a.status] > RANK[best.status]) best = a;
   }
@@ -110,7 +153,7 @@ function sample(workspaces, t) {
   const live = new Set(workspaces.map((w) => w.id));
   for (const id of Array.from(history.keys())) if (!live.has(id)) history.delete(id);
   for (const w of workspaces) {
-    const agents = list(w.agents);
+    const agents = agentsOf(w);
     let h = history.get(w.id);
     if (!h) {
       h = new Map();
@@ -205,18 +248,17 @@ const fleet = computed(() => {
   let cap = 0;
   let lastStop = null;
   let firstStart = null;
-  for (const w of list(data.workspaces())) {
-    for (const a of list(w.agents)) {
-      if (a.status === "ended") continue;
-      cap += 1;
-      if (a.status === "working") {
-        run += 1;
-        const since = num(a.sinceEpoch);
-        if (since !== null) firstStart = firstStart === null ? since : Math.min(firstStart, since);
-      } else {
-        const at = num(a.lastActivityAt);
-        if (at !== null) lastStop = lastStop === null ? at : Math.max(lastStop, at);
-      }
+  const agents = list(data.workspaces()).flatMap(agentsOf);
+  for (const a of [...agents, ...(boardAgents()?.get(null) ?? [])]) {
+    if (a.status === "ended") continue;
+    cap += 1;
+    if (a.status === "working") {
+      run += 1;
+      const since = num(a.sinceEpoch);
+      if (since !== null) firstStart = firstStart === null ? since : Math.min(firstStart, since);
+    } else {
+      const at = num(a.lastActivityAt);
+      if (at !== null) lastStop = lastStop === null ? at : Math.max(lastStop, at);
     }
   }
   if (t > 0 && t !== fleetSampled) {
@@ -302,21 +344,7 @@ const readout = (label, value, color) =>
 // --- 機械の状態 -------------------------------------------------------------------
 // バッテリー、CPU、メモリ、通信量。サイドバーは自分では調べられないので、外の常駐（cmux/sidebar-feed.py）が
 // 5 秒おきに、グループのアンカーの説明文へ `@sys {JSON}` を書く。ここではそれを読んで描く
-const SYS_MARK = "@sys ";
-const SYS_STALE = 30; // これより古い数字は出さない（秒）
 const SYS_CELLS = 8;
-const sysData = computed(() => {
-  let latest = null;
-  for (const w of list(data.workspaces())) {
-    const note = String(w.description || "");
-    if (!note.startsWith(SYS_MARK)) continue;
-    try {
-      const parsed = JSON.parse(note.slice(SYS_MARK.length));
-      if (!latest || num(parsed.at) > latest.at) latest = parsed;
-    } catch (e) { /* 書きかけは読み飛ばす */ }
-  }
-  return latest && now() - latest.at < SYS_STALE ? latest : null;
-});
 // 使うほど危ないもの（CPU、メモリ）の色
 const loadColor = (pct) => (pct >= 90 ? "#f7768e" : pct >= 70 ? "#e0af68" : "#7aa2f7");
 // 減るほど危ないもの（バッテリー）の色
@@ -352,18 +380,24 @@ function meter(label, read, colorOf) {
 }
 
 function githubRow(github) {
-  const count = (label, key, ...extra) => HStack({ spacing: 4 }, [
-    sysLabel(label),
+  // 機械の計器とは意味が違うので、名前の代わりにアイコンで出す
+  const item = (icon, key, ...extra) => HStack({ spacing: 4 }, [
+    Image(icon).font(9).weight("semibold").color(SUBTEXT),
     sysValue(() => String(github()?.[key] ?? 0), () => (github()?.[key] ? TEXT : FAINT)),
     ...extra,
   ]);
-  return HStack({ spacing: 4 }, [
-    count("REV", "rev"),
+  // CI が落ちている PR があるときだけ、赤で数を添える
+  const failed = ForEach({ items: () => (github()?.failed ? [github().failed] : []), key: () => "failed" }, (n) =>
+    HStack({ spacing: 3 }, [
+      Image("xmark.circle.fill").font(9).color("#f7768e"),
+      sysValue(() => String(n()), "#f7768e"),
+    ]));
+  return HStack({ spacing: 14 }, [
+    item("eye", "rev"),
+    item("arrow.triangle.pull", "pr", failed),
+    item("smallcircle.filled.circle", "iss"),
     Spacer({ minLength: 0 }),
-    count("PR", "pr", sysValue(() => (github()?.failed ? "×" + github().failed : ""), "#f7768e")),
-    Spacer({ minLength: 0 }),
-    count("ISS", "iss"),
-  ]);
+  ]).paddingTop(4);
 }
 
 function sysPanel() {
@@ -822,7 +856,7 @@ function workspaceMenu(w) {
 
 // 返事を待っているエージェントのペインへ移る
 function focusWaiting(w) {
-  const agent = list(w?.agents).find((a) => a.status === "needs_input");
+  const agent = agentsOf(w).find((a) => a.status === "needs_input");
   if (!w) return;
   if (agent?.surfaceId) cmux("surface.focus", { surface_id: agent.surfaceId, workspace_id: w.id });
   else selectWorkspace(w.id);
