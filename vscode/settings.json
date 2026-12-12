@@ -173,7 +173,7 @@
   /**
    * Extensions
    */
-  "extensions.autoUpdate": true,
+  "extensions.autoUpdate": "on",
   "vsicons.dontShowNewVersionMessage": true,
   "redhat.telemetry.enabled": true,
   "prisma.showPrismaDataPlatformNotification": false,
