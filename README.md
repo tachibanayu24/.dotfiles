@@ -81,6 +81,8 @@ Claude Code は、`/config` やモデルの切り替え、プラグインの有�
 
 `cmux/cmux.json` には cmux だけの設定を、`cmux/dock.json` には右側に常駐させる端末を書く。ドックには `claude agents`（バックグラウンドで動いているセッションの一覧）を置いてある。`agent-board` というコマンドが入っている機械では、代わりにそれを開く。その下には、`agent-usage`（契約ごとの利用枠）が入っていればそれを、無ければ素の端末を置く。利用枠の数字は、Claude Code のステータスライン（`claude/statusline.sh`）が `~/.cache/agent-usage/` に書く。ドックの定義が効くのは初めて開くときだけで、その後は前回の配置が復元される。
 
+`cmux/sidebars/fleet.js` は、左のサイドバーを差し替える自作の一覧。上に稼働計（動いているエージェントの数を針で指す）、下にワークスペースをグループごとに並べる。リンクを張っただけでは切り替わらないので、使うときは `cmux sidebar select fleet` を実行する。
+
 Ghostty も入れてある。Ctrl+` のクイックターミナルは cmux に無いので、使うときは Ghostty を起動しておく。
 
 ## この機械だけの設定

@@ -256,6 +256,8 @@ if [ "$HEADLESS" -eq 0 ]; then
     # cmux は端末の見た目とキーを ghostty/config から読む。ここで張るのは cmux だけの設定
     link "$DOTPATH/cmux/cmux.json" "$HOME/.config/cmux/cmux.json"
     link "$DOTPATH/cmux/dock.json" "$HOME/.config/cmux/dock.json"
+    # 左のサイドバー。張っただけでは切り替わらない。使うときは cmux sidebar select fleet
+    link "$DOTPATH/cmux/sidebars/fleet.js" "$HOME/.config/cmux/sidebars/fleet.js"
     link "$DOTPATH/karabiner/karabiner.json" "$HOME/.config/karabiner/karabiner.json"
 
     VSCODE_USER_DIR="$HOME/Library/Application Support/Code/User"

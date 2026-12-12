@@ -1,0 +1,959 @@
+// fleet: ワークスペースの一覧。右の Dock に置いた状況ボード（agent-board）と同じ調子で描く。
+// cmux 同梱の workspaces テンプレートが土台で、グループ、ドラッグでの並べ替え、
+// 右クリックのメニューはそのまま使っている。変えたのは見た目（下の「見た目」の節と各行）。
+//
+//   - 上に、時計と稼働計。針は、いま動いているエージェントの数を指す。横に、いまの状態が続いている時間、
+//     直近 30 分の稼働率と最高値
+//   - 行の塗りはワークスペースの色。選択中は明るくなる
+//   - 状態は題の左の点の色だけで出す（緑: 実行中、紫: 手番終了、黄: 返事待ち）。
+//     経過時間や使用率などセッションの中身は右のボードが受け持ち、ここには重ねない
+//   - 2 行目は場所の情報。ブランチ（変更があれば印）、プルリクエストの番号、ポート、直近 3 分の稼働のグラフ
+//   - 返事待ちのときだけ、札を出して行の縁ごと明滅させる
+//
+// 動きは 1 秒刻み（サイドバーが使える時計が 1 秒ごと）。回したりはせず、
+// 進む時計と伸びるグラフで「動いている」を表す。
+//
+// 試す:     cmux sidebar open fleet
+// 使う:     cmux sidebar select fleet
+// 元に戻す: サイドバーの開閉ボタンを右クリックして選び直す
+
+// --- 見た目 ----------------------------------------------------------------------
+// Tokyo Night。端末（ghostty/config）と同じ色
+const BG = "#1a1b26";
+const TEXT = "#c0caf5";
+const SUBTEXT = "#a9b1d6";
+const FAINT = "#7982a9";
+const GHOST = "#3b4261";
+const NEUTRAL = "#414868"; // 色を付けていないワークスペースの選択色
+// 状態ごとの色。右のボードと同じにしてある
+const STATE = {
+  needs_input: { color: "#e0af68" },
+  working: { color: "#9ece6a" },
+  idle: { color: "#bb9af7" },
+  ended: { color: "#565f89" },
+};
+const RANK = { needs_input: 4, working: 3, idle: 2, ended: 1 };
+
+const BUCKET = 15; // グラフの 1 列が表す秒数（点字 1 文字が 2 列）
+const ROW_CELLS = 6; // 行のグラフ: 12 列 = 3 分
+const KEEP = ROW_CELLS * 2; // 覚えておく列の数
+// グラフの色。下の点から上の点へ
+const HEAT = ["#73daca", "#9ece6a", "#9ece6a", "#e0af68"];
+
+function rgb(hex) {
+  const m = /^#?([0-9a-f]{6})/i.exec(hex || "");
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+// hex を target に t（0〜1）だけ寄せた色
+function mix(hex, target, t) {
+  const a = rgb(hex);
+  const b = rgb(target);
+  if (!a || !b) return hex;
+  return "#" + a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, "0")).join("");
+}
+
+const tintOf = (w) => (w && rgb(w.color) ? "#" + /^#?([0-9a-f]{6})/i.exec(w.color)[1] : null);
+
+// 行の塗り。選択していない行は色を透かして沈め、選択中は同じ色を明るくする
+function rowFill(w, selected, hovered) {
+  const tint = tintOf(w);
+  if (!tint) return selected ? NEUTRAL : (hovered ? "#7f7f7f24" : "#7f7f7f12");
+  if (selected) return mix(tint, TEXT, 0.2);
+  return tint + (hovered ? "cc" : "80");
+}
+
+const list = (v) => (Array.isArray(v) ? v : []);
+const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const now = () => Math.floor(num(data.clock()?.epoch) ?? 0); // 1 秒ごとに進む
+
+// いちばん手が要る状態のエージェントを 1 つ返す
+function lead(w) {
+  let best = null;
+  for (const a of list(w?.agents)) {
+    if (!STATE[a.status]) continue;
+    if (!best || RANK[a.status] > RANK[best.status]) best = a;
+  }
+  return best;
+}
+
+const stateOf = (w) => STATE[lead(w)?.status] ?? null;
+const prOf = (w) => (w?.pr && num(w.pr.number) !== null ? w.pr : null);
+const PR_COLOR = { open: "#9ece6a", merged: "#bb9af7", closed: "#f7768e" };
+const isWaiting = (w) => lead(w)?.status === "needs_input";
+// 返事待ちは 1 秒ごとに明滅させて、目を引く
+const blink = (w) => (isWaiting(w) && now() % 2 === 1 ? 0.4 : 1);
+
+// 返事待ちの行は、選んでいなくても縁を状態の色にする
+function rowBorder(w, selected) {
+  if (isWaiting(w)) return STATE.needs_input.color + (now() % 2 === 1 ? "55" : "cc");
+  if (!selected) return null; // 縁を描かない
+  return mix(tintOf(w) || NEUTRAL, TEXT, 0.55);
+}
+
+// --- 稼働の履歴と点字のグラフ ---------------------------------------------------------
+// 履歴はこのサイドバーの中に持ち、時計が進むたびに 1 回だけ採る。だからグラフは
+// サイドバーを読み込んだ時点から始まる。すでに動いているものは、始めた時刻まで遡って埋める。
+// wsId -> Map(列 -> { n: 採った回数, busy: そのうち動いていた回数 })
+const history = new Map();
+let lastSampled = -1;
+
+function sample(workspaces, t) {
+  const bucket = Math.floor(t / BUCKET);
+  const live = new Set(workspaces.map((w) => w.id));
+  for (const id of Array.from(history.keys())) if (!live.has(id)) history.delete(id);
+  for (const w of workspaces) {
+    const agents = list(w.agents);
+    let h = history.get(w.id);
+    if (!h) {
+      h = new Map();
+      for (const a of agents) {
+        const since = num(a.sinceEpoch);
+        if (a.status !== "working" || since === null || since >= t) continue;
+        for (let b = Math.max(bucket - KEEP + 1, Math.floor(since / BUCKET)); b < bucket; b += 1) {
+          h.set(b, { n: 1, busy: 1 });
+        }
+      }
+      history.set(w.id, h);
+    }
+    const slot = h.get(bucket) ?? { n: 0, busy: 0 };
+    slot.n += 1;
+    if (agents.some((a) => a.status === "working")) slot.busy += 1;
+    h.set(bucket, slot);
+    for (const b of Array.from(h.keys())) if (b <= bucket - KEEP || b > bucket) h.delete(b);
+  }
+}
+
+// 時計が進んだら履歴を採る。グラフはこれを読むので、採ったあとに描き直される
+const tick = computed(() => {
+  const t = now();
+  if (t > 0 && t !== lastSampled) {
+    sample(list(data.workspaces()), t);
+    lastSampled = t;
+  }
+  return t;
+});
+
+// 各列で動いていた割合（0〜1）。新しいものが最後
+function duty(h, count, bucket) {
+  const out = [];
+  for (let b = bucket - count + 1; b <= bucket; b += 1) {
+    const slot = h && h.get(b);
+    out.push(slot && slot.n ? slot.busy / slot.n : 0);
+  }
+  return out;
+}
+
+// 点字 1 文字は横 2 列、縦 4 点。下から何点目までを点けるかを列ごとに受け取り、
+// 点の高さごとの文字列に分けて返す（高さごとに色を変えるため）。[床, 1 点目 .. 4 点目]
+const LEFT_DOTS = [0x40, 0x04, 0x02, 0x01];
+const RIGHT_DOTS = [0x80, 0x20, 0x10, 0x08];
+
+function brailleLayers(levels) {
+  const layers = ["", "", "", "", ""];
+  for (let c = 0; c + 1 < levels.length; c += 2) {
+    const l = Math.max(0, Math.min(4, levels[c]));
+    const r = Math.max(0, Math.min(4, levels[c + 1]));
+    layers[0] += String.fromCharCode(0x2800 + (l === 0 ? LEFT_DOTS[0] : 0) + (r === 0 ? RIGHT_DOTS[0] : 0));
+    for (let k = 0; k < 4; k += 1) {
+      const bits = (l > k ? LEFT_DOTS[k] : 0) | (r > k ? RIGHT_DOTS[k] : 0);
+      layers[k + 1] += String.fromCharCode(0x2800 + bits);
+    }
+  }
+  return layers;
+}
+
+function graphLine(compute, heat, size) {
+  const layers = computed(compute); // 5 枚の文字が同じ結果を使い回す
+  return ZStack({ alignment: "leading" }, [
+    Text(() => layers()[0]).font(size).monospaced().color(GHOST),
+    ...[1, 2, 3, 4].map((k) => Text(() => layers()[k]).font(size).monospaced().color(heat[k - 1])),
+  ]).fixedSize();
+}
+
+// 行のグラフ: そのワークスペースが直近 3 分にどれだけ動いていたか
+function rowSpark(w) {
+  const bucket = Math.floor(tick() / BUCKET);
+  const levels = duty(history.get(w?.id), ROW_CELLS * 2, bucket)
+    .map((d) => (d > 0 ? Math.max(1, Math.round(d * 4)) : 0));
+  return brailleLayers(levels);
+}
+
+// --- 稼働計 -----------------------------------------------------------------------
+// 工場の回転計。針は「いま動いているエージェントの数」を指す。
+// 目盛りは 0 から全エージェント数まで。針より下の目盛りが点き、白い目盛りは直近 30 分の最高値。
+// 右には、直近 30 分の稼働率と、いまの状態（動いている / 止まっている）が続いている時間を出す。
+const TRUNKS = new Set(["main", "master", "trunk", "develop"]);
+const offTrunk = (w) => Boolean(w?.branch) && !TRUNKS.has(String(w.branch));
+const portsOf = (w) => list(w?.ports);
+
+const FLEET_KEEP = 120; // 15 秒 × 120 = 30 分
+const fleetHistory = new Map(); // 列 → { n, run, cap }
+let fleetSampled = -1;
+let streak = null; // { running, since }
+
+const fleet = computed(() => {
+  const t = tick();
+  let run = 0;
+  let cap = 0;
+  let lastStop = null;
+  let firstStart = null;
+  for (const w of list(data.workspaces())) {
+    for (const a of list(w.agents)) {
+      if (a.status === "ended") continue;
+      cap += 1;
+      if (a.status === "working") {
+        run += 1;
+        const since = num(a.sinceEpoch);
+        if (since !== null) firstStart = firstStart === null ? since : Math.min(firstStart, since);
+      } else {
+        const at = num(a.lastActivityAt);
+        if (at !== null) lastStop = lastStop === null ? at : Math.max(lastStop, at);
+      }
+    }
+  }
+  if (t > 0 && t !== fleetSampled) {
+    fleetSampled = t;
+    const bucket = Math.floor(t / BUCKET);
+    const slot = fleetHistory.get(bucket) ?? { n: 0, run: 0, cap: 0 };
+    slot.n += 1; slot.run += run; slot.cap += cap;
+    fleetHistory.set(bucket, slot);
+    for (const b of Array.from(fleetHistory.keys())) if (b <= bucket - FLEET_KEEP) fleetHistory.delete(b);
+    const running = run > 0;
+    if (!streak) streak = { running, since: (running ? firstStart : lastStop) ?? t };
+    else if (streak.running !== running) streak = { running, since: t };
+  }
+  let peak = run;
+  let sumRun = 0;
+  let sumCap = 0;
+  for (const slot of fleetHistory.values()) {
+    peak = Math.max(peak, Math.round(slot.run / slot.n));
+    sumRun += slot.run; sumCap += slot.cap;
+  }
+  const max = Math.max(cap, peak, 4); // 目盛りの上限。最高値が外に出ないようにする
+  return { t, run, cap, max, peak, util: sumCap ? sumRun / sumCap : 0, streak };
+});
+
+const DIAL = 76;
+const SWEEP = 240; // 針が振れる角度。左下の -120 度から右下の +120 度まで
+const SEGMENTS = 25;
+const angleOf = (value, max) => -SWEEP / 2 + SWEEP * Math.max(0, Math.min(1, value / max));
+const RUN_COLOR = STATE.working.color;
+const STOP_COLOR = STATE.needs_input.color;
+// 目盛り k が指す数
+const valueAt = (k, max) => (k / (SEGMENTS - 1)) * max;
+// 目盛り k が、エージェント n 体ちょうどの位置にいちばん近いか（太い目盛りにする）
+const isWhole = (k, max) => Math.abs(valueAt(k, max) - Math.round(valueAt(k, max))) * (SEGMENTS - 1) < max / 2;
+const segmentOf = (value, max) => Math.min(SEGMENTS - 1, Math.round((value / max) * (SEGMENTS - 1)));
+
+function segment(k) {
+  const major = () => isWhole(k, fleet().max);
+  const color = () => {
+    const f = fleet();
+    if (f.peak > f.run && segmentOf(f.peak, f.max) === k) return TEXT;
+    return f.run > 0 && k <= segmentOf(f.run, f.max) ? RUN_COLOR : major() ? FAINT : GHOST;
+  };
+  // 棒の上の端だけに色を付け、残りは透明にして、中心で回す
+  return VStack({ spacing: 0 }, [
+    Rectangle({ width: 2, height: () => (major() ? 7 : 4) }).fill(color),
+    Rectangle({ width: 2, height: () => DIAL - (major() ? 7 : 4) }).fill("clear"),
+  ]).rotation(-SWEEP / 2 + (SWEEP * k) / (SEGMENTS - 1));
+}
+
+function tachometer() {
+  const needle = 27;
+  return ZStack({}, [
+    Circle({ size: DIAL }).fill("#16161e"),
+    ...Array.from({ length: SEGMENTS }, (_, k) => segment(k)),
+    VStack({ spacing: 0 }, [
+      Capsule({ width: 1.5, height: needle }).fill(() => (fleet().run > 0 ? TEXT : STOP_COLOR)),
+      Rectangle({ width: 1.5, height: needle }).fill("clear"),
+    ]).rotation(() => angleOf(fleet().run, fleet().max)),
+    Circle({ size: 5 }).fill(() => (fleet().run > 0 ? TEXT : STOP_COLOR)),
+    // 針の振れない下側に、数字で同じ値を出す
+    HStack({ spacing: 1 }, [
+      Text(() => String(fleet().run)).font(13).monospaced().weight("bold").color(() => (fleet().run > 0 ? RUN_COLOR : STOP_COLOR)).fixedSize(),
+      Text(() => "/" + fleet().cap).font(8).monospaced().color(FAINT).fixedSize(),
+    ]).paddingTop(46),
+  ]).frame({ width: DIAL, height: DIAL });
+}
+
+function spanText(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  if (s < 60) return s + "s";
+  if (s < 3600) return Math.floor(s / 60) + "m";
+  return Math.floor(s / 3600) + "h" + String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+}
+
+const readout = (label, value, color) =>
+  HStack({ spacing: 0 }, [
+    Text(label).font(8).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
+    Spacer({ minLength: 2 }),
+    Text(value).font(10).monospaced().weight("bold").color(color).lineLimit(1).fixedSize(),
+  ]);
+
+function header() {
+  return VStack({ spacing: 5, alignment: "leading" }, [
+    HStack({ spacing: 8 }, [
+      tachometer(),
+      VStack({ spacing: 5, alignment: "leading" }, [
+        Text(() => data.clock()?.time ?? "").font(11).monospaced().weight("bold").color(TEXT).lineLimit(1).fixedSize(),
+        readout(() => (fleet().run > 0 ? "RUN" : "STOP"), () => (fleet().streak ? spanText(fleet().t - fleet().streak.since) : ""), () => (fleet().run > 0 ? RUN_COLOR : STOP_COLOR)),
+        readout("UTIL", () => Math.round(fleet().util * 100) + "%", SUBTEXT),
+        readout("PEAK", () => String(fleet().peak), SUBTEXT),
+      ]).frame({ maxWidth: "infinity" }),
+    ]),
+  ])
+    .paddingHorizontal(8)
+    .paddingBottom(12) // 下の一覧とは、線ではなく余白で区切る
+    .frame({ maxWidth: "infinity" });
+}
+
+// --- optimistic UI -------------------------------------------------------------
+// Every user action flips local state the same frame; the cmux command runs
+// behind it and the authoritative data context (which refreshes about once a
+// second) reconciles: each override clears itself as soon as the data agrees.
+let selectOverride = null;
+const [selectTick, setSelectTick] = signal(0);
+
+function isSelected(w) {
+  selectTick();
+  if (!w) return false;
+  if (selectOverride) {
+    if (data.selectedId() === selectOverride) selectOverride = null; // caught up
+    else return w.id === selectOverride;
+  }
+  return !!w.selected;
+}
+
+function selectWorkspace(id) {
+  if (!id) return;
+  selectOverride = id;
+  setSelectTick(selectTick() + 1);
+  cmux("workspace.select", { workspace_id: id });
+}
+
+const closedOverride = new Set();
+const [closeTick, setCloseTick] = signal(0);
+
+// Optimistic tabs order: a bulk drop rearranges rows locally the same frame
+// (reorder_many echoes ~1s later); clears itself once the data agrees.
+let orderOverride = null;
+const [orderTick, setOrderTick] = signal(0);
+
+function setOrderOverride(ids) {
+  orderOverride = ids;
+  setOrderTick(orderTick() + 1);
+}
+
+function visibleWorkspaces() {
+  closeTick();
+  orderTick();
+  let ws = data.workspaces() ?? [];
+  for (const id of Array.from(closedOverride)) {
+    if (!ws.some((w) => w.id === id)) closedOverride.delete(id); // caught up
+  }
+  ws = ws.filter((w) => !closedOverride.has(w.id));
+  if (orderOverride) {
+    const actual = ws.map((w) => w.id).join(",");
+    const wanted = orderOverride.filter((id) => ws.some((w) => w.id === id)).join(",");
+    if (actual === wanted) {
+      orderOverride = null; // caught up
+    } else {
+      const rank = new Map(orderOverride.map((id, i) => [id, i]));
+      ws = [...ws].sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9));
+    }
+  }
+  return ws;
+}
+
+function closeWorkspace(id) {
+  closedOverride.add(id);
+  setCloseTick(closeTick() + 1);
+  cmux("workspace.close", { workspace_id: id });
+}
+
+// Multi-select: Cmd-click toggles, Shift-click extends from the last click
+// over the visible row order, plain click clears. The selection drives the
+// context menu's bulk actions (group together, move, close).
+const multiSelected = new Set();
+const [multiTick, setMultiTick] = signal(0);
+let lastClickedId = null;
+
+function isMultiSelected(w) {
+  multiTick();
+  return !!w && multiSelected.has(w.id);
+}
+
+function clearMultiSelect() {
+  if (multiSelected.size === 0) return;
+  multiSelected.clear();
+  setMultiTick(multiTick() + 1);
+}
+
+function visibleRowIds() {
+  return flatEntries().filter((e) => e.kind === "ws").map((e) => e.wsId);
+}
+
+function handleRowClick(w, payload) {
+  const id = w.id;
+  if (payload && payload.cmd) {
+    if (multiSelected.has(id)) multiSelected.delete(id);
+    else multiSelected.add(id);
+    setMultiTick(multiTick() + 1);
+  } else if (payload && payload.shift && lastClickedId) {
+    const order = visibleRowIds();
+    const a = order.indexOf(lastClickedId);
+    const b = order.indexOf(id);
+    if (a >= 0 && b >= 0) {
+      for (const rid of order.slice(Math.min(a, b), Math.max(a, b) + 1)) multiSelected.add(rid);
+      setMultiTick(multiTick() + 1);
+    }
+  } else {
+    clearMultiSelect();
+    selectWorkspace(id);
+  }
+  lastClickedId = id;
+}
+
+// The set of workspaces a bulk menu action applies to: the multi-selection
+// when the clicked row is part of it, else just the clicked row.
+function bulkIds(w) {
+  multiTick();
+  if (w && multiSelected.has(w.id)) return Array.from(multiSelected);
+  return w ? [w.id] : [];
+}
+
+const titleOverride = new Map();
+const [titleTick, setTitleTick] = signal(0);
+
+function displayTitle(w) {
+  titleTick();
+  if (!w) return "";
+  if (titleOverride.has(w.id)) {
+    const t = titleOverride.get(w.id);
+    if (w.title === t) titleOverride.delete(w.id); // caught up
+    else return t;
+  }
+  return w.title;
+}
+
+// --- inline rename -----------------------------------------------------------
+// Double-click a row/header (or its Rename menu item) to edit in place.
+// Editing swaps the entry's key, so the keyed reconciler remounts the row as
+// an editor; Return commits through workspace(.group).rename, Escape cancels.
+const [editingId, setEditingId] = signal(null);
+
+// --- optimistic collapse -----------------------------------------------------
+const collapseOverride = new Map();
+const [collapseTick, setCollapseTick] = signal(0);
+
+function isCollapsed(g) {
+  collapseTick();
+  if (collapseOverride.has(g.id)) {
+    const v = collapseOverride.get(g.id);
+    if (v === g.collapsed) collapseOverride.delete(g.id); // host caught up
+    else return v;
+  }
+  return g.collapsed;
+}
+
+function toggleCollapse(g) {
+  const next = !isCollapsed(g);
+  collapseOverride.set(g.id, next);
+  setCollapseTick(collapseTick() + 1);
+  cmux(next ? "workspace.group.collapse" : "workspace.group.expand", { group_id: g.id });
+}
+
+// --- data helpers ------------------------------------------------------------
+const groupById = (id) => (data.groups() ?? []).find((g) => g.id === id);
+const membersOf = (id) => visibleWorkspaces().filter((w) => w.group === id);
+// The anchor workspace IS the header (matching the built-in sidebar).
+const memberRowsOf = (id) => {
+  const g = groupById(id);
+  return membersOf(id).filter((w) => !g || w.id !== g.anchorId);
+};
+
+// One flat entry list. A group renders (header + expanded member rows) at
+// its ANCHOR's tabs position - the app's canonical block position - so a
+// stray member sitting early in the tabs order can never yank the whole
+// group upward. Pinned groups and pinned ungrouped workspaces float to a
+// cluster at the top.
+const flatEntries = computed(() => {
+  const ws = visibleWorkspaces();
+  const groups = new Map((data.groups() ?? []).map((g) => [g.id, g]));
+  const editing = editingId();
+  const wsEntry = (w, groupId) => ({
+    kind: "ws",
+    id: w.id + (editing === w.id ? ":edit" : ""),
+    wsId: w.id,
+    editing: editing === w.id,
+    groupId,
+  });
+  const groupSection = (g) => {
+    const out = [{
+      kind: "header",
+      id: "h:" + g.id + (editing === "h:" + g.id ? ":edit" : ""),
+      groupId: g.id,
+      editing: editing === "h:" + g.id,
+    }];
+    if (!isCollapsed(g)) {
+      for (const m of memberRowsOf(g.id)) out.push(wsEntry(m, g.id));
+    }
+    return out;
+  };
+
+  const pinned = [];
+  const rest = [];
+  const seen = new Set();
+  for (const w of ws) {
+    if (w.group && groups.has(w.group)) {
+      const g = groups.get(w.group);
+      // Emit the group at its anchor's position; a group whose anchor is
+      // hidden (optimistically closed) falls back to its first member.
+      const isAnchor = w.id === g.anchorId || !ws.some((x) => x.id === g.anchorId);
+      if (seen.has(g.id) || !isAnchor) continue;
+      seen.add(g.id);
+      (g.pinned ? pinned : rest).push(...groupSection(g));
+    } else if (!w.group) {
+      (w.pinned ? pinned : rest).push(wsEntry(w, null));
+    }
+  }
+  // Groups whose anchor never appeared (edge churn): append at the end.
+  for (const g of groups.values()) {
+    if (!seen.has(g.id) && ws.some((x) => x.group === g.id)) {
+      seen.add(g.id);
+      (g.pinned ? pinned : rest).push(...groupSection(g));
+    }
+  }
+  return [...pinned, ...rest];
+});
+
+// --- drop resolution ---------------------------------------------------------
+// `index` is the dragged row's slot in the flat list (headers included).
+// `extra.side` resolves the ambiguous boundary slots: "above" nests with the
+// row above (e.g. last item of a group), "below" with the row below (right
+// after the group, outside it) - chosen by the pointer's X position mid-drag.
+// Dragging a group HEADER moves the whole block (extra.block).
+function handleMove(id, index, extra) {
+  // Use the order currently rendered, including optimistic reorder overrides.
+  // The host-provided `index` fields can lag behind that view for one or more
+  // frames after a bulk or group move.
+  const ws = visibleWorkspaces();
+
+  if (extra && extra.block && id.startsWith("h:")) {
+    // Whole-group move. workspace.group.move is NOT usable here: its
+    // to_index is a group-slot index (position among groups, clamped to the
+    // pin tier), so a tabs index overshoots to "last group" and a drop
+    // between ungrouped rows is unreachable. Instead send the full tabs
+    // order with the block extracted and re-inserted contiguously (anchor
+    // first) at the drop slot - the app's contiguity normalization keeps it.
+    const gid = id.slice(2);
+    const memberIds = new Set(membersOf(gid).map((w) => w.id));
+    const entries = flatEntries().filter((e) => e.id !== id && e.groupId !== gid);
+    // The next entry that stays put anchors the drop. A header counts too:
+    // dropping right above a (possibly collapsed) group means "before its
+    // anchor", not "after its hidden members".
+    const nextEntry = entries.slice(index).find((e) => e.kind === "ws" || e.kind === "header");
+    const nextId = nextEntry
+      ? (nextEntry.kind === "header" ? groupById(nextEntry.groupId)?.anchorId : nextEntry.wsId)
+      : null;
+    const anchorId = groupById(gid)?.anchorId;
+    const blockIds = ws.map((x) => x.id).filter((x) => memberIds.has(x));
+    if (anchorId && blockIds.includes(anchorId)) {
+      blockIds.splice(blockIds.indexOf(anchorId), 1);
+      blockIds.unshift(anchorId);
+    }
+    const rest = ws.map((x) => x.id).filter((x) => !memberIds.has(x));
+    let insertAt = nextId ? rest.indexOf(nextId) : rest.length;
+    if (insertAt < 0) insertAt = rest.length;
+    const full = [...rest.slice(0, insertAt), ...blockIds, ...rest.slice(insertAt)];
+    setOrderOverride(full); // paint the new order now; reorder_many echoes behind it
+    cmux("workspace.reorder_many", { workspace_ids: JSON.stringify(full) });
+    return;
+  }
+
+  const dragged = ws.find((w) => w.id === id);
+  if (!dragged) return;
+
+  // Dragging a row that is part of the multi-selection moves the WHOLE
+  // selection: the visible selected rows gather contiguously at the drop
+  // slot (visual order preserved) and all take the slot's container. This is
+  // the platform-standard resolution for non-contiguous selections and for
+  // selections mixing in-group and ungrouped rows. Hidden rows (inside a
+  // collapsed group) never move - what you see is what you drag.
+  multiTick();
+  const bulk = multiSelected.has(id) && multiSelected.size > 1;
+  const movingIds = bulk
+    ? visibleRowIds().filter((rid) => multiSelected.has(rid) || rid === id)
+    : [id];
+  const moving = new Set(movingIds);
+
+  const entries = flatEntries().filter((e) => e.id !== id);
+  // Neighbors that will NOT move: rows moving with the drag can't define the
+  // drop's container or anchor.
+  let prev = null;
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const e = entries[i];
+    if (e.kind === "ws" && moving.has(e.wsId ?? e.id)) continue;
+    prev = e;
+    break;
+  }
+  const stays = (e) => !(e.kind === "ws" && moving.has(e.wsId ?? e.id));
+  // The drop's tabs-order anchor is the next entry that stays put. A header
+  // resolves to its group's ANCHOR workspace: dropping above a group means
+  // "before the whole block", never "between its anchor and members" (which
+  // would break contiguity and get normalized somewhere else).
+  const nextEntry = entries.slice(index).find((e) => {
+    if (e.kind === "header") return !moving.has(groupById(e.groupId)?.anchorId);
+    return e.kind === "ws" && stays(e);
+  });
+  const nextAny = entries.slice(index).find(stays) ?? null;
+  const nextRefId = nextEntry
+    ? (nextEntry.kind === "header" ? groupById(nextEntry.groupId)?.anchorId : (nextEntry.wsId ?? nextEntry.id))
+    : null;
+  const nextWorkspace = nextRefId ? ws.find((w) => w.id === nextRefId) : null;
+
+  let container;
+  if (extra && extra.side === "below") {
+    // Nest with what's below: a header below means "above the next group",
+    // i.e. ungrouped; a row below means its group (or ungrouped).
+    container = nextAny && nextAny.kind === "ws" ? nextAny.groupId : null;
+  } else {
+    container = prev ? prev.groupId : null;
+    // Dropping right below a collapsed group's header means "after the whole
+    // group", not "into it" (its rows are hidden), unless it lives there.
+    if (prev && prev.kind === "header") {
+      const g = groupById(prev.groupId);
+      if (g && isCollapsed(g) && dragged.group !== g.id) container = null;
+    }
+  }
+
+  for (const rid of movingIds) {
+    const row = ws.find((w) => w.id === rid);
+    if (!row) continue;
+    if ((row.group ?? null) !== container) {
+      if (container) {
+        cmux("workspace.group.add", { group_id: container, workspace_id: rid });
+      } else {
+        cmux("workspace.group.remove", { workspace_id: rid });
+      }
+    }
+  }
+
+  if (bulk) {
+    // Atomic block placement: send the full tabs order with the moving rows
+    // inserted contiguously before the anchor.
+    const rest = ws.map((x) => x.id).filter((x) => !moving.has(x));
+    let insertAt = nextWorkspace ? rest.indexOf(nextWorkspace.id) : rest.length;
+    if (insertAt < 0) insertAt = rest.length;
+    const full = [...rest.slice(0, insertAt), ...movingIds, ...rest.slice(insertAt)];
+    setOrderOverride(full); // gather instantly; reorder_many echoes behind it
+    cmux("workspace.reorder_many", { workspace_ids: JSON.stringify(full) });
+    clearMultiSelect();
+    return;
+  }
+
+  if (nextWorkspace) {
+    const draggedPosition = ws.findIndex((w) => w.id === dragged.id);
+    const before = ws.findIndex((w) => w.id === nextWorkspace.id);
+    const target = draggedPosition < before ? before - 1 : before;
+    cmux("workspace.reorder", { workspace_id: id, index: target });
+  } else {
+    cmux("workspace.reorder", { workspace_id: id, index: ws.length - 1 });
+  }
+  // Dragging an unselected row with a selection active clears the stale
+  // selection (platform convention).
+  clearMultiSelect();
+}
+
+// --- rows ----------------------------------------------------------------------
+function workspaceMenu(w) {
+  const act = (action) => () =>
+    cmux("workspace.action", { action, workspace_id: w().id });
+  // あとから作ったグループも出るよう、一覧はその都度作り直す
+  const groupItems = [ForEach({ items: () => data.groups() ?? [], key: (g) => g.id }, (g) =>
+    Button(() => String(g()?.name ?? ""), () => {
+      for (const id of bulkIds(w())) cmux("workspace.group.add", { group_id: g().id, workspace_id: id });
+      clearMultiSelect();
+    }))];
+  const count = () => bulkIds(w()).length;
+  return [
+    Button(() => (count() > 1 ? "New Group from " + count() + " Workspaces" : "New Group with This"), () => {
+      cmux("workspace.group.create", {
+        name: "New Group",
+        child_workspace_ids: JSON.stringify(bulkIds(w())),
+      });
+      clearMultiSelect();
+    }),
+    Divider(),
+    Button("Rename", () => setEditingId(w().id)),
+    Button(() => (w()?.pinned ? "Unpin" : "Pin"), () =>
+      cmux("workspace.action", { action: w()?.pinned ? "unpin" : "pin", workspace_id: w().id })),
+    Button(() => (w()?.unread > 0 ? "Mark as Read" : "Mark as Unread"), () =>
+      cmux("workspace.action", { action: w()?.unread > 0 ? "mark_read" : "mark_unread", workspace_id: w().id })),
+    Divider(),
+    Menu("Move", [
+      Button("Move Up", act("move_up")),
+      Button("Move Down", act("move_down")),
+      Button("Move to Top", act("move_top")),
+    ]),
+    Menu("Move to Group", groupItems),
+    Button("Remove from Group", () => cmux("workspace.group.remove", { workspace_id: w().id })),
+    Divider(),
+    Button("Close Others", act("close_others")).destructive(),
+    Button(() => (count() > 1 ? "Close " + count() + " Workspaces" : "Close"), () => {
+      for (const id of bulkIds(w())) closeWorkspace(id);
+      clearMultiSelect();
+    }).destructive(),
+  ];
+}
+
+// 返事を待っているエージェントのペインへ移る
+function focusWaiting(w) {
+  const agent = list(w?.agents).find((a) => a.status === "needs_input");
+  if (!w) return;
+  if (agent?.surfaceId) cmux("surface.focus", { surface_id: agent.surfaceId, workspace_id: w.id });
+  else selectWorkspace(w.id);
+}
+
+function workspaceRow(w, entry) {
+  // 行の中身は 2 行。1 行目は状態の点と題、2 行目は場所の情報（ブランチ、プルリクエスト、ポート）と稼働のグラフ。
+  // 未読の数、ピン、閉じるボタンは右端に浮かせる（場所を取らせない）。
+  return ZStack({ alignment: "topTrailing" }, [
+    HStack({ spacing: 0 }, [
+      VStack({ spacing: 4, alignment: "leading" }, [
+        HStack({ spacing: 6 }, [
+          // 状態は色の点だけで出す。細かい中身は右のボードが受け持つ
+          Circle({ size: 6 })
+            .fill(() => stateOf(w())?.color ?? GHOST)
+            .opacity(() => blink(w())),
+          Text(() => displayTitle(w()))
+            .font(11).monospaced()
+            .weight(() => (isSelected(w()) ? "bold" : "medium"))
+            .lineLimit(1)
+            .truncation("tail")
+            .marquee()
+            .color(() => (isSelected(w()) ? TEXT : SUBTEXT)),
+          Spacer({ minLength: 0 }),
+        ]),
+        HStack({ spacing: 4 }, [
+          // 返事待ちのときだけ札を出す。人の手が要るのはこの状態だけなので
+          Text(() => (isWaiting(w()) ? "WAIT" : ""))
+            .font(8).monospaced().weight("bold")
+            .color(BG)
+            .paddingHorizontal(() => (isWaiting(w()) ? 4 : 0))
+            .paddingVertical(() => (isWaiting(w()) ? 1 : 0))
+            .background(() => (isWaiting(w()) ? STATE.needs_input.color : null))
+            .cornerRadius(2)
+            .lineLimit(1)
+            .fixedSize()
+            .opacity(() => blink(w()))
+            // 押すと、待っているペインへ直接移る
+            .onTap(() => focusWaiting(w())),
+          // main から外れたブランチは明るく出す。コミットしていない変更があれば、黄の印を添える
+          Image("arrow.triangle.branch")
+            .font(8).color(() => (offTrunk(w()) ? "#7aa2f7" : FAINT))
+            .opacity(() => (w()?.branch ? 1 : 0)),
+          Text(() => String(w()?.branch || ""))
+            .font(9).monospaced()
+            .lineLimit(1)
+            .truncation("middle")
+            .color(() => (offTrunk(w()) ? "#7aa2f7" : FAINT)),
+          Text(() => (w()?.dirty ? "✱" : ""))
+            .font(8).weight("bold").lineLimit(1).fixedSize()
+            .color("#e0af68"),
+          // プルリクエスト。開いている、取り込まれた、閉じた、で色を変える
+          Text(() => (prOf(w()) ? "#" + prOf(w()).number : ""))
+            .font(9).monospaced().weight("bold")
+            .lineLimit(1)
+            .fixedSize()
+            .color(() => PR_COLOR[prOf(w())?.status] ?? FAINT)
+            .layoutPriority(2)
+            .help("Open pull request")
+            .onTap(() => { if (prOf(w())?.url) openURL(prOf(w()).url); }),
+          // 待ち受けているポート。開発用のサーバーが立っている場所が分かる
+          Text(() => (portsOf(w()).length ? ":" + portsOf(w())[0] + (portsOf(w()).length > 1 ? "+" : "") : ""))
+            .font(9).monospaced()
+            .lineLimit(1)
+            .fixedSize()
+            .color("#73daca")
+            .layoutPriority(1)
+            .help("Open in browser")
+            .onTap(() => { if (portsOf(w()).length) openURL("http://localhost:" + portsOf(w())[0]); }),
+          Spacer({ minLength: 0 }),
+          graphLine(() => rowSpark(w()), HEAT, 9).layoutPriority(2),
+        ]).paddingLeading(12),
+      ]).frame({ maxWidth: "infinity" }),
+    ]),
+    ZStack({}, [
+      // Unread badge at rest; on hover it yields to the close button.
+      Text(() => (w()?.unread > 0 ? String(w().unread) : ""))
+        .font("caption2").bold().color("white")
+        .paddingHorizontal(() => (w()?.unread > 0 ? 5 : 0))
+        .paddingVertical(() => (w()?.unread > 0 ? 1 : 0))
+        .background(() => (w()?.unread > 0 ? "#E4573D" : null))
+        .cornerRadius(7)
+        .hideOnHover(),
+      // Pin marker shows when pinned and no unread badge claims the slot.
+      Image("pin.fill")
+        .font(8).color("tertiary")
+        .opacity(() => (w()?.pinned && !(w()?.unread > 0) ? 1 : 0))
+        .hideOnHover(),
+      Image("xmark")
+        .font(9).weight("semibold").color("secondary")
+        .padding(4)
+        .cornerRadius(9)
+        .hoverBackground("#7f7f7f4a")
+        .showOnHover()
+        .onTap(() => closeWorkspace(w().id)),
+    ]),
+  ])
+    .paddingHorizontal(8)
+    .paddingVertical(5)
+    .cornerRadius(4)
+    .background(() => (isMultiSelected(w()) ? "#7aa2f755" : rowFill(w(), isSelected(w()), false)))
+    .hoverBackground(() => (isMultiSelected(w()) ? "#7aa2f755" : rowFill(w(), isSelected(w()), true)))
+    .borderColor(() => rowBorder(w(), isSelected(w())))
+    .borderWidth(1)
+    .frame({ maxWidth: "infinity" })
+    .block(() => (entry().groupId ? "h:" + entry().groupId : null))
+    .dragSet(() => (isMultiSelected(w()) ? "multi" : null))
+    .onTap((payload) => handleRowClick(w(), payload))
+    .onDoubleTap(() => setEditingId(w().id))
+    .contextMenu(workspaceMenu(w));
+}
+
+// In-place editor row (same box as a workspace row).
+function workspaceEditRow(w, entry) {
+  return HStack({ spacing: 8 }, [
+    TextField(() => w()?.title ?? "", {
+      placeholder: "Workspace name",
+      onSubmit: (t) => {
+        const title = (t ?? "").trim();
+        if (title) {
+          titleOverride.set(w().id, title);
+          setTitleTick(titleTick() + 1);
+          cmux("workspace.action", { action: "rename", workspace_id: w().id, title });
+        } else {
+          cmux("workspace.action", { action: "clear_name", workspace_id: w().id });
+        }
+        setEditingId(null);
+      },
+      onCancel: () => setEditingId(null),
+    }).font(11),
+  ])
+    .paddingHorizontal(8)
+    .paddingVertical(6)
+    .cornerRadius(4)
+    .background("#7f7f7f3d")
+    .frame({ maxWidth: "infinity", minHeight: 40 }); // ふつうの行（2 行）と同じ高さにして、行が跳ねないようにする
+}
+
+function groupHeader(groupId) {
+  const g = () => groupById(groupId) ?? { id: groupId, name: "", collapsed: false, pinned: false };
+  const anchor = () => (data.workspaces() ?? []).find((w) => w.id === g().anchorId);
+  const groupAct = (action) => () =>
+    cmux("workspace.group.action", { group_id: groupId, action });
+  // グループの中で動いているもの、返事を待っているものの数
+  const tally = computed(() => {
+    const members = list(data.workspaces()).filter((w) => w.group === groupId);
+    return {
+      waiting: members.filter((w) => isWaiting(w)).length,
+      running: members.filter((w) => lead(w)?.status === "working").length,
+    };
+  });
+  const waiting = () => tally().waiting;
+  const running = () => tally().running;
+  return HStack({ spacing: 5 }, [
+    Image("chevron.right")
+      .font(8).weight("bold").color(FAINT)
+      .rotation(() => (isCollapsed(g()) ? 0 : 90))
+      .frame({ width: 10, height: 14 }),
+    Text(() => String(g().name || "").toUpperCase())
+      .font(9).monospaced().weight("bold").lineLimit(1).truncation("tail")
+      .color(() => (isSelected(anchor()) ? TEXT : FAINT)),
+    Rectangle({ height: 1 }).fill(GHOST).frame({ maxWidth: "infinity" }),
+    Text(() => (waiting() ? "◆" + waiting() : ""))
+      .font(9).monospaced().weight("bold").color(STATE.needs_input.color).lineLimit(1).fixedSize(),
+    Text(() => (running() ? "▸" + running() : ""))
+      .font(9).monospaced().weight("bold").color(STATE.working.color).lineLimit(1).fixedSize(),
+  ])
+    .paddingLeading(6)
+    .paddingTrailing(8)
+    .paddingTop(7)
+    .paddingBottom(3)
+    .cornerRadius(4)
+    .hoverBackground("#7f7f7f1c")
+    .frame({ maxWidth: "infinity" })
+    .fixed()
+    .block("h:" + groupId)
+    // 行のどこを押しても開閉する。グループ自身のワークスペースへ行くのと、名前を変えるのは、右クリックのメニューから。
+    // ダブルクリックには何も割り当てない（2 回の押下として届くので、開閉が 2 回走ってしまう）
+    .onTap(() => toggleCollapse(g()))
+    .contextMenu([
+      Button("Open Group Workspace", () => selectWorkspace(anchor()?.id)),
+      Divider(),
+      Button("Rename Group", () => setEditingId("h:" + groupId)),
+      Button(() => (isCollapsed(g()) ? "Expand" : "Collapse"), () => toggleCollapse(g())),
+      Button(() => (g().pinned ? "Unpin Group" : "Pin Group"), () =>
+        cmux("workspace.group.action", { group_id: groupId, action: g().pinned ? "unpin" : "pin" })),
+      Divider(),
+      Button("Ungroup", groupAct("ungroup")),
+      Button("Delete Group", groupAct("delete")).destructive(),
+    ]);
+}
+
+// 見出しと同じ寸法にして、名前を変え始めても行が跳ねないようにする
+function groupEditRow(groupId) {
+  const g = () => groupById(groupId);
+  return HStack({ spacing: 5 }, [
+    Image("chevron.right")
+      .font(8).weight("bold").color(FAINT)
+      .rotation(() => (isCollapsed(g() ?? {}) ? 0 : 90))
+      .frame({ width: 10, height: 14 }),
+    TextField(() => g()?.name ?? "", {
+      placeholder: "Group name",
+      onSubmit: (t) => {
+        const name = (t ?? "").trim();
+        if (name) cmux("workspace.group.rename", { group_id: groupId, name });
+        setEditingId(null);
+      },
+      onCancel: () => setEditingId(null),
+    }).font(9).monospaced().weight("bold"),
+  ])
+    .paddingLeading(6)
+    .paddingTrailing(8)
+    .paddingTop(7)
+    .paddingBottom(3)
+    .cornerRadius(4)
+    .background("#7f7f7f3d")
+    .frame({ maxWidth: "infinity" })
+    .fixed();
+}
+
+// --- root ------------------------------------------------------------------------
+sidebar(() =>
+  VStack({ spacing: 4 }, [
+  header(),
+  Reorderable(
+    {
+      items: flatEntries,
+      key: (e) => e.id,
+      spacing: 2,
+      onMove: handleMove,
+    },
+    (e, key) => {
+      const entry = e(); // kind, ids, and editing are stable per key
+      if (entry.kind === "header") {
+        return entry.editing ? groupEditRow(entry.groupId) : groupHeader(entry.groupId);
+      }
+      // 行の中の 30 か所ほどが同じワークスペースを引くので、探すのは 1 回にする
+      const w = computed(() => (data.workspaces() ?? []).find((x) => x.id === entry.wsId));
+      return entry.editing ? workspaceEditRow(w, e) : workspaceRow(w, e);
+    }
+  ),
+  ])
+)

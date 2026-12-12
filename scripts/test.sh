@@ -86,6 +86,7 @@ for mode in desktop headless; do
         assert_link "$home/.config/ghostty" "$ROOT/ghostty"
         assert_link "$home/.config/cmux/cmux.json" "$ROOT/cmux/cmux.json"
         assert_link "$home/.config/cmux/dock.json" "$ROOT/cmux/dock.json"
+        assert_link "$home/.config/cmux/sidebars/fleet.js" "$ROOT/cmux/sidebars/fleet.js"
         assert_link "$home/.config/karabiner/karabiner.json" "$ROOT/karabiner/karabiner.json"
         # 空白を含むパス
         assert_link "$home/Library/Application Support/Code/User/settings.json" "$ROOT/vscode/settings.json"
