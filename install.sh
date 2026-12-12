@@ -1,151 +1,302 @@
 #!/bin/bash
+# dotfiles のセットアップ。何度流しても同じ結果になる。途中で質問しない。
 set -euo pipefail
 
-DOTPATH="$HOME"/Workspace/tachibanayu24/.dotfiles
+REPO_URL="https://github.com/tachibanayu24/.dotfiles.git"
+DEFAULT_DOTPATH="$HOME/Workspace/tachibanayu24/.dotfiles"
+BACKUP_ROOT="$HOME/.dotfiles-backup"
 
-# 既存ファイルの確認関数
-confirm_overwrite() {
-    local file=$1
-    local target="$HOME/$file"
+HEADLESS=0
+RUN_BREW=1
+DRY_RUN=0
+CHECK=0
+BACKUP_DIR=""
+FAILURES=""
 
-    # シンボリックリンクまたはファイルが存在する場合
-    if [ -e "$target" ] || [ -L "$target" ]; then
-        # 既に正しいシンボリックリンクの場合はスキップ
-        if [ -L "$target" ] && [ "$(readlink "$target")" = "$DOTPATH/$file" ]; then
-            echo "✓ $file is already correctly linked"
-            return 1
-        fi
+usage() {
+    cat <<'USAGE'
+dotfiles のセットアップ。何度流しても同じ結果になる。途中で質問しない。
 
-        echo ""
-        echo "File exists: $target"
-        read -p "Overwrite? [y/N] " -n 1 -r
-        echo
+  ./install.sh                     すべて入れる
+  ./install.sh --headless          画面のない機械向け。GUI アプリとその設定を入れない
+  ./install.sh --no-brew           Homebrew とパッケージの導入を飛ばす
+  ./install.sh --dry-run           何をするかだけ表示する
+  ./install.sh --check             何も変えずに、リンクがリポジトリを指しているかを調べる
 
-        if [[ $REPLY =~ ^[Yy]$ ]]; then
-            return 0
-        else
-            echo "Skipped: $file"
-            return 1
-        fi
-    fi
-    return 0
+リポジトリを取得する前の新しい Mac では、次の 1 行で始められる。
+  curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/install.sh | bash
+USAGE
 }
 
-# ドットファイルのシンボリックリンク作成
-for f in .??*
-do
-    [[ "$f" = ".git" ]] && continue
-    [[ "$f" = ".gitmodules" ]] && continue
-    [[ "$f" == ".DS_Store" ]] && continue
-    [[ "$f" == ".claude" ]] && continue
-    [[ "$f" == "_old" ]] && continue
-
-    if confirm_overwrite "$f"; then
-        ln -snfv "$DOTPATH/$f" "$HOME/$f"
-    fi
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --headless) HEADLESS=1; shift ;;
+        --no-brew) RUN_BREW=0; shift ;;
+        --dry-run) DRY_RUN=1; shift ;;
+        --check) CHECK=1; RUN_BREW=0; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "不明な引数: $1" >&2; usage >&2; exit 2 ;;
+    esac
 done
 
-# .config以下のシンボリックリンク作成
-echo ""
-echo "=== Setting up .config files ==="
-mkdir -p "$HOME/.config"
-for f in nvim ghostty; do
-    target="$HOME/.config/$f"
-    if [ -e "$target" ] || [ -L "$target" ]; then
-        if [ -L "$target" ] && [ "$(readlink "$target")" = "$DOTPATH/$f" ]; then
-            echo "✓ .config/$f is already correctly linked"
-            continue
-        fi
-
-        echo ""
-        echo "File exists: $target"
-        read -p "Overwrite? [y/N] " -n 1 -r
-        echo
-
-        if [[ $REPLY =~ ^[Yy]$ ]]; then
-            ln -snfv "$DOTPATH/$f" "$target"
-        else
-            echo "Skipped: .config/$f"
-        fi
+run() {
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "  (dry-run) $*"
     else
-        ln -snfv "$DOTPATH/$f" "$target"
+        "$@"
     fi
-done
+}
 
-# Karabiner-Elements設定のシンボリックリンク作成
-echo ""
-echo "=== Setting up Karabiner-Elements ==="
-mkdir -p "$HOME/.config/karabiner"
-target="$HOME/.config/karabiner/karabiner.json"
-if [ -e "$target" ] || [ -L "$target" ]; then
-    if [ -L "$target" ] && [ "$(readlink "$target")" = "$DOTPATH/karabiner/karabiner.json" ]; then
-        echo "✓ Karabiner config is already correctly linked"
-    else
-        echo ""
-        echo "File exists: $target"
-        read -p "Overwrite? [y/N] " -n 1 -r
-        echo
+# 失敗を記録して先へ進む。最後にまとめて表示し、終了コードに反映する
+fail() {
+    echo "! $1" >&2
+    FAILURES="${FAILURES}  - $1"$'\n'
+}
 
-        if [[ $REPLY =~ ^[Yy]$ ]]; then
-            ln -snfv "$DOTPATH/karabiner/karabiner.json" "$target"
-        else
-            echo "Skipped: Karabiner config"
+# .zshrc と同じ順で Homebrew を探す
+find_brew() {
+    if [ -x /opt/homebrew/bin/brew ]; then
+        echo /opt/homebrew/bin/brew
+    elif [ -x /usr/local/bin/brew ]; then
+        echo /usr/local/bin/brew
+    elif command -v brew >/dev/null 2>&1; then
+        command -v brew
+    fi
+}
+
+ensure_brew() {
+    BREW="$(find_brew)"
+    if [ -z "$BREW" ]; then
+        echo "Homebrew を入れる（管理者のパスワードを求められることがある）"
+        if [ "$DRY_RUN" -eq 1 ]; then
+            echo "  (dry-run) Homebrew の公式インストーラーを実行"
+            BREW="brew"
+            return 0
         fi
+        # 途中で切れたスクリプトを実行しないよう、取得し終えてから流す
+        local installer
+        installer="$(mktemp)"
+        if ! curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh -o "$installer"; then
+            rm -f "$installer"
+            echo "Homebrew のインストーラーを取得できなかった" >&2
+            exit 1
+        fi
+        NONINTERACTIVE=1 /bin/bash "$installer"
+        rm -f "$installer"
+        BREW="$(find_brew)"
+        [ -n "$BREW" ] || { echo "Homebrew の導入に失敗した" >&2; exit 1; }
     fi
-else
-    ln -snfv "$DOTPATH/karabiner/karabiner.json" "$target"
+    local shellenv
+    shellenv="$("$BREW" shellenv)"
+    eval "$shellenv"
+}
+
+# このスクリプトがリポジトリの中から呼ばれていなければ、取得してから実行し直す
+SCRIPT_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fi
-
-# VSCode設定のシンボリックリンク作成
-echo ""
-echo "=== Setting up VSCode ==="
-VSCODE_USER_DIR="$HOME/Library/Application Support/Code/User"
-if [ -d "$VSCODE_USER_DIR" ]; then
-    target="$VSCODE_USER_DIR/settings.json"
-    if [ -e "$target" ] || [ -L "$target" ]; then
-        if [ -L "$target" ] && [ "$(readlink "$target")" = "$DOTPATH/vscode/settings.json" ]; then
-            echo "✓ VSCode settings is already correctly linked"
-        else
-            echo ""
-            echo "File exists: $target"
-            read -p "Overwrite? [y/N] " -n 1 -r
-            echo
-
-            if [[ $REPLY =~ ^[Yy]$ ]]; then
-                ln -snfv "$DOTPATH/vscode/settings.json" "$target"
-            else
-                echo "Skipped: VSCode settings"
+if [ -z "$SCRIPT_DIR" ] || [ ! -f "$SCRIPT_DIR/Brewfile" ]; then
+    echo "=== リポジトリを取得する ==="
+    if [ -e "$DEFAULT_DOTPATH" ]; then
+        # 既にあるものは書き換えない。このスクリプトと同じ使い方ができる版かだけ確かめる
+        if [ ! -f "$DEFAULT_DOTPATH/Brewfile" ] || ! grep -q -- '--headless' "$DEFAULT_DOTPATH/install.sh" 2>/dev/null; then
+            echo "${DEFAULT_DOTPATH} は既にあるが、古いか不完全で、この手順では使えない。" >&2
+            echo "中身を確かめて最新にしてから（git -C \"$DEFAULT_DOTPATH\" pull など）、その中の install.sh を流す。" >&2
+            exit 1
+        fi
+    else
+        if ! git --version >/dev/null 2>&1; then
+            if [ "$RUN_BREW" -eq 0 ]; then
+                echo "git が無い。先に git を入れるか、--no-brew を外して流す。" >&2
+                exit 1
             fi
+            ensure_brew
         fi
+        run mkdir -p "$(dirname "$DEFAULT_DOTPATH")"
+        run git clone "$REPO_URL" "$DEFAULT_DOTPATH"
+    fi
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "  (dry-run) $DEFAULT_DOTPATH/install.sh を実行"
+        exit 0
+    fi
+    args=()
+    [ "$HEADLESS" -eq 1 ] && args+=(--headless)
+    [ "$RUN_BREW" -eq 0 ] && args+=(--no-brew)
+    [ "$CHECK" -eq 1 ] && args+=(--check)
+    exec "$DEFAULT_DOTPATH/install.sh" ${args[@]+"${args[@]}"}
+fi
+DOTPATH="$SCRIPT_DIR"
+
+echo "dotfiles: $DOTPATH"
+[ "$HEADLESS" -eq 1 ] && echo "headless: GUI アプリとその設定は入れない"
+
+# 退避先は、最初に必要になったときに、この実行だけのディレクトリとして作る
+ensure_backup_dir() {
+    [ -n "$BACKUP_DIR" ] && return 0
+    local stamp
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        BACKUP_DIR="$BACKUP_ROOT/$stamp-XXXXXX"
     else
-        ln -snfv "$DOTPATH/vscode/settings.json" "$target"
-        echo "✓ VSCode settings linked"
+        mkdir -p "$BACKUP_ROOT"
+        BACKUP_DIR="$(mktemp -d "$BACKUP_ROOT/$stamp-XXXXXX")"
+    fi
+}
+
+# 退避してからリンクを張るまでの間に中断されたら、退避したものを元の場所へ戻す
+PENDING_BAK=""
+PENDING_DST=""
+restore_pending() {
+    if [ -n "$PENDING_BAK" ] && [ ! -e "$PENDING_DST" ] && [ ! -L "$PENDING_DST" ]; then
+        mv "$PENDING_BAK" "$PENDING_DST" && echo "中断されたので元に戻した: $PENDING_DST" >&2
+    fi
+    PENDING_BAK=""
+    PENDING_DST=""
+}
+trap 'status=$?; restore_pending; exit $status' EXIT
+
+# src を dst にリンクする。既にあるものは、ファイルでもリンクでも消さずに退避する
+link() {
+    local src="$1" dst="$2"
+    if [ ! -e "$src" ]; then
+        fail "リンク元が無い: $src"
+        return 0
+    fi
+    if [ -L "$dst" ] && [ "$(readlink "$dst")" = "$src" ]; then
+        echo "✓ $dst"
+        return 0
+    fi
+    # リポジトリをホームに置いている場合など、既に同じ実体なら動かさない
+    if [ -e "$dst" ] && [ "$src" -ef "$dst" ]; then
+        echo "✓ ${dst}（リンク元と同じ実体なので、そのままにした）"
+        return 0
     fi
 
-    # 拡張機能のインストール
-    if command -v code &> /dev/null; then
-        echo ""
-        read -p "Install VSCode extensions? [y/N] " -n 1 -r
-        echo
-        if [[ $REPLY =~ ^[Yy]$ ]]; then
-            echo "Installing VSCode extensions..."
-            while IFS= read -r extension; do
-                # コメント行と空行をスキップ
-                [[ "$extension" =~ ^#.*$ ]] && continue
-                [[ -z "$extension" ]] && continue
-                code --install-extension "$extension" --force
-            done < "$DOTPATH/vscode/extensions.txt"
+    # --check は調べるだけ。アプリがリンクを実ファイルに置き換えると、ここで見つかる
+    if [ "$CHECK" -eq 1 ]; then
+        if [ -L "$dst" ]; then
+            fail "別の場所を指すリンク: $dst -> $(readlink "$dst")"
+        elif [ -e "$dst" ]; then
+            fail "リンクではなく実ファイルになっている: ${dst}（変更があればリポジトリに取り込んでから install.sh を流す）"
         else
-            echo "Skipped: VSCode extensions installation"
+            fail "リンクが無い: $dst"
         fi
+        return 0
     fi
+
+    local bak=""
+    if [ -e "$dst" ] || [ -L "$dst" ]; then
+        ensure_backup_dir
+        bak="$BACKUP_DIR/${dst#"$HOME"/}"
+        echo "→ 退避: $dst → $bak"
+        run mkdir -p "$(dirname "$bak")"
+        if [ "$DRY_RUN" -eq 0 ]; then
+            PENDING_BAK="$bak"
+            PENDING_DST="$dst"
+        fi
+        run mv "$dst" "$bak"
+    fi
+    run mkdir -p "$(dirname "$dst")"
+    if run ln -s "$src" "$dst"; then
+        PENDING_BAK=""
+        PENDING_DST=""
+        echo "+ $dst → $src"
+    else
+        restore_pending
+        fail "リンクを張れなかった: $dst"
+    fi
+}
+
+echo ""
+echo "=== パッケージ ==="
+if [ "$RUN_BREW" -eq 1 ]; then
+    ensure_brew
+    # 流し直したときに、入っているものを勝手に更新しない
+    export HOMEBREW_BUNDLE_NO_UPGRADE=1
+    brewfiles=("$DOTPATH/Brewfile")
+    [ "$HEADLESS" -eq 0 ] && brewfiles+=("$DOTPATH/Brewfile.desktop")
+    for brewfile in "${brewfiles[@]}"; do
+        if ! run "$BREW" bundle --file="$brewfile"; then
+            fail "入らなかったパッケージがある: ${brewfile}（brew bundle check --verbose --file=\"$brewfile\" で確認。手で入れたアプリと重なった cask もここに出る）"
+        fi
+    done
+elif [ "$CHECK" -eq 1 ]; then
+    echo "調べない（--check が見るのはリンクだけ）"
 else
-    echo "VSCode is not installed. Skipping VSCode setup."
+    echo "飛ばした（--no-brew）"
 fi
 
 echo ""
-echo "✅ Dotfiles installation completed!"
+echo "=== シェルと Git ==="
+for f in .zshrc .zimrc .tachibanayu24.zsh-theme .gitconfig; do
+    link "$DOTPATH/$f" "$HOME/$f"
+done
+
 echo ""
-echo "📝 Next steps:"
-echo "  1. Run: brew bundle --file=$DOTPATH/Brewfile"
-echo "  2. Reload shell: source ~/.zshrc"
+echo "=== エディタ ==="
+link "$DOTPATH/nvim" "$HOME/.config/nvim"
+
+echo ""
+echo "=== エージェントへの指示 ==="
+# 原本は agents/AGENTS.md の 1 つ。各エージェントが読む場所からリンクする
+link "$DOTPATH/agents/AGENTS.md" "$HOME/.claude/CLAUDE.md"
+link "$DOTPATH/agents/AGENTS.md" "$HOME/.codex/AGENTS.md"
+link "$DOTPATH/agents/AGENTS.md" "$HOME/.gemini/GEMINI.md"
+link "$DOTPATH/claude/statusline.sh" "$HOME/.claude/statusline.sh"
+
+if [ "$HEADLESS" -eq 0 ]; then
+    echo ""
+    echo "=== 画面のある機械向け ==="
+    link "$DOTPATH/ghostty" "$HOME/.config/ghostty"
+    link "$DOTPATH/karabiner/karabiner.json" "$HOME/.config/karabiner/karabiner.json"
+
+    VSCODE_USER_DIR="$HOME/Library/Application Support/Code/User"
+    if [ -d "$VSCODE_USER_DIR" ]; then
+        link "$DOTPATH/vscode/settings.json" "$VSCODE_USER_DIR/settings.json"
+    else
+        echo "VSCode の設定ディレクトリが無いので飛ばした（VSCode を一度起動してから流し直す）"
+    fi
+
+    if [ "$CHECK" -eq 0 ] && command -v code >/dev/null 2>&1; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            # code コマンドは一覧を出すだけでも設定ディレクトリを作るので、呼ばない
+            echo "  (dry-run) vscode/extensions.txt のうち、入っていない VSCode 拡張を入れる"
+        else
+            installed="$(code --list-extensions 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)"
+            extensions_failed=0
+            while IFS= read -r extension; do
+                case "$extension" in ''|'#'*) continue ;; esac
+                ext_lower="$(echo "$extension" | tr '[:upper:]' '[:lower:]')"
+                if echo "$installed" | grep -qx "$ext_lower"; then
+                    continue
+                fi
+                echo "+ VSCode 拡張: $extension"
+                if ! code --install-extension "$extension"; then
+                    fail "VSCode 拡張を入れられなかった: $extension"
+                    extensions_failed=1
+                fi
+            done < "$DOTPATH/vscode/extensions.txt"
+            [ "$extensions_failed" -eq 0 ] && echo "✓ VSCode 拡張"
+        fi
+    fi
+fi
+
+echo ""
+if [ -n "$BACKUP_DIR" ]; then
+    echo "退避したファイル: $BACKUP_DIR"
+fi
+if [ -n "$FAILURES" ]; then
+    if [ "$CHECK" -eq 1 ]; then
+        echo "リポジトリと食い違っているものがある。" >&2
+    else
+        echo "終わったが、失敗したものがある。" >&2
+    fi
+    printf '%s' "$FAILURES" >&2
+    exit 1
+fi
+if [ "$CHECK" -eq 1 ]; then
+    echo "すべてリポジトリを指している。"
+    exit 0
+fi
+echo "完了。シェルを開き直すか、exec \$SHELL -l で反映される。"

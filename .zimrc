@@ -8,6 +8,7 @@ zmodule utility        # 便利なエイリアスと関数
 # プロンプト関連
 zmodule prompt-pwd     # プロンプト用のディレクトリパス短縮表示（~/W/t/p形式）
 zmodule git-info       # Git情報の取得（ブランチ名、変更状態など）
+zmodule duration-info  # 直前のコマンドの実行時間（テーマが took ... として表示する）
 
 # fzf (バイナリとキーバインド)
 zmodule junegunn/fzf --on-pull './install --completion --key-bindings --no-update-rc'

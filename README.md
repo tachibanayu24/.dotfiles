@@ -1,61 +1,101 @@
 # .dotfiles
 
-Personal dotfiles configuration for tachibanayu24
+tachibanayu24 の個人用の設定ファイル。本人が手で使う環境を、どの Mac でも同じにする。コマンド 1 つで新しい Mac に入る。
 
-## 📦 What's Included
+## セットアップ
 
-- **Zsh** - Shell configuration with ZIM Framework
-- **Neovim** - Modern setup based on kickstart.nvim
-- **VSCode** - Editor settings and 19+ extensions (Tokyo Night theme, Hack font)
-- **Git** - Config with useful aliases
-- **Karabiner-Elements** - Keyboard customization settings for Japanese input
-- **Brewfile** - Package management for Homebrew
-
-## 🚀 Setup
-
-### 1. Install Homebrew
+新しい Mac では、次の 1 行で Homebrew の導入からリンクの作成までを行う。
 
 ```bash
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/install.sh | bash
 ```
 
-### 2. Install Required Tools
+リポジトリが手元にあるときは、その中の `install.sh` を流す。
 
 ```bash
-# Clone repository
-git clone git@github.com:tachibanayu24/dotfiles.git ~/Workspace/tachibanayu24/.dotfiles
-cd ~/Workspace/tachibanayu24/.dotfiles
-
-# Install packages from Brewfile
-brew bundle --file=./Brewfile
+./install.sh             # すべて入れる
+./install.sh --headless  # 画面のない機械向け。GUI アプリとその設定を入れない
+./install.sh --no-brew   # Homebrew とパッケージの導入を飛ばす
+./install.sh --dry-run   # 何をするかだけ表示する
+./install.sh --check     # 何も変えずに、リンクがリポジトリを指しているかを調べる
 ```
 
-### 3. Install Dotfiles
+`install.sh` は途中で質問せず、何度流しても同じ結果になる。リンク先に既にファイルやリンクがあるときは、消さずに `~/.dotfiles-backup/<日時>-<乱数>/` へ退避する。失敗したものがあれば最後にまとめて表示し、終了コードを 1 にする。
+
+質問はしないが、人の操作が要る場面はある。Homebrew の導入と一部のアプリ（Karabiner-Elements など）は管理者のパスワードを求める。手で入れたアプリが既にあると、同じアプリの cask は入らず、失敗として表示される。
+
+## 入るもの
+
+| | 通常 | `--headless` |
+|---|---|---|
+| zsh、Git、Neovim の設定 | 入る | 入る |
+| エージェントへの指示（`agents/AGENTS.md`）と Claude Code のステータスライン | 入る | 入る |
+| CLI（`Brewfile`） | 入る | 入る |
+| フォント、GUI アプリ、iOS のビルド環境（`Brewfile.desktop`） | 入る | 入らない |
+| Ghostty、Karabiner-Elements、VSCode の設定と拡張 | 入る | 入らない |
+
+`--headless` は入れるものを減らすだけで、既に入っているものは消さない。
+
+## 構成
+
+| 場所 | 中身 |
+|---|---|
+| `install.sh` | セットアップの入口 |
+| `.zshrc`、`.zimrc`、`.tachibanayu24.zsh-theme` | zsh（ZIM Framework）の設定とプロンプト |
+| `.gitconfig` | Git の設定とエイリアス |
+| `Brewfile`、`Brewfile.desktop` | Homebrew で入れるもの |
+| `nvim/` | Neovim の設定（kickstart.nvim が土台） |
+| `ghostty/`、`karabiner/`、`vscode/` | 各アプリの設定 |
+| `agents/AGENTS.md` | どのリポジトリでもエージェントに守らせる指示の原本 |
+| `claude/` | Claude Code の個人設定 |
+| `scripts/test.sh` | 一時ディレクトリを HOME にして `install.sh` を検査する |
+| `AGENTS.md`、`CLAUDE.md` | このリポジトリを編集するエージェントへの注意 |
+
+## エージェントへの指示
+
+`agents/AGENTS.md` が原本で、各エージェントが読む場所からリンクする。書き換えるのはこの 1 つだけでよい。
+
+| エージェント | リンクを張る場所 |
+|---|---|
+| Claude Code | `~/.claude/CLAUDE.md` |
+| Codex | `~/.codex/AGENTS.md` |
+| Gemini CLI、Antigravity | `~/.gemini/GEMINI.md` |
+
+書き足した内容は、この機械では次のセッションから効く。ほかの機械に届けるには、コミットして push し、その機械で pull する。
+
+ツールが保存のときにリンクを実ファイルに置き換えると、書き足した内容がリポジトリに入らなくなる。`./install.sh --check` で見つけられる。
+
+公開されるので、社名や案件の話は書かない。
+
+## この機械だけの設定
+
+Git で管理したくない設定は `~/.zshrc.local` に書く。`.zshrc` が最後に読み込む。ツールのインストーラーが `~/.zshrc` に追記した行は、リポジトリの `.zshrc` に差分として現れるので、残すものは該当の節に整理し、この機械だけのものは `~/.zshrc.local` に移す。
+
+特定の役割の機械（常時稼働のサーバーなど）に固有の設定は、このリポジトリには置かない。その機械を構成する側が、`--headless` で dotfiles を入れたうえで足す。
+
+## 誤操作の防止
+
+`.zshrc` は、次のコマンドを実行前に止める。エイリアスを展開した後の形で判定し、`&&` や `;` でつないだ後ろのコマンドも対象にする。実行したいときは先頭に `\` を付ける。
+
+- `git push origin main` など、保護したいブランチへの直接の push
+- ルートやホームを丸ごと消す `rm -r`
+- `code /` や打ち間違いでの VSCode の起動
+
+## 注意
+
+Karabiner-Elements は、アプリから設定を変えるとリンクを実ファイルに置き換える。変更をリポジトリに取り込むには、ファイルをコピーしてからリンクを張り直す。
 
 ```bash
-sh install.sh
+cp ~/.config/karabiner/karabiner.json karabiner/karabiner.json
+./install.sh --no-brew
 ```
 
-### 4. Neovim Initial Setup
+Neovim のプラグインは初回の起動時に入る。入り終わったら `:checkhealth` で確かめる。
 
-Plugins will be automatically installed on first launch:
+## 検査
 
 ```bash
-nvim
-# Plugin installation will start automatically
-# After completion, run `:checkhealth` to verify the environment
+./scripts/test.sh
 ```
 
-## ⚠️ Important Notes
-
-### Karabiner-Elements Configuration
-
-After changing Karabiner-Elements settings, the symlink will be replaced with a real file. To sync your changes:
-
-```bash
-# 1. Copy updated config to dotfiles
-cp ~/.config/karabiner/karabiner.json ~/Workspace/tachibanayu24/.dotfiles/karabiner/karabiner.json
-
-# 2. Recreate symlink
-sh install.sh
-```
+手元の設定には触れない。同じ検査が GitHub Actions でも走る。

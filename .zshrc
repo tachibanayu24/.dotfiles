@@ -20,23 +20,61 @@ bindkey -e
 WORDCHARS=${WORDCHARS//[\/]}
 
 # ------------------------------
+# PATH設定
+# ------------------------------
+
+# 同じディレクトリを二重に入れない
+typeset -U path
+
+# Homebrew（Apple Silicon と Intel の両方に対応）。システムのコマンドを優先するため末尾に足す
+for _brew_prefix in /opt/homebrew /usr/local; do
+  if [[ -x $_brew_prefix/bin/brew ]]; then
+    export HOMEBREW_PREFIX=$_brew_prefix
+    path+=($_brew_prefix/bin $_brew_prefix/sbin)
+    break
+  fi
+done
+unset _brew_prefix
+
+# 存在するディレクトリだけを PATH の先頭に足す
+_path_prepend() {
+  [[ -d $1 ]] && path=($1 $path)
+}
+
+export N_PREFIX="$HOME/.n"
+_path_prepend "$HOME/bin"
+_path_prepend "$N_PREFIX/bin"
+_path_prepend "$HOME/.local/bin"
+_path_prepend "$HOME/.antigravity/antigravity/bin"
+
+# ------------------------------
 # ZIM Framework 初期化
 # ------------------------------
 
 ZIM_CONFIG_FILE=${ZDOTDIR:-$HOME}/.zimrc
 ZIM_HOME=${ZDOTDIR:-${HOME}}/.zim
+_zimfw=${HOMEBREW_PREFIX:-/opt/homebrew}/opt/zimfw/share/zimfw.zsh
 # モジュールが不足している場合はインストールし、init.zshを更新
-if [[ ! ${ZIM_HOME}/init.zsh -nt ${ZIM_CONFIG_FILE:-${ZDOTDIR:-${HOME}}/.zimrc} ]]; then
-  source /opt/homebrew/opt/zimfw/share/zimfw.zsh init
+if [[ -r $_zimfw && ! ${ZIM_HOME}/init.zsh -nt ${ZIM_CONFIG_FILE} ]]; then
+  source $_zimfw init
 fi
-source ${ZIM_HOME}/init.zsh
+unset _zimfw
+
+if [[ -r ${ZIM_HOME}/init.zsh ]]; then
+  source ${ZIM_HOME}/init.zsh
+  # カスタムプロンプトテーマの読み込み（zim のモジュールを前提にしている）
+  source ${ZDOTDIR:-$HOME}/.tachibanayu24.zsh-theme
+else
+  # zimfw がまだ入っていない機械では、標準のプロンプトのまま起動する
+  print -u2 "zimfw が無いので、プロンプトと補完の設定を飛ばした（brew install zimfw で入る）"
+fi
+
+# プロジェクトに入っているコマンドを名前だけで呼ぶ。ほかのどのコマンドよりも後に探す
+path+=(./node_modules/.bin)
 
 # ------------------------------
 # ZIM モジュール設定
 # ------------------------------
-
-# カスタムプロンプトテーマの読み込み
-source ${ZDOTDIR:-$HOME}/.tachibanayu24.zsh-theme
 
 # 補完設定
 zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'
@@ -71,12 +109,14 @@ ZSH_HIGHLIGHT_HIGHLIGHTERS=(main brackets)
 
 # zsh-history-substring-search
 # 矢印キーで履歴検索を可能にする
-zmodload -F zsh/terminfo +p:terminfo
-for key ('^[[A' '^P' ${terminfo[kcuu1]}) bindkey ${key} history-substring-search-up
-for key ('^[[B' '^N' ${terminfo[kcud1]}) bindkey ${key} history-substring-search-down
-for key ('k') bindkey -M vicmd ${key} history-substring-search-up
-for key ('j') bindkey -M vicmd ${key} history-substring-search-down
-unset key
+if (( $+widgets[history-substring-search-up] )); then
+  zmodload -F zsh/terminfo +p:terminfo
+  for key ('^[[A' '^P' ${terminfo[kcuu1]}) bindkey ${key} history-substring-search-up
+  for key ('^[[B' '^N' ${terminfo[kcud1]}) bindkey ${key} history-substring-search-down
+  for key ('k') bindkey -M vicmd ${key} history-substring-search-up
+  for key ('j') bindkey -M vicmd ${key} history-substring-search-down
+  unset key
+fi
 
 # ------------------------------
 # エイリアス
@@ -84,140 +124,213 @@ unset key
 
 alias ..='cd ..'
 alias ~='cd ~'
-alias ls='eza --icons --git'
-alias ll='eza -l --icons --git'
-alias la='eza -la --icons --git'
-alias lt='eza -T -L 2 --icons --git'    # ツリー、深さ 2
-alias lta='eza -Ta -L 2 --icons --git'  # ツリー + hidden、深さ 2
-alias ltt='eza -T -L 3 --icons --git'   # ツリー、深さ 3
-alias ltta='eza -Ta -L 3 --icons --git' # ツリー + hidden、深さ 3
 alias mv='mv -i'
 alias cp='cp -i'
 alias mkdir='mkdir -p'
 alias c='clear'
 alias g='git'
-alias vim='nvim'
-alias cat='bat'
 alias grep='grep --color=auto'
 alias dc="docker compose"
 alias reload='exec $SHELL -l'
 alias python='python3'
-alias claude-rc='claude --dangerously-load-development-channels server:cc-remote'
-alias claude-yolo='claude --dangerously-skip-permissions'
-alias claude-rc-yolo='claude-rc --dangerously-skip-permissions'
-alias claude-yolo-rc='claude-rc --dangerously-skip-permissions'
 alias ports='lsof -iTCP -sTCP:LISTEN -n -P'  # listen 中のポートと PID を一覧
+alias claude-yolo='claude --dangerously-skip-permissions'
 
+# 代替コマンドは、入っている機械でだけ差し替える
+(( $+commands[nvim] )) && alias vim='nvim'
+(( $+commands[bat] )) && alias cat='bat'
+if (( $+commands[eza] )); then
+  alias ls='eza --icons --git'
+  alias ll='eza -l --icons --git'
+  alias la='eza -la --icons --git'
+  alias lt='eza -T -L 2 --icons --git'    # ツリー、深さ 2
+  alias lta='eza -Ta -L 2 --icons --git'  # ツリー + hidden、深さ 2
+  alias ltt='eza -T -L 3 --icons --git'   # ツリー、深さ 3
+  alias ltta='eza -Ta -L 3 --icons --git' # ツリー + hidden、深さ 3
 
-# tree関数（除外パターンと深さを指定）。eza バックエンド。
-# 使い方: tree                    → depth 2、フィルタなし
-#         tree node_modules       → depth 2、node_modules を除外
-#         tree node_modules 3     → depth 3、node_modules を除外
-tree() {
-  local depth="${2:-2}"
-  if [[ -n "$1" ]]; then
-    eza -T -L "$depth" -I "$1" --icons --git
-  else
-    eza -T -L "$depth" --icons --git
-  fi
-}
-
-# ------------------------------
-# PATH設定
-# ------------------------------
-
-export PATH="$PATH:/opt/homebrew/bin"
-export PATH=$PATH:./node_modules/.bin
-export PATH="$HOME/bin:$PATH"
-export CLOUDSDK_PYTHON=/usr/local/bin/python3
-export PATH="$PATH:$HOME/flutter-sdk/flutter/bin"
-export PATH=~/.npm-global/bin:$PATH
-export N_PREFIX=$HOME/.n
-export PATH=$N_PREFIX/bin:$PATH
-export PATH="$HOME/.local/bin:$PATH"
+  # tree関数（除外パターンと深さを指定）。eza バックエンド。
+  # 使い方: tree                    → depth 2、フィルタなし
+  #         tree node_modules       → depth 2、node_modules を除外
+  #         tree node_modules 3     → depth 3、node_modules を除外
+  tree() {
+    local depth="${2:-2}"
+    if [[ -n "$1" ]]; then
+      eza -T -L "$depth" -I "$1" --icons --git
+    else
+      eza -T -L "$depth" --icons --git
+    fi
+  }
+fi
 
 # ------------------------------
 # 外部ツール設定
 # ------------------------------
 
-# Bun
-export BUN_INSTALL="$HOME/.bun"
-export PATH="$BUN_INSTALL/bin:$PATH"
-[ -s "$HOME/.bun/_bun" ] && source "$HOME/.bun/_bun"
-
 # Google Cloud SDK
-if [ -f "$HOME/google-cloud-sdk/path.zsh.inc" ]; then . "$HOME/google-cloud-sdk/path.zsh.inc"; fi
-if [ -f "$HOME/google-cloud-sdk/completion.zsh.inc" ]; then . "$HOME/google-cloud-sdk/completion.zsh.inc"; fi
+if [[ -d "$HOME/google-cloud-sdk" ]]; then
+  [[ -x /usr/local/bin/python3 ]] && export CLOUDSDK_PYTHON=/usr/local/bin/python3
+  [[ -f "$HOME/google-cloud-sdk/path.zsh.inc" ]] && source "$HOME/google-cloud-sdk/path.zsh.inc"
+  [[ -f "$HOME/google-cloud-sdk/completion.zsh.inc" ]] && source "$HOME/google-cloud-sdk/completion.zsh.inc"
+fi
+
+# mise（go / node / pnpm / python / terraform 等のバージョン管理。.mise.toml/.tool-versions を解決）
+if (( $+commands[mise] )); then
+  eval "$(mise activate zsh)"
+fi
+
+# iOS と Android のビルド環境（入っている機械でだけ設定する）
+if [[ -d /Applications/Xcode.app/Contents/Developer ]]; then
+  export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
+fi
+if [[ -d "$HOME/Library/Android/sdk" ]]; then
+  export ANDROID_HOME="$HOME/Library/Android/sdk"
+  export ANDROID_SDK_ROOT="$ANDROID_HOME"
+  path+=("$ANDROID_HOME/emulator" "$ANDROID_HOME/platform-tools")
+fi
 
 # ------------------------------
-# カスタム関数とフック
+# 誤操作の防止
 # ------------------------------
+# 危険な形のコマンドを、実行前に止める。エイリアスを展開した後の形で判定するので、
+# g push origin main のような書き方や、&& でつないだ後ろのコマンドも対象になる。
+# どうしても実行したいときは、先頭に \ を付ける（例: \git push origin main）。
 
-WARNING_MESSAGE="\e[33m[Warn] If you want to run this command, escape it with a '\'."
+# >>> guards（scripts/test-guards.zsh がこの範囲を読み込む）
 
-# 危険なgitコマンドを防止
-function check_dangerous_git_commands() {
-  if [[ $2 = "git push origin master" ]]; then
-      echo ${WARNING_MESSAGE}
-      kill -INT 0
-  elif [[ $2 = "git push origin main" ]]; then
-      echo ${WARNING_MESSAGE}
-      kill -INT 0
-  elif [[ $2 = "git push origin develop" ]]; then
-      echo ${WARNING_MESSAGE}
-      kill -INT 0
-  elif [[ $2 = "git push origin staging" ]]; then
-      echo ${WARNING_MESSAGE}
-      kill -INT 0
-  elif [[ $2 = "git push origin HEAD" ]]; then
-      echo ${WARNING_MESSAGE}
-      kill -INT 0
+# 単純コマンド 1 つ（単語の並び）が止めるべきものなら 0 を返す
+_is_dangerous_simple_command() {
+  emulate -L zsh
+  local -a words
+  words=("$@")
+
+  # 前に付く代入、sudo、command などを外して、実際に動くコマンドを先頭にする
+  while (( $#words )); do
+    if [[ $words[1] =~ '^[A-Za-z_][A-Za-z0-9_]*=' ]]; then
+      shift words
+    elif [[ $words[1] == sudo ]]; then
+      shift words
+      while (( $#words )) && [[ $words[1] == -* ]]; do
+        # 引数を取るオプションは、その引数ごと外す
+        if [[ $words[1] == -[ughpCDRTU] ]]; then
+          shift words
+        fi
+        (( $#words )) && shift words
+      done
+    elif [[ $words[1] == (command|noglob|nocorrect|time|nohup|env|exec) ]]; then
+      shift words
+    else
+      break
+    fi
+  done
+  (( $#words )) || return 1
+
+  case $words[1] in
+    git)
+      # 保護したいブランチへの直接の push
+      case "${words[*]}" in
+        'git push origin master'|'git push origin main'|'git push origin develop'|'git push origin staging'|'git push origin HEAD')
+          return 0 ;;
+      esac
+      ;;
+    rm)
+      # ルートやホームを丸ごと消す再帰削除
+      local recursive=0 options_done=0 w v quoting
+      local -a targets
+      for w in ${words[2,-1]}; do
+        if (( ! options_done )) && [[ $w == -* ]]; then
+          case $w in
+            --) options_done=1 ;;
+            --recursive) recursive=1 ;;
+            --*) ;;
+            *) [[ $w == *[rR]* ]] && recursive=1 ;;
+          esac
+        else
+          targets+=($w)
+        fi
+      done
+      (( recursive )) || return 1
+
+      for w in $targets; do
+        # 引用符の種類を見て、外した中身を取り出す
+        if [[ $w == \'*\' ]]; then
+          quoting=single; v=${w[2,-2]}
+        elif [[ $w == *\"* ]]; then
+          quoting=double; v=${w//\"/}
+        else
+          quoting=none; v=$w
+        fi
+
+        # ルート
+        [[ $v == / ]] && return 0
+        [[ $quoting == none && $v == '/*' ]] && return 0
+
+        # 展開済みのホームのパス（どの引用でも同じ場所を指す）
+        [[ $v == $HOME || $v == $HOME/ ]] && return 0
+        [[ $quoting != single && $v == "$HOME/*" ]] && return 0
+
+        # $HOME と ${HOME}（単一引用符の中では展開されない）
+        if [[ $quoting != single ]]; then
+          case $v in
+            '$HOME'|'$HOME/'|'$HOME/*'|'${HOME}'|'${HOME}/'|'${HOME}/*') return 0 ;;
+          esac
+        fi
+
+        # ~ と、今いる場所の全部（引用符の中では展開されない）
+        if [[ $quoting == none ]]; then
+          case $v in
+            '~'|'~/'|'~/*') return 0 ;;
+            .|./|'*'|'./*') [[ $PWD == / || $PWD == $HOME ]] && return 0 ;;
+          esac
+        fi
+      done
+      ;;
+    code)
+      # ルートや打ち間違いで VSCode を開く
+      case "${words[*]}" in
+        'code /'|'code ,'|'code ,.'|'code .,') return 0 ;;
+      esac
+      ;;
+  esac
+  return 1
+}
+
+# コマンドの全文を ; && || | で区切り、止めるべき単純コマンドが 1 つでもあれば 0 を返す
+_is_dangerous_command() {
+  emulate -L zsh
+  local -a words segment
+  local w
+  words=(${(z)1} ';')
+  for w in $words; do
+    case $w in
+      ';'|'&&'|'||'|'|'|'|&'|'&'|'&!'|'&|')
+        if (( $#segment )) && _is_dangerous_simple_command $segment; then
+          return 0
+        fi
+        segment=()
+        ;;
+      *) segment+=($w) ;;
+    esac
+  done
+  return 1
+}
+
+# preexec フック。$1 は入力したままの文字列、$3 はエイリアスを展開した全文
+_block_dangerous_command() {
+  if _is_dangerous_command "${3:-$1}"; then
+    print -P "%F{yellow}[Warn] If you want to run this command, escape it with a '\\\\'.%f"
+    kill -INT 0
   fi
 }
 
-# 危険なrmコマンドを防止
-function check_dangerous_rm_commands() {
-  # ホームディレクトリやルートディレクトリの削除を防ぐ
-  if [[ $2 =~ "rm -rf /" ]] || [[ $2 =~ "rm -fr /" ]] || [[ $2 =~ "rm -f -r /" ]] || [[ $2 =~ "rm -r -f /" ]]; then
-      echo ${WARNING_MESSAGE}
-      kill -INT 0
-  elif [[ $2 =~ "rm -rf ~" ]] || [[ $2 =~ "rm -fr ~" ]] || [[ $2 =~ "rm -f -r ~" ]] || [[ $2 =~ "rm -r -f ~" ]]; then
-      echo ${WARNING_MESSAGE}
-      kill -INT 0
-  elif [[ $2 =~ "rm -rf /*" ]] || [[ $2 =~ "rm -fr /*" ]] || [[ $2 =~ "rm -f -r /*" ]] || [[ $2 =~ "rm -r -f /*" ]]; then
-      echo ${WARNING_MESSAGE}
-      kill -INT 0
-  elif [[ $2 =~ "rm -rf \$HOME" ]] || [[ $2 =~ "rm -fr \$HOME" ]] || [[ $2 =~ "rm -f -r \$HOME" ]] || [[ $2 =~ "rm -r -f \$HOME" ]]; then
-      echo ${WARNING_MESSAGE}
-      kill -INT 0
-  elif [[ $2 =~ "rm -rf ." ]] && [[ $PWD = "/" ]]; then
-      echo ${WARNING_MESSAGE}
-      kill -INT 0
-  elif [[ $2 = "rm -rf *" ]] && [[ $PWD = "/" ]]; then
-      echo ${WARNING_MESSAGE}
-      kill -INT 0
-  fi
-}
-
-# 誤ったVSCode起動を防止
-function check_opening_vscode() {
-  if [ $2 = "code /" ] || [ $2 = "code ," ] || [ "$2" = "code ,." ] || [ "$2" = "code .," ]; then
-      echo ${WARNING_MESSAGE}
-      kill -INT 0
-  fi
-}
+# <<< guards
 
 setopt prompt_subst
 autoload -Uz add-zsh-hook
-add-zsh-hook preexec check_dangerous_git_commands
-add-zsh-hook preexec check_dangerous_rm_commands
-add-zsh-hook preexec check_opening_vscode
+add-zsh-hook preexec _block_dangerous_command
 
-# The next line updates PATH for the Google Cloud SDK.
-if [ -f '/Users/yuto/google-cloud-sdk/path.zsh.inc' ]; then . '/Users/yuto/google-cloud-sdk/path.zsh.inc'; fi
+# ------------------------------
+# この機械だけの設定
+# ------------------------------
 
-# The next line enables shell command completion for gcloud.
-if [ -f '/Users/yuto/google-cloud-sdk/completion.zsh.inc' ]; then . '/Users/yuto/google-cloud-sdk/completion.zsh.inc'; fi
-
-# Added by Antigravity
-export PATH="/Users/yuto/.antigravity/antigravity/bin:$PATH"
+# Git で管理しない設定。インストーラーが ~/.zshrc に追記した行で、この機械だけのものもここへ移す
+[[ -f "$HOME/.zshrc.local" ]] && source "$HOME/.zshrc.local"

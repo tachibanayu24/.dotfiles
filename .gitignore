@@ -19,3 +19,8 @@ nvim/lazy-lock.json
 
 # tmp
 .tmp/
+
+# このリポジトリを ZDOTDIR にして zsh を起動したときに生成されるもの
+.zim/
+.zcompdump*
+.zsh_history

@@ -1,0 +1,152 @@
+#!/bin/zsh
+# .zshrc の誤操作防止が、止めるべきものだけを止めるかを確かめる。
+# 使い方: zsh -f scripts/test-guards.zsh .zshrc
+#
+# 前半は判定の関数を直接呼ぶ。後半は擬似端末で対話シェルを起動し、
+# preexec フックとして実際に止まるか（エイリアスの展開を含む）を確かめる。
+
+src=${1:A}
+guards=$(awk '/^# >>> guards/,/^# <<< guards/' $src)
+[[ -n $guards ]] || { print "guards の範囲が見つからない: $src"; exit 1 }
+eval "$guards"
+
+fail=0
+t() { # 期待(block|allow) コマンド [今いる場所]
+  local expect=$1 cmd=$2 r
+  local PWD=${3:-/tmp/work}
+  if _is_dangerous_command "$cmd"; then r=block; else r=allow; fi
+  [[ $r == $expect ]] || { print "FAIL: expected $expect got $r: $cmd (PWD=$PWD)"; fail=1 }
+}
+
+# git
+t block 'git push origin main'
+t block 'git push origin HEAD'
+t block 'true && git push origin main'
+t block 'git add . ; git push origin master'
+t block 'sudo git push origin main'
+t allow 'git push origin feature/x'
+t allow 'git push'
+t allow '\git push origin main'
+t allow 'echo git push origin main'
+
+# rm: ルートとホーム
+t block 'rm -rf /'
+t block 'rm -fr /*'
+t block 'rm -r -f ~'
+t block 'rm -rf ~/'
+t block 'rm -Rf ~/*'
+t block 'rm -rf $HOME'
+t block 'rm -rf "$HOME"'
+t block 'rm -rf "${HOME}"'
+t block 'rm -rf ${HOME}/'
+t block 'rm -rf "$HOME"/*'
+t block "rm -rf $HOME"
+t block "rm -rf '$HOME'"
+t block 'rm --recursive --force /'
+t block 'rm -rf -- /'
+t block 'sudo rm -rf "$HOME"'
+t block 'sudo -u root rm -rf /'
+t block 'FOO=1 rm -rf ~'
+t block 'command rm -rf ~'
+t block 'ls && rm -rf ~'
+t block 'ls | xargs echo; rm -rf /'
+
+# rm: 止めないもの
+t allow 'rm -rf /tmp/foo'
+t allow 'rm -rf ~/Downloads/foo'
+t allow 'rm -rf ./build'
+t allow 'rm -rf node_modules'
+t allow 'rm /'
+t allow 'rm -f ~/a.txt'
+t allow 'rm -rf "~"'
+t allow "rm -rf '\$HOME'"
+t allow "rm -rf '~'"
+t allow 'rm -rf build && ls /'
+t allow 'rm -rf build; cd ~'
+t allow 'rm -rf .'
+t allow 'rm -rf *'
+t allow '\rm -rf /'
+t allow 'echo rm -rf /'
+
+# rm: 今いる場所の全部
+t block 'rm -rf .' /
+t block 'rm -rf *' /
+t block 'rm -rf *' $HOME
+t block 'rm -rf ./*' $HOME
+
+# code
+t block 'code /'
+t block 'code ,.'
+t allow 'code .'
+
+# そのほか
+t allow 'ls'
+t allow ''
+t allow 'echo "a ; b"'
+
+(( fail )) && exit 1
+print "guard: 判定 ok"
+
+# ---- 擬似端末で、フックとして止まるかを確かめる ----
+zmodload zsh/zpty || { print "zpty が使えないので、フックの検査を飛ばした"; exit 0 }
+
+tmp=$(mktemp -d)
+trap 'rm -rf $tmp' EXIT
+log=$tmp/reached.log
+: > $log
+
+cat > $tmp/.zshrc <<RC
+$guards
+autoload -Uz add-zsh-hook
+add-zsh-hook preexec _block_dangerous_command
+alias g='git'
+# 本物を動かさず、ここまで届いたことだけを記録する
+git() { print "git \$*" >> $log }
+rm() { print "rm \$*" >> $log }
+PS1='> '
+RC
+
+zpty hook env ZDOTDIR=$tmp LOGF=$log TERM=dumb zsh -i
+
+# 端末の出力を読み捨てる（溜めたままにすると中のシェルが止まる）
+drain() { local chunk; while zpty -r -t hook chunk 2>/dev/null; do :; done }
+
+# コマンドを 1 つ送り、中のシェルが次のコマンドを受け付けるところまで待つ
+n=0
+send() {
+  local i
+  (( n++ ))
+  zpty -w hook "$1"
+  sleep 0.3; drain
+  zpty -w hook "print SYNC$n >> \$LOGF"
+  for i in {1..50}; do
+    drain
+    grep -qx "SYNC$n" $log && return 0
+    sleep 0.1
+  done
+  print "FAIL: 中のシェルが応答しない: $1"
+  exit 1
+}
+
+sleep 0.5; drain
+send 'git push origin main'          # 止まる
+send 'g push origin main'            # エイリアス経由でも止まる
+send 'true && g push origin main'    # つないだ後ろでも止まる
+send 'rm -rf ~'                      # 止まる
+send 'git push origin feature/x'     # 通る
+send 'g status'                      # 通る
+send '\git push origin main'         # \ を付ければ通る
+send 'rm -rf ./build'                # 通る
+zpty -w hook 'exit'
+sleep 0.3
+zpty -d hook 2>/dev/null
+
+expected=$'git push origin feature/x\ngit status\ngit push origin main\nrm -rf ./build'
+actual=$(grep -v '^SYNC' $log)
+if [[ $actual != $expected ]]; then
+  print "FAIL: フックを通ったコマンドが期待と違う"
+  print -r -- "[期待]"; print -r -- $expected
+  print -r -- "[実際]"; print -r -- $actual
+  exit 1
+fi
+print "guard: フック ok"

@@ -1,7 +1,6 @@
 # AI & Productivity
 anthropic.claude-code
 github.copilot
-github.copilot-chat
 openai.chatgpt
 
 # Code Quality & Formatting
