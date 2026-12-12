@@ -19,14 +19,16 @@
   "sidebar": {
     // 1 ワークスペース 1 行で、状態を色付きアイコンで出す
     "compactAgentStatus": true,
-    // 選択中のワークスペースの見せ方（leftRail, solidFill, rail, border, wash, lift, typography, washRail, blueWashColorRail）
-    "activeTabIndicatorStyle": "wash",
+    // 選択中のワークスペースの見せ方。solidFill にすると行全体が色で塗られる
+    "activeTabIndicatorStyle": "leftRail",
     "pathLastSegmentOnly": true,
     // 右サイドバー（Dock）の最大幅。agent view が折り返さない幅にする
     "rightMaxWidth": 560
   },
   // ワークスペースの色を Tokyo Night に揃える
   "workspaceColors": {
+    // 色は行を塗りつぶさず左端の細い線で示し、選択中の行は淡い色にする
+    "subtleSelection": true,
     "colors": {
       "Blue": "#7aa2f7",
       "Purple": "#bb9af7",
