@@ -32,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 | エージェントへの指示（`agents/AGENTS.md`）と Claude Code の設定 | 入る | 入る |
 | CLI（`Brewfile`） | 入る | 入る |
 | フォント、GUI アプリ、iOS のビルド環境（`Brewfile.desktop`） | 入る | 入らない |
-| Ghostty、Karabiner-Elements、VSCode の設定と拡張 | 入る | 入らない |
+| Ghostty、cmux、Karabiner-Elements、VSCode の設定と拡張 | 入る | 入らない |
 
 `--headless` は入れるものを減らすだけで、既に入っているものは消さない。
 
@@ -45,7 +45,7 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 | `.gitconfig` | Git の設定とエイリアス |
 | `Brewfile`、`Brewfile.desktop` | Homebrew で入れるもの |
 | `nvim/` | Neovim の設定（kickstart.nvim が土台） |
-| `ghostty/`、`karabiner/`、`vscode/` | 各アプリの設定 |
+| `ghostty/`、`cmux/`、`karabiner/`、`vscode/` | 各アプリの設定 |
 | `agents/AGENTS.md` | どのリポジトリでもエージェントに守らせる指示の原本 |
 | `claude/` | Claude Code の設定（`settings.json`）とステータスライン |
 | `scripts/test.sh` | 一時ディレクトリを HOME にして `install.sh` を検査する |
@@ -74,6 +74,14 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 Claude Code は、`/config` やモデルの切り替え、プラグインの有効化のときにこのファイルを自分で書き換える。リポジトリに差分が出たら、引き継ぎたい変更だけをコミットする。公開されるので、この機械だけのパスや非公開のリポジトリの名前が入っていないかを確かめる。保存のときにリンクが実ファイルに置き換わっていないかは `./install.sh --check` で分かる。
 
 フックは [claude-code-remote](https://github.com/tachibanayu24/claude-code-remote) のスクリプト（`~/.claude/hooks/`）を呼ぶ。新しい機械では、それを入れるまでフックが失敗する。認証情報の入った `~/.claude/hooks/.env` は、このリポジトリに入れない。
+
+## 端末
+
+ふだん使う端末は [cmux](https://cmux.com/)。エージェントを並べて見るための端末で、フォント、配色、透過、キーは `ghostty/config` をそのまま読む。見た目を変えるときは `ghostty/config` を直す。
+
+`cmux/cmux.json` には cmux だけの設定を、`cmux/dock.json` には右側に常駐させる端末を書く。ドックには `claude agents`（背景で動いているセッションの一覧）を置いてある。ドックの定義が効くのは初めて開くときだけで、その後は前回の配置が復元される。
+
+Ghostty も入れてある。Ctrl+` のクイックターミナルは cmux に無いので、使うときは Ghostty を起動しておく。
 
 ## この機械だけの設定
 

@@ -13,6 +13,7 @@ cask "notion"
 cask "visual-studio-code"
 cask "google-chrome"
 cask "ghostty"
+cask "cmux"  # エージェントを並べて見る端末。見た目とキーは Ghostty の設定を読む
 cask "chatgpt"
 cask "claude"
 cask "raycast"

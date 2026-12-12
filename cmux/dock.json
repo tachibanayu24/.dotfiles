@@ -1,0 +1,9 @@
+{
+  "controls": [
+    {
+      "id": "agents",
+      "title": "Agents",
+      "command": "claude agents"
+    }
+  ]
+}
