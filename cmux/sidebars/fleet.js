@@ -351,8 +351,24 @@ function meter(label, read, colorOf) {
   ]).frame({ maxWidth: "infinity" });
 }
 
+function githubRow(github) {
+  const count = (label, key, ...extra) => HStack({ spacing: 4 }, [
+    sysLabel(label),
+    sysValue(() => String(github()?.[key] ?? 0), () => (github()?.[key] ? TEXT : FAINT)),
+    ...extra,
+  ]);
+  return HStack({ spacing: 4 }, [
+    count("REV", "rev"),
+    Spacer({ minLength: 0 }),
+    count("PR", "pr", sysValue(() => (github()?.failed ? "×" + github().failed : ""), "#f7768e")),
+    Spacer({ minLength: 0 }),
+    count("ISS", "iss"),
+  ]);
+}
+
 function sysPanel() {
   const net = () => sysData()?.net ?? null;
+  const github = () => sysData()?.github;
   return VStack({ spacing: 4, alignment: "leading" }, [
     HStack({ spacing: 10 }, [
       // + は給電中
@@ -369,6 +385,7 @@ function sysPanel() {
         sysValue(() => (net() ? "↑" + rateText(net().up) : ""), SUBTEXT),
       ]).frame({ maxWidth: "infinity" }),
     ]),
+    ForEach({ items: () => (github() ? [github()] : []), key: () => "github" }, githubRow),
   ]).paddingTop(4);
 }
 
