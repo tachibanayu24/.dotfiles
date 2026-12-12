@@ -13,8 +13,9 @@
     "warnBeforeClosingTab": true,
     // タブが 1 枚のペインではタブバーを描かない
     "tabBarVisibility": "multiple-tabs",
-    // ワークスペースのタイトルバーを消し、操作をサイドバーに寄せる
-    "minimalMode": true
+    // タイトルバーを残す。消す設定（true）にすると、いちばん上のペインのタブバーがタイトルバーを兼ねるので、
+    // 上の tabBarVisibility が効かず、分割するたびに各ペインにタブバーが出る
+    "minimalMode": false
   },
   "sidebar": {
     // 1 ワークスペース 1 行で、状態を色付きアイコンで出す
