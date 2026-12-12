@@ -15,9 +15,13 @@ printf "%b\033[38;5;109m %s\033[0m" "$sep" "$dir"
 # どのワークスペースのセッションが上限に近いかを、開かずに見分けるため
 if [ -n "$CMUX_WORKSPACE_ID" ] && command -v cmux >/dev/null 2>&1; then
     used=$(echo "$input" | jq -r '.context_window.used_percentage // empty' 2>/dev/null)
-    if [ -n "$used" ]; then
+    used=${used%.*}
+    # ステータスラインは頻繁に描き直される。値が変わったときだけ cmux を呼ぶ
+    memo="${TMPDIR:-/tmp}/claude-statusline-context-$CMUX_WORKSPACE_ID"
+    if [ -n "$used" ] && [ "$used" != "$(cat "$memo" 2>/dev/null)" ]; then
+        echo "$used" > "$memo"
         fraction=$(awk -v p="$used" 'BEGIN { if (p > 100) p = 100; if (p < 0) p = 0; printf "%.2f", p / 100 }')
         # 表示を待たせないよう裏で送る
-        cmux set-progress "$fraction" --label "context ${used%.*}%" >/dev/null 2>&1 &
+        cmux set-progress "$fraction" --label "context ${used}%" >/dev/null 2>&1 &
     fi
 fi
