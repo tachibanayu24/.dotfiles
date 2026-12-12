@@ -333,13 +333,13 @@ add-zsh-hook preexec _block_dangerous_command
 # cmux
 # ------------------------------
 
-# 色が付いていないワークスペースに、Tokyo Night の 6 色から 1 つを付ける。
+# 色が付いていないワークスペースに、cmux.json のパレットと同じくすんだ 6 色から 1 つを付ける。
 # 色はワークスペースの ID から決まるので、何度走っても同じ色になる。手で付けた色は変えない。
 _cmux_auto_color() {
   [[ -n "$CMUX_WORKSPACE_ID" ]] || return 0
   local ws="${1:-$CMUX_WORKSPACE_ID}"
   cmux sidebar-state --workspace "$ws" 2>/dev/null | grep -q '^color=none$' || return 0
-  local -a colors=('#7aa2f7' '#bb9af7' '#7dcfff' '#9ece6a' '#e0af68' '#f7768e')
+  local -a colors=('#3c4a6f' '#52476f' '#3d5a72' '#485a3e' '#5f4f3d' '#673b4a')
   local sum; sum=$(print -rn -- "$ws" | cksum | cut -d' ' -f1)
   cmux workspace-action --workspace "$ws" --action set-color \
     --color "${colors[$(( sum % ${#colors} + 1 ))]}" >/dev/null 2>&1

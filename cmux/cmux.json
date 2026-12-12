@@ -19,24 +19,28 @@
   "sidebar": {
     // 1 ワークスペース 1 行で、状態を色付きアイコンで出す
     "compactAgentStatus": true,
-    // 選択中のワークスペースの見せ方。solidFill にすると行全体が色で塗られる
-    "activeTabIndicatorStyle": "leftRail",
+    // 行全体をワークスペースの色で塗る。leftRail にすると左端の細い線だけになる
+    "activeTabIndicatorStyle": "solidFill",
     "pathLastSegmentOnly": true,
     // 右サイドバー（Dock）の最大幅。agent view が折り返さない幅にする
     "rightMaxWidth": 560
   },
-  // ワークスペースの色を Tokyo Night に揃える
+  // ワークスペースの色。Tokyo Night の各色を背景に 35% だけ混ぜた、くすんだ色にしている。
+  // 行全体を塗っても文字が読めるよう、明るい原色は使わない
   "workspaceColors": {
-    // 色は行を塗りつぶさず左端の細い線で示し、選択中の行は淡い色にする
-    "subtleSelection": true,
+    // 暗い画面向けの自動の明るさ補正を切り、指定した色のまま出す
+    "brightenInDarkMode": false,
+    // 選択中の行。cmux は選択中の行をそのワークスペースの色では塗れないので、
+    // どの色とも並べられる明るめの灰青にしている
+    "selectionColor": "#565f89",
     "colors": {
-      "Blue": "#7aa2f7",
-      "Purple": "#bb9af7",
-      "Cyan": "#7dcfff",
-      "Green": "#9ece6a",
-      "Yellow": "#e0af68",
-      "Red": "#f7768e",
-      "Gray": "#414868"
+      "Blue": "#3c4a6f",
+      "Purple": "#52476f",
+      "Cyan": "#3d5a72",
+      "Green": "#485a3e",
+      "Yellow": "#5f4f3d",
+      "Red": "#673b4a",
+      "Gray": "#2f3549"
     }
   },
   "terminal": {
