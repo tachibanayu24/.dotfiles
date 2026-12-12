@@ -27,8 +27,8 @@ if [ -n "$CMUX_WORKSPACE_ID" ] && command -v cmux >/dev/null 2>&1; then
 fi
 
 # 利用枠（5 時間や 7 日で使った割合と、戻る時刻）が分かるときは、置き場のファイルに書く。
-# 状況を出す画面がこれを読む。1 契約 1 ファイルで、設定の置き場所を分けて複数のアカウントを
-# 使うときは、その置き場所の名前で区別する
+# 利用枠を出す画面がこれを読んで、どのアカウントがあるかを知り、問い合わせられないときの数字にも使う。
+# 1 契約 1 ファイルで、設定の置き場所を分けて複数のアカウントを使うときは、その置き場所の名前で区別する
 limits=$(echo "$input" | jq -c '
     [(.rate_limits // {}) | to_entries[]
      | select((.value | type) == "object" and .value.used_percentage != null)
@@ -46,11 +46,13 @@ if [ -n "$limits" ] && [ "$limits" != "[]" ]; then
     dir="${AGENT_USAGE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-usage}"
     file="$dir/$account.json"
     # 中身が変わったときだけ書く。書きかけを読まれないよう、別の名前で書いてから置き換える
-    if [ "$plan $limits" != "$(jq -r '"\(.plan // "") \(.windows | tojson)"' "$file" 2>/dev/null)" ]; then
+    if [ "claude $plan $limits" != "$(jq -r '"\(.source // "") \(.plan // "") \(.windows | tojson)"' "$file" 2>/dev/null)" ]; then
         mkdir -p "$dir" &&
-            jq -n -c --arg name "$account" --arg plan "$plan" --argjson windows "$limits" \
-                '{name: $name, updatedAt: now | floor, windows: $windows}
-                 + (if $plan == "" then {} else {plan: $plan} end)' > "$file.$$" 2>/dev/null &&
+            jq -n -c --arg name "$account" --arg plan "$plan" --arg config "${CLAUDE_CONFIG_DIR:-}" \
+                --argjson windows "$limits" \
+                '{name: $name, source: "claude", updatedAt: now | floor, windows: $windows}
+                 + (if $plan == "" then {} else {plan: $plan} end)
+                 + (if $config == "" then {} else {configDir: $config} end)' > "$file.$$" 2>/dev/null &&
             mv -f "$file.$$" "$file"
     fi
 fi
