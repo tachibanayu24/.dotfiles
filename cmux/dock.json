@@ -3,7 +3,7 @@
     {
       "id": "agents",
       "title": "Agents",
-      "command": "PATH=\"$HOME/.local/bin:$PATH\" claude agents"
+      "command": "PATH=\"$HOME/.local/bin:$PATH\"; if command -v agent-board >/dev/null; then agent-board; else claude agents; fi"
     }
   ]
 }
