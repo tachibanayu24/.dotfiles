@@ -22,6 +22,10 @@ brew "n"                # Node.js のバージョン管理
 brew "pnpm"             # Node.js のパッケージ管理
 brew "awscli"           # AWS CLI
 cask "ngrok"            # ローカルのサーバーを外に公開する
+brew "uv"               # Python のツールとスクリプトの実行
+brew "gitleaks"         # コミットに認証情報が混ざっていないかの検査
 
 # Useful Tools
 brew "jq"               # JSON processor
+brew "rclone"           # クラウドストレージとの同期
+brew "ffmpeg"           # 動画と音声の変換

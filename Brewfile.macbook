@@ -4,6 +4,9 @@
 cask "font-hack-nerd-font"            # VSCode が使う
 cask "font-jetbrains-mono-nerd-font"  # Ghostty が使う
 
+# Development Tools
+brew "cocoapods"        # iOS のビルド
+
 # GUI Applications
 cask "slack"
 cask "notion"
@@ -18,3 +21,4 @@ cask "the-unarchiver"
 cask "itsycal"
 cask "zoom"
 cask "giphy-capture"
+cask "libreoffice"      # Word や PowerPoint のファイルの変換
