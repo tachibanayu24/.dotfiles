@@ -79,7 +79,7 @@ Claude Code は、`/config` やモデルの切り替え、プラグインの有�
 
 ふだん使う端末は [cmux](https://cmux.com/)。エージェントを並べて見るための端末で、フォント、配色、透過、キーは `ghostty/config` をそのまま読む。見た目を変えるときは `ghostty/config` を直す。
 
-`cmux/cmux.json` には cmux だけの設定を、`cmux/dock.json` には右側に常駐させる端末を書く。ドックには `claude agents`（背景で動いているセッションの一覧）を置いてある。ドックの定義が効くのは初めて開くときだけで、その後は前回の配置が復元される。
+`cmux/cmux.json` には cmux だけの設定を、`cmux/dock.json` には右側に常駐させる端末を書く。ドックには `claude agents`（バックグラウンドで動いているセッションの一覧）を置いてある。ドックの定義が効くのは初めて開くときだけで、その後は前回の配置が復元される。
 
 Ghostty も入れてある。Ctrl+` のクイックターミナルは cmux に無いので、使うときは Ghostty を起動しておく。
 
