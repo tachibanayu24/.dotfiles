@@ -124,7 +124,8 @@ def github_counts():
         failed = urls("prs", "--author=@me", "--checks=failure")
         assigned = urls("issues", "--assignee=@me", "--updated", *recent)
         owned = urls("issues", "--owner=" + login, "--updated", *recent)
-        return {"rev": len(reviews), "pr": len(authored), "failed": len(failed), "iss": len(assigned | owned)}
+        authored_issues = urls("issues", "--author=@me", "--updated", *recent)
+        return {"rev": len(reviews), "pr": len(authored), "failed": len(failed), "iss": len(assigned | owned | authored_issues)}
     except (ValueError, KeyError, TypeError):
         return None
 
