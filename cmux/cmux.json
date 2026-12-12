@@ -50,6 +50,8 @@
   // 完了は短い音、返事が要るものは聞き間違えない音、失敗は低い音。完了だけ Claude と Codex で音を変える。
   // Glass、Hero、Tink は本人の好みに合わないので使わない
   "notifications": {
+    // 通知を出したペインを見ている最中でも音を鳴らす（既定では鳴らない）
+    "soundWhenFocused": true,
     "soundOverrides": {
       "claude": {
         "turnDone": { "sound": "Pop" },
