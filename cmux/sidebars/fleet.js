@@ -110,8 +110,14 @@ const boardAgents = computed(() => {
   return groups;
 });
 
+// Claude 以外は cmux 本体の状態をそのまま使う。終了を伝えないまま止まると「実行中」のまま残るので、
+// 長く動きの無いものは外す
+const STUCK = 600;
+const stuck = (a) => a.kind !== "claude" && a.status === "working"
+  && num(a.lastActivityAt) !== null && now() - a.lastActivityAt > STUCK;
+
 function agentsOf(w) {
-  const native = list(w?.agents);
+  const native = list(w?.agents).filter((a) => !stuck(a));
   const board = boardAgents();
   if (!board || !w) return native;
   return [...(board.get(w.id.toLowerCase()) ?? []), ...native.filter((a) => a.kind !== "claude")];
