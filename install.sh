@@ -253,6 +253,9 @@ if [ "$HEADLESS" -eq 0 ]; then
     echo ""
     echo "=== 画面のある機械向け ==="
     link "$DOTPATH/ghostty" "$HOME/.config/ghostty"
+    # cmux は端末の見た目とキーを ghostty/config から読む。ここで張るのは cmux だけの設定
+    link "$DOTPATH/cmux/cmux.json" "$HOME/.config/cmux/cmux.json"
+    link "$DOTPATH/cmux/dock.json" "$HOME/.config/cmux/dock.json"
     link "$DOTPATH/karabiner/karabiner.json" "$HOME/.config/karabiner/karabiner.json"
 
     VSCODE_USER_DIR="$HOME/Library/Application Support/Code/User"

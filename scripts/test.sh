@@ -51,6 +51,7 @@ done
 
 echo "== Claude Code の設定 =="
 plutil -convert json -o /dev/null claude/settings.json || die "claude/settings.json が JSON として読めない"
+plutil -convert json -o /dev/null cmux/dock.json || die "cmux/dock.json が JSON として読めない"
 # 公開されるので、この機械だけのパスを入れない
 if grep -n "/Users/" claude/settings.json agents/AGENTS.md; then die "決め打ちのパスが入っている"; fi
 
@@ -83,11 +84,14 @@ for mode in desktop headless; do
 
     if [ "$mode" = desktop ]; then
         assert_link "$home/.config/ghostty" "$ROOT/ghostty"
+        assert_link "$home/.config/cmux/cmux.json" "$ROOT/cmux/cmux.json"
+        assert_link "$home/.config/cmux/dock.json" "$ROOT/cmux/dock.json"
         assert_link "$home/.config/karabiner/karabiner.json" "$ROOT/karabiner/karabiner.json"
         # 空白を含むパス
         assert_link "$home/Library/Application Support/Code/User/settings.json" "$ROOT/vscode/settings.json"
     else
         [ ! -e "$home/.config/ghostty" ] || die "--headless で GUI の設定が入った"
+        [ ! -e "$home/.config/cmux" ] || die "--headless で GUI の設定が入った"
         [ ! -e "$home/.config/karabiner" ] || die "--headless で GUI の設定が入った"
         [ ! -e "$home/Library/Application Support/Code/User/settings.json" ] || die "--headless で VSCode の設定が入った"
     fi

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://raw.githubusercontent.com/manaflow-ai/cmux/main/web/data/cmux.schema.json",
+  "schemaVersion": 1,
+
+  // 端末の見た目（フォント、配色、透過、余白）とキーは ghostty/config から読まれる。
+  // ここには cmux だけの設定を書く。書いていない項目は cmux の既定値になる。
+
+  "app": {
+    "appearance": "dark",
+    // Ghostty の分割線と同じ青（Tokyo Night）
+    "accentColor": "#7aa2f7",
+    "sendAnonymousTelemetry": false,
+    "warnBeforeClosingTab": true
+  },
+  "terminal": {
+    "copyOnSelect": false
+  },
+  "paneBorderColor": "#7aa2f7"
+}
