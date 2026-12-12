@@ -41,13 +41,16 @@ if [ -n "$limits" ] && [ "$limits" != "[]" ]; then
         "" | "$HOME/.claude") ;;
         *) account=$(basename "$CLAUDE_CONFIG_DIR" | tr -c 'A-Za-z0-9._\n-' '-'); account=${account#.} ;;
     esac
+    # プランの名前は、Claude Code が自分の設定に控えているものを使う
+    plan=$(jq -r '.oauthAccount.planDisplayName // empty' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" 2>/dev/null)
     dir="${AGENT_USAGE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-usage}"
     file="$dir/$account.json"
     # 中身が変わったときだけ書く。書きかけを読まれないよう、別の名前で書いてから置き換える
-    if [ "$limits" != "$(jq -c '.windows' "$file" 2>/dev/null)" ]; then
+    if [ "$plan $limits" != "$(jq -r '"\(.plan // "") \(.windows | tojson)"' "$file" 2>/dev/null)" ]; then
         mkdir -p "$dir" &&
-            jq -n -c --arg name "$account" --argjson windows "$limits" \
-                '{name: $name, updatedAt: now | floor, windows: $windows}' > "$file.$$" 2>/dev/null &&
+            jq -n -c --arg name "$account" --arg plan "$plan" --argjson windows "$limits" \
+                '{name: $name, updatedAt: now | floor, windows: $windows}
+                 + (if $plan == "" then {} else {plan: $plan} end)' > "$file.$$" 2>/dev/null &&
             mv -f "$file.$$" "$file"
     fi
 fi
