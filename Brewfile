@@ -21,6 +21,7 @@ brew "gh"               # GitHub CLI
 brew "n"                # Node.js のバージョン管理
 brew "pnpm"             # Node.js のパッケージ管理
 brew "awscli"           # AWS CLI
+brew "cloud-sql-proxy"  # 手元から Cloud SQL へつなぐ
 cask "ngrok"            # ローカルのサーバーを外に公開する
 brew "uv"               # Python のツールとスクリプトの実行
 brew "gitleaks"         # コミットに認証情報が混ざっていないかの検査
