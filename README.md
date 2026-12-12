@@ -29,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 | | 通常 | `--headless` |
 |---|---|---|
 | zsh、Git、Neovim の設定 | 入る | 入る |
-| エージェントへの指示（`agents/AGENTS.md`）と Claude Code のステータスライン | 入る | 入る |
+| エージェントへの指示（`agents/AGENTS.md`）と Claude Code の設定 | 入る | 入る |
 | CLI（`Brewfile`） | 入る | 入る |
 | フォント、GUI アプリ、iOS のビルド環境（`Brewfile.desktop`） | 入る | 入らない |
 | Ghostty、Karabiner-Elements、VSCode の設定と拡張 | 入る | 入らない |
@@ -47,7 +47,7 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 | `nvim/` | Neovim の設定（kickstart.nvim が土台） |
 | `ghostty/`、`karabiner/`、`vscode/` | 各アプリの設定 |
 | `agents/AGENTS.md` | どのリポジトリでもエージェントに守らせる指示の原本 |
-| `claude/` | Claude Code の個人設定 |
+| `claude/` | Claude Code の設定（`settings.json`）とステータスライン |
 | `scripts/test.sh` | 一時ディレクトリを HOME にして `install.sh` を検査する |
 | `AGENTS.md`、`CLAUDE.md` | このリポジトリを編集するエージェントへの注意 |
 
@@ -66,6 +66,14 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 ツールが保存のときにリンクを実ファイルに置き換えると、書き足した内容がリポジトリに入らなくなる。`./install.sh --check` で見つけられる。
 
 公開されるので、社名や案件の話は書かない。
+
+## Claude Code の設定
+
+`claude/settings.json` を `~/.claude/settings.json` からリンクする。許可するコマンド、言語、モデル、フック、有効にするプラグインが入っている。
+
+Claude Code は、`/config` やモデルの切り替え、プラグインの有効化のときにこのファイルを自分で書き換える。リポジトリに差分が出たら、引き継ぎたい変更だけをコミットする。公開されるので、この機械だけのパスや非公開のリポジトリの名前が入っていないかを確かめる。保存のときにリンクが実ファイルに置き換わっていないかは `./install.sh --check` で分かる。
+
+フックは [claude-code-remote](https://github.com/tachibanayu24/claude-code-remote) のスクリプト（`~/.claude/hooks/`）を呼ぶ。新しい機械では、それを入れるまでフックが失敗する。認証情報の入った `~/.claude/hooks/.env` は、このリポジトリに入れない。
 
 ## この機械だけの設定
 
