@@ -82,6 +82,10 @@ function lead(w) {
 
 const stateOf = (w) => STATE[lead(w)?.status] ?? null;
 const prOf = (w) => (w?.pr && num(w.pr.number) !== null ? w.pr : null);
+// 未読バッジの直径
+const BADGE = 15;
+const unreadText = (w) =>
+  Text(() => (w()?.unread > 0 ? String(w().unread) : "")).font("caption2").bold();
 const PR_COLOR = { open: "#9ece6a", merged: "#bb9af7", closed: "#f7768e" };
 const isWaiting = (w) => lead(w)?.status === "needs_input";
 // 返事待ちは 1 秒ごとに明滅させて、目を引く
@@ -884,13 +888,19 @@ function workspaceRow(w, entry) {
     ]),
     ZStack({}, [
       // Unread badge at rest; on hover it yields to the close button.
-      Text(() => (w()?.unread > 0 ? String(w().unread) : ""))
-        .font("caption2").bold().color("white")
-        .paddingHorizontal(() => (w()?.unread > 0 ? 5 : 0))
-        .paddingVertical(() => (w()?.unread > 0 ? 1 : 0))
-        .background(() => (w()?.unread > 0 ? "#E4573D" : null))
-        .cornerRadius(7)
-        .hideOnHover(),
+      // 1 桁は真円、2 桁以上は同じ高さのまま横に伸ばす。
+      // 背景は frame の内側にしか塗られず、frame の中の文字は左に寄るので、
+      // 透明な文字で大きさを決めた台を塗り、その上に数字を重ねて中央に置く
+      ZStack({}, [
+        HStack({ spacing: 0 }, [
+          unreadText(w).color("clear")
+            .paddingHorizontal(() => (w()?.unread > 9 ? 4 : 0))
+            .frame(() => (w()?.unread > 0 ? { minWidth: BADGE, height: BADGE } : { minWidth: 0, height: 0 })),
+        ])
+          .background(() => (w()?.unread > 0 ? "#E4573D" : null))
+          .cornerRadius(BADGE / 2),
+        unreadText(w).color("white"),
+      ]).hideOnHover(),
       // Pin marker shows when pinned and no unread badge claims the slot.
       Image("pin.fill")
         .font(8).color("tertiary")
