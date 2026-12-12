@@ -12,7 +12,6 @@ setopt HIST_IGNORE_ALL_DUPS
 setopt AUTO_CD              # cdなしでディレクトリ移動
 setopt AUTO_PUSHD           # cd履歴をスタックに保存
 setopt PUSHD_IGNORE_DUPS    # 重複したディレクトリをスタックに追加しない
-setopt APPEND_CREATE        # >> で新しいファイルを作れるようにする（zim の NO_CLOBBER は > での上書きだけを防ぐ）
 
 # Emacsキーバインド
 bindkey -e
@@ -69,6 +68,9 @@ else
   # zimfw がまだ入っていない機械では、標準のプロンプトのまま起動する
   print -u2 "zimfw が無いので、プロンプトと補完の設定を飛ばした（brew install zimfw で入る）"
 fi
+
+# zim の environment モジュールが有効にする NO_CLOBBER を外す（> での上書きと >> での新規作成を止めない）
+unsetopt NO_CLOBBER
 
 # プロジェクトに入っているコマンドを名前だけで呼ぶ。ほかのどのコマンドよりも後に探す
 path+=(./node_modules/.bin)
