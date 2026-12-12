@@ -12,6 +12,7 @@ setopt HIST_IGNORE_ALL_DUPS
 setopt AUTO_CD              # cdなしでディレクトリ移動
 setopt AUTO_PUSHD           # cd履歴をスタックに保存
 setopt PUSHD_IGNORE_DUPS    # 重複したディレクトリをスタックに追加しない
+setopt APPEND_CREATE        # >> で新しいファイルを作れるようにする（zim の NO_CLOBBER は > での上書きだけを防ぐ）
 
 # Emacsキーバインド
 bindkey -e
