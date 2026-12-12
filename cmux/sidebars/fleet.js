@@ -59,10 +59,14 @@ function mix(hex, target, t) {
 const tintOf = (w) => (w && rgb(w.color) ? "#" + /^#?([0-9a-f]{6})/i.exec(w.color)[1] : null);
 
 // 行の塗り。選択していない行は色を透かして沈め、選択中は同じ色を明るくする
+// ブランチ名の色。幹から離れていれば青。選択中の行は地が明るいので、一段明るい字にする
+const branchColor = (w) => (offTrunk(w) ? "#7aa2f7" : isSelected(w) ? SUBTEXT : FAINT);
+
 function rowFill(w, selected, hovered) {
   const tint = tintOf(w);
   if (!tint) return selected ? NEUTRAL : (hovered ? "#7f7f7f24" : "#7f7f7f12");
-  if (selected) return mix(tint, TEXT, 0.2);
+  // 選択中は少しだけ明るくする。明るくしすぎると、薄い色で書いたブランチ名が読めなくなる
+  if (selected) return mix(tint, TEXT, 0.08);
   return tint + (hovered ? "cc" : "80");
 }
 
@@ -904,13 +908,13 @@ function workspaceRow(w, entry) {
             .onTap(() => focusWaiting(w())),
           // main から外れたブランチは明るく出す。コミットしていない変更があれば、黄の印を添える
           Image("arrow.triangle.branch")
-            .font(8).color(() => (offTrunk(w()) ? "#7aa2f7" : FAINT))
+            .font(8).color(() => branchColor(w()))
             .opacity(() => (w()?.branch ? 1 : 0)),
           Text(() => String(w()?.branch || ""))
             .font(9).monospaced()
             .lineLimit(1)
             .truncation("middle")
-            .color(() => (offTrunk(w()) ? "#7aa2f7" : FAINT)),
+            .color(() => branchColor(w())),
           Text(() => (w()?.dirty ? "✱" : ""))
             .font(8).weight("bold").lineLimit(1).fixedSize()
             .color("#e0af68"),
