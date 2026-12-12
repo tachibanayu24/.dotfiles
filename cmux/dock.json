@@ -3,7 +3,7 @@
     {
       "id": "agents",
       "title": "Agents",
-      "command": "claude agents"
+      "command": "PATH=\"$HOME/.local/bin:$PATH\" claude agents"
     }
   ]
 }
