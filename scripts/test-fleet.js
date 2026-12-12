@@ -41,3 +41,13 @@ for (const agents of [undefined, rows]) {
   assert.equal(fleet().run, 1);
   assert.equal(fleet().cap, 2);
 }
+// 終了を伝えないまま止まった Codex は「実行中」のまま残る。長く動きの無いものは数えない
+epoch = 2000;
+w.agents.push({ kind: "codex", status: "working", lastActivityAt: 1000 }, { kind: "codex", status: "working", lastActivityAt: 1900 });
+note(undefined);
+assert.equal(fleet().run, 2);
+assert.equal(fleet().cap, 3);
+note([{ workspaceId: id, phase: "idle" }]);
+anchor.description = anchor.description.replace('"at":80', '"at":1999');
+assert.equal(fleet().run, 2);
+assert.equal(fleet().cap, 3);
