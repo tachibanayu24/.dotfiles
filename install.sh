@@ -243,6 +243,10 @@ echo "=== エージェントへの指示 ==="
 link "$DOTPATH/agents/AGENTS.md" "$HOME/.claude/CLAUDE.md"
 link "$DOTPATH/agents/AGENTS.md" "$HOME/.codex/AGENTS.md"
 link "$DOTPATH/agents/AGENTS.md" "$HOME/.gemini/GEMINI.md"
+
+echo ""
+echo "=== Claude Code の設定 ==="
+link "$DOTPATH/claude/settings.json" "$HOME/.claude/settings.json"
 link "$DOTPATH/claude/statusline.sh" "$HOME/.claude/statusline.sh"
 
 if [ "$HEADLESS" -eq 0 ]; then

@@ -49,6 +49,11 @@ for f in .zshrc scripts/*.zsh; do
     zsh -n "$f"
 done
 
+echo "== Claude Code の設定 =="
+plutil -convert json -o /dev/null claude/settings.json || die "claude/settings.json が JSON として読めない"
+# 公開されるので、この機械だけのパスを入れない
+if grep -n "/Users/" claude/settings.json agents/AGENTS.md; then die "決め打ちのパスが入っている"; fi
+
 echo "== 誤操作防止 =="
 zsh -f scripts/test-guards.zsh .zshrc
 
@@ -72,6 +77,7 @@ for mode in desktop headless; do
     assert_link "$home/.gemini/GEMINI.md" "$ROOT/agents/AGENTS.md"
     assert_link "$home/.claude/CLAUDE.md" "$ROOT/agents/AGENTS.md"
     assert_link "$home/.claude/statusline.sh" "$ROOT/claude/statusline.sh"
+    assert_link "$home/.claude/settings.json" "$ROOT/claude/settings.json"
     grep -rqx "previous zshrc" "$home/.dotfiles-backup" || die "既存の .zshrc が退避されていない: $mode"
     grep -rqx "previous claude" "$home/.dotfiles-backup" || die "既存の CLAUDE.md が退避されていない: $mode"
 
