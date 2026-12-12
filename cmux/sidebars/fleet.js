@@ -755,7 +755,7 @@ function workspaceRow(w, entry) {
         HStack({ spacing: 4 }, [
           // Cmd+数字で飛べる番号。状態の点の真下に置く
           Text(() => String(shortcutDigits().get(w()?.id) ?? ""))
-            .font(8).monospaced().weight("bold")
+            .font(10).monospaced().weight("bold")
             .lineLimit(1)
             .color(() => (isSelected(w()) ? SUBTEXT : FAINT))
             .frame({ width: 8 }),
