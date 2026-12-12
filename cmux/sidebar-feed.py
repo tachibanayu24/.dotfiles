@@ -117,12 +117,13 @@ def github_counts():
         login = sh("gh", "api", "user", "-q", ".login").strip()
         if not login:
             return None
-        cutoff = datetime.now(timezone.utc).date() - timedelta(days=30)
+        # 動きの無い古い Issue は数えない。直近 1 年に更新されたものだけにする
+        recent = (">=" + (datetime.now(timezone.utc).date() - timedelta(days=365)).isoformat(),)
         reviews = urls("prs", "--review-requested=@me")
         authored = urls("prs", "--author=@me")
         failed = urls("prs", "--author=@me", "--checks=failure")
-        assigned = urls("issues", "--assignee=@me")
-        owned = urls("issues", "--owner=" + login, "--updated", ">=" + cutoff.isoformat())
+        assigned = urls("issues", "--assignee=@me", "--updated", *recent)
+        owned = urls("issues", "--owner=" + login, "--updated", *recent)
         return {"rev": len(reviews), "pr": len(authored), "failed": len(failed), "iss": len(assigned | owned)}
     except (ValueError, KeyError, TypeError):
         return None

@@ -87,7 +87,9 @@ case "$* " in
             *' --checks=failure '*) echo '[{"url":"p1"}]' ;;
             *) echo '[{"url":"p1"},{"url":"p2"}]' ;;
         esac ;;
-    "search issues"*' --assignee=@me '*) echo '[{"url":"i1"},{"url":"i2"}]' ;;
+    "search issues"*' --assignee=@me '*)
+        case " $* " in *" --updated >=$CUTOFF "*) ;; *) exit 1 ;; esac
+        echo '[{"url":"i1"},{"url":"i2"}]' ;;
     "search issues"*' --owner=octo '*)
         case " $* " in *" --updated >=$CUTOFF "*) ;; *) exit 1 ;; esac
         [ -z "$GH_FAIL" ] || exit 1
@@ -101,7 +103,7 @@ import os
 import runpy
 from datetime import datetime, timedelta, timezone
 
-os.environ["CUTOFF"] = (datetime.now(timezone.utc).date() - timedelta(days=30)).isoformat()
+os.environ["CUTOFF"] = (datetime.now(timezone.utc).date() - timedelta(days=365)).isoformat()
 feed = runpy.run_path("cmux/sidebar-feed.py")
 assert "github_counts" in feed, "GitHub 集計が無い"
 counts = feed["github_counts"]
