@@ -13,7 +13,6 @@ brew "mise"             # 言語とツールのバージョン管理（.zshrc �
 brew "ripgrep"          # Neovim の検索（telescope）が使う
 brew "curl"
 brew "wget"
-brew "tree"             # ディレクトリのツリー表示（eza がある機械では .zshrc の tree 関数が先に効く）
 
 # Development Tools
 brew "docker"
