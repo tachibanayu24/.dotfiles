@@ -256,6 +256,8 @@ if [ "$HEADLESS" -eq 0 ]; then
     # cmux は端末の見た目とキーを ghostty/config から読む。ここで張るのは cmux だけの設定
     link "$DOTPATH/cmux/cmux.json" "$HOME/.config/cmux/cmux.json"
     link "$DOTPATH/cmux/dock.json" "$HOME/.config/cmux/dock.json"
+    # ドックの端末を開く部品。dock.json が呼ぶ
+    link "$DOTPATH/cmux/dock-control" "$HOME/.config/cmux/dock-control"
     # 左のサイドバー。張っただけでは切り替わらない。使うときは cmux sidebar select fleet
     link "$DOTPATH/cmux/sidebars/fleet.js" "$HOME/.config/cmux/sidebars/fleet.js"
     # サイドバーに機械の状態を渡す常駐。cmux の中で開いたシェルが起こす（.zshrc）

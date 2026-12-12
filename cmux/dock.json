@@ -3,12 +3,12 @@
     {
       "id": "agents",
       "title": "Agents",
-      "command": "PATH=\"$HOME/.local/bin:$PATH\"; if command -v agent-board >/dev/null; then agent-board; else claude agents; fi"
+      "command": "\"$HOME/.config/cmux/dock-control\" agent-board claude agents"
     },
     {
       "id": "usage",
       "title": "Usage",
-      "command": "PATH=\"$HOME/.local/bin:$PATH\"; if command -v agent-usage >/dev/null; then agent-usage; else exec \"${SHELL:-/bin/sh}\"; fi"
+      "command": "\"$HOME/.config/cmux/dock-control\" agent-usage"
     }
   ]
 }
