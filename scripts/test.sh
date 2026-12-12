@@ -73,6 +73,43 @@ dock agent-none || die "dock-control が、代わりが無いときにシェル�
 # cmux が無い機械でも開ける
 [ "$(HOME="$DOCK/home" PATH="$SAFE_PATH" "$ROOT/cmux/dock-control" agent-x)" = "board" ] || die "dock-control が、cmux の無い機械で開けない"
 
+echo "== サイドバーの GitHub 集計 =="
+cat > "$STUB/gh" <<'GH'
+#!/bin/sh
+[ "$*" = "api user -q .login" ] && { echo octo; exit 0; }
+for flag in --state=open --archived=false "--limit 200" "--json url"; do
+    case " $* " in *" $flag "*) ;; *) exit 1 ;; esac
+done
+case "$* " in
+    "search prs"*' --review-requested=@me '*) echo '[]' ;;
+    "search prs"*' --author=@me '*)
+        case " $* " in
+            *' --checks=failure '*) echo '[{"url":"p1"}]' ;;
+            *) echo '[{"url":"p1"},{"url":"p2"}]' ;;
+        esac ;;
+    "search issues"*' --assignee=@me '*) echo '[{"url":"i1"},{"url":"i2"}]' ;;
+    "search issues"*' --owner=octo '*)
+        case " $* " in *" --updated >=$CUTOFF "*) ;; *) exit 1 ;; esac
+        [ -z "$GH_FAIL" ] || exit 1
+        echo '[{"url":"i2"},{"url":"i3"}]' ;;
+    *) exit 1 ;;
+esac
+GH
+chmod +x "$STUB/gh"
+HOME="$TMP" PATH="$STUB:$SAFE_PATH" GH_FAIL= /usr/bin/python3 - <<'PY'
+import os
+import runpy
+from datetime import datetime, timedelta, timezone
+
+os.environ["CUTOFF"] = (datetime.now(timezone.utc).date() - timedelta(days=30)).isoformat()
+feed = runpy.run_path("cmux/sidebar-feed.py")
+assert "github_counts" in feed, "GitHub 集計が無い"
+counts = feed["github_counts"]
+assert counts() == {"rev": 0, "pr": 2, "failed": 1, "iss": 3}, "Issue の和集合か PR の内訳が違う"
+os.environ["GH_FAIL"] = "1"
+assert counts() is None, "検索の一部が失敗したのに値を返した"
+PY
+
 echo "== 誤操作防止 =="
 zsh -f scripts/test-guards.zsh .zshrc
 

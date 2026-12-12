@@ -18,10 +18,14 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
+from datetime import datetime, timedelta, timezone
 
 MARK = "@sys "
 INTERVAL = 5  # 集めて書く間隔（秒）
+GITHUB_INTERVAL = 5 * 60
+GITHUB_MAX_AGE = 30 * 60
 RESOLVE_SECONDS = 60  # 書き先を探し直す間隔
 GIVE_UP = 6  # cmux に続けてこの回数届かなければ終わる
 TAKEOVER_SECONDS = 15  # 前の cmux が起こしたものが終わるのを待つ長さ
@@ -74,6 +78,57 @@ def counters():
         if len(fields) >= 10 and fields[2].startswith("<Link"):
             return route.group(1), int(fields[6]), int(fields[9])
     return None
+
+
+def github_counts():
+    """全検索が成功したときだけ、レビュー依頼、自分の PR と CI 失敗、対応する Issue の件数を返す。"""
+    def urls(kind, *filters):
+        rows = json.loads(sh("gh", "search", kind, *filters, "--state=open", "--archived=false", "--limit", "200", "--json", "url"))
+        if not isinstance(rows, list):
+            raise ValueError("検索結果が配列ではない")
+        result = set()
+        for row in rows:
+            url = row["url"]
+            if not isinstance(url, str) or not url:
+                raise ValueError("検索結果に URL が無い")
+            result.add(url)
+        return result
+
+    try:
+        login = sh("gh", "api", "user", "-q", ".login").strip()
+        if not login:
+            return None
+        cutoff = datetime.now(timezone.utc).date() - timedelta(days=30)
+        reviews = urls("prs", "--review-requested=@me")
+        authored = urls("prs", "--author=@me")
+        failed = urls("prs", "--author=@me", "--checks=failure")
+        assigned = urls("issues", "--assignee=@me")
+        owned = urls("issues", "--owner=" + login, "--updated", ">=" + cutoff.isoformat())
+        return {"rev": len(reviews), "pr": len(authored), "failed": len(failed), "iss": len(assigned | owned)}
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+class GitHubFeed:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.counts = None
+        self.updated_at = 0
+
+    def run(self):
+        while True:
+            counts = github_counts()
+            if counts is not None:
+                with self.lock:
+                    self.counts = counts
+                    self.updated_at = time.time()
+            time.sleep(GITHUB_INTERVAL)
+
+    def latest(self):
+        with self.lock:
+            if 0 <= time.time() - self.updated_at <= GITHUB_MAX_AGE:
+                return self.counts
+            return None
 
 
 def carrier():
@@ -147,6 +202,8 @@ def main():
     if not lock:
         return
 
+    github = GitHubFeed()
+    threading.Thread(target=github.run, daemon=True).start()
     cores = int(sh("sysctl", "-n", "hw.ncpu") or 0)
     total = int(sh("sysctl", "-n", "hw.memsize") or 0)
     target, resolved_at, misses = None, 0.0, 0
@@ -170,7 +227,7 @@ def main():
                 return
         if not target:
             continue  # グループが無いか、どのアンカーにも人が書いた説明文がある
-        note = MARK + json.dumps({"at": int(at), "bat": battery(), "cpu": cpu(cores), "mem": memory(total), "net": net}, separators=(",", ":"))
+        note = MARK + json.dumps({"at": int(at), "bat": battery(), "cpu": cpu(cores), "mem": memory(total), "net": net, "github": github.latest()}, separators=(",", ":"))
         if not sh(CMUX, "workspace-action", "--workspace", target, "--action", "set-description", "--description", note):
             target = None  # 書き先が消えた。次の周期で探し直す
 
