@@ -52,6 +52,7 @@ done
 echo "== Claude Code の設定 =="
 plutil -convert json -o /dev/null claude/settings.json || die "claude/settings.json が JSON として読めない"
 plutil -convert json -o /dev/null cmux/dock.json || die "cmux/dock.json が JSON として読めない"
+/usr/bin/python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' cmux/sidebar-feed.py || die "cmux/sidebar-feed.py が Python として読めない"
 # 公開されるので、この機械だけのパスを入れない
 if grep -n "/Users/" claude/settings.json agents/AGENTS.md; then die "決め打ちのパスが入っている"; fi
 
@@ -87,6 +88,7 @@ for mode in desktop headless; do
         assert_link "$home/.config/cmux/cmux.json" "$ROOT/cmux/cmux.json"
         assert_link "$home/.config/cmux/dock.json" "$ROOT/cmux/dock.json"
         assert_link "$home/.config/cmux/sidebars/fleet.js" "$ROOT/cmux/sidebars/fleet.js"
+        assert_link "$home/.config/cmux/sidebar-feed.py" "$ROOT/cmux/sidebar-feed.py"
         assert_link "$home/.config/karabiner/karabiner.json" "$ROOT/karabiner/karabiner.json"
         # 空白を含むパス
         assert_link "$home/Library/Application Support/Code/User/settings.json" "$ROOT/vscode/settings.json"
