@@ -1,38 +1,39 @@
 # .dotfiles
 
-tachibanayu24 の個人用の設定ファイル。コマンド 1 つで新しい Mac に入る。
+tachibanayu24 の個人用の設定ファイル。本人が手で使う環境を、どの Mac でも同じにする。コマンド 1 つで新しい Mac に入る。
 
 ## セットアップ
 
 新しい Mac では、次の 1 行で Homebrew の導入からリンクの作成までを行う。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/install.sh | bash -s -- --profile macbook
+curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/install.sh | bash
 ```
 
 リポジトリが手元にあるときは、その中の `install.sh` を流す。
 
 ```bash
-./install.sh                   # 前回と同じプロファイル（初回は macbook）
-./install.sh --profile server  # 画面のない常駐機向け
-./install.sh --no-brew         # Homebrew とパッケージの導入を飛ばす
-./install.sh --dry-run         # 何をするかだけ表示する
+./install.sh             # すべて入れる
+./install.sh --headless  # 画面のない機械向け。GUI アプリとその設定を入れない
+./install.sh --no-brew   # Homebrew とパッケージの導入を飛ばす
+./install.sh --dry-run   # 何をするかだけ表示する
 ```
 
-`install.sh` は途中で質問せず、何度流しても同じ結果になる。リンク先に既にファイルがあるときは消さずに `~/.dotfiles-backup/<日時>/` へ退避する。
+`install.sh` は途中で質問せず、何度流しても同じ結果になる。リンク先に既にファイルやリンクがあるときは、消さずに `~/.dotfiles-backup/<日時>-<乱数>/` へ退避する。失敗したものがあれば最後にまとめて表示し、終了コードを 1 にする。
 
-## プロファイル
+質問はしないが、人の操作が要る場面はある。Homebrew の導入と一部のアプリ（Karabiner-Elements など）は管理者のパスワードを求める。手で入れたアプリが既にあると、同じアプリの cask は入らず、失敗として表示される。
 
-機械の種類で入れるものを切り替える。選んだプロファイルは `~/.config/dotfiles/profile` に記録され、次回からは指定しなくてよい。
+## 入るもの
 
-| | macbook | server |
+| | 通常 | `--headless` |
 |---|---|---|
 | zsh、Git、Neovim の設定 | 入る | 入る |
-| 共通の CLI（`Brewfile`） | 入る | 入る |
-| フォントと GUI アプリ（`Brewfile.macbook`） | 入る | 入らない |
+| エージェントへの指示（`agents/AGENTS.md`）と Claude Code のステータスライン | 入る | 入る |
+| CLI（`Brewfile`） | 入る | 入る |
+| フォント、GUI アプリ、iOS のビルド環境（`Brewfile.desktop`） | 入る | 入らない |
 | Ghostty、Karabiner-Elements、VSCode の設定と拡張 | 入る | 入らない |
-| `zsh/macbook.zsh`（Claude Code のエイリアス、iOS と Android のビルド環境） | 入る | 入らない |
-| `Brewfile.server`、`zsh/server.zsh` | 入らない | 入る |
+
+`--headless` は入れるものを減らすだけで、既に入っているものは消さない。
 
 ## 構成
 
@@ -40,20 +41,36 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 |---|---|
 | `install.sh` | セットアップの入口 |
 | `.zshrc`、`.zimrc`、`.tachibanayu24.zsh-theme` | zsh（ZIM Framework）の設定とプロンプト |
-| `zsh/<profile>.zsh` | プロファイルごとの zsh の設定 |
 | `.gitconfig` | Git の設定とエイリアス |
-| `Brewfile`、`Brewfile.<profile>` | Homebrew で入れるもの |
+| `Brewfile`、`Brewfile.desktop` | Homebrew で入れるもの |
 | `nvim/` | Neovim の設定（kickstart.nvim が土台） |
 | `ghostty/`、`karabiner/`、`vscode/` | 各アプリの設定 |
+| `agents/AGENTS.md` | どのリポジトリでもエージェントに守らせる指示の原本 |
+| `claude/` | Claude Code の個人設定 |
 | `scripts/test.sh` | 一時ディレクトリを HOME にして `install.sh` を検査する |
+| `AGENTS.md`、`CLAUDE.md` | このリポジトリを編集するエージェントへの注意 |
+
+## エージェントへの指示
+
+`agents/AGENTS.md` が原本で、各エージェントが読む場所からリンクする。書き換えるのはこの 1 つだけでよい。
+
+| エージェント | リンクを張る場所 |
+|---|---|
+| Claude Code | `~/.claude/CLAUDE.md` |
+| Codex | `~/.codex/AGENTS.md` |
+| Gemini CLI、Antigravity | `~/.gemini/GEMINI.md` |
+
+公開されるので、社名や案件の話は書かない。
 
 ## この機械だけの設定
 
 Git で管理したくない設定は `~/.zshrc.local` に書く。`.zshrc` が最後に読み込む。ツールのインストーラーが `~/.zshrc` に追記した行は、リポジトリの `.zshrc` に差分として現れるので、残すものは該当の節に整理し、この機械だけのものは `~/.zshrc.local` に移す。
 
+特定の役割の機械（常時稼働のサーバーなど）に固有の設定は、このリポジトリには置かない。その機械を構成する側が、`--headless` で dotfiles を入れたうえで足す。
+
 ## 誤操作の防止
 
-`.zshrc` は、次のコマンドを実行前に止める。実行したいときは先頭に `\` を付ける。
+`.zshrc` は、次のコマンドを実行前に止める。エイリアスを展開した後の形で判定し、`&&` や `;` でつないだ後ろのコマンドも対象にする。実行したいときは先頭に `\` を付ける。
 
 - `git push origin main` など、保護したいブランチへの直接の push
 - ルートやホームを丸ごと消す `rm -r`

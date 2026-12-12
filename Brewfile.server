@@ -1,3 +1,0 @@
-# Brewfile.server（画面のない常駐機に入れるもの）
-
-brew "tmux"             # SSH が切れてもセッションを残す

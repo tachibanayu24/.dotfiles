@@ -1,5 +1,5 @@
 # Brewfile（どの機械にも入れる CLI）
-# install.sh がこのファイルと Brewfile.<profile> を続けて流す
+# install.sh がこのファイルを流し、--headless でなければ Brewfile.desktop も流す
 
 # CLI Tools
 brew "git"

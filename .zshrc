@@ -134,6 +134,7 @@ alias dc="docker compose"
 alias reload='exec $SHELL -l'
 alias python='python3'
 alias ports='lsof -iTCP -sTCP:LISTEN -n -P'  # listen 中のポートと PID を一覧
+alias claude-yolo='claude --dangerously-skip-permissions'
 
 # 代替コマンドは、入っている機械でだけ差し替える
 (( $+commands[nvim] )) && alias vim='nvim'
@@ -175,6 +176,16 @@ fi
 # mise（go / node / pnpm / python / terraform 等のバージョン管理。.mise.toml/.tool-versions を解決）
 if (( $+commands[mise] )); then
   eval "$(mise activate zsh)"
+fi
+
+# iOS と Android のビルド環境（入っている機械でだけ設定する）
+if [[ -d /Applications/Xcode.app/Contents/Developer ]]; then
+  export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
+fi
+if [[ -d "$HOME/Library/Android/sdk" ]]; then
+  export ANDROID_HOME="$HOME/Library/Android/sdk"
+  export ANDROID_SDK_ROOT="$ANDROID_HOME"
+  path+=("$ANDROID_HOME/emulator" "$ANDROID_HOME/platform-tools")
 fi
 
 # ------------------------------
@@ -318,10 +329,8 @@ autoload -Uz add-zsh-hook
 add-zsh-hook preexec _block_dangerous_command
 
 # ------------------------------
-# 機械ごとの設定
+# この機械だけの設定
 # ------------------------------
 
-# 機械の種類ごとの設定（install.sh --profile が zsh/<profile>.zsh をここにリンクする）
-[[ -f "$HOME/.config/dotfiles/profile.zsh" ]] && source "$HOME/.config/dotfiles/profile.zsh"
-# Git で管理しない、この機械だけの設定。インストーラーが追記する行もここへ移す
+# Git で管理しない設定。インストーラーが ~/.zshrc に追記した行で、この機械だけのものもここへ移す
 [[ -f "$HOME/.zshrc.local" ]] && source "$HOME/.zshrc.local"

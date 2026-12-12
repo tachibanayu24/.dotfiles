@@ -1,4 +1,4 @@
-# Brewfile.macbook（手元で使う機械に入れるフォントと GUI アプリ）
+# Brewfile.desktop（手元で使う機械に入れるフォント、GUI アプリ、iOS のビルド環境）。--headless では入れない
 
 # Fonts
 cask "font-hack-nerd-font"            # VSCode が使う
