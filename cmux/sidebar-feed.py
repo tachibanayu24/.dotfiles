@@ -8,8 +8,8 @@
 通信量は、OS が数えている送受信のバイト数の差分から出す。計測のための通信はしない。
 
 cmux は、自分の中で起動したプロセスからの接続しか受けない。そのため launchd からは動かせず、cmux の中で開いた
-シェル（.zshrc）が起こす。同時に動くのは 1 つだけで、2 つ目はすぐ終わる。cmux に届かなくなったら終わり、
-次に開いたシェルが起こし直す。
+シェル（.zshrc）が起こす。同時に動くのは 1 つだけで、2 つ目はすぐ終わる。起こした cmux が終わったら自分も終わり、
+起動し直した cmux のシェルが、新しいものを起こす。
 """
 
 import fcntl
@@ -23,7 +23,8 @@ import time
 MARK = "@sys "
 INTERVAL = 5  # 集めて書く間隔（秒）
 RESOLVE_SECONDS = 60  # 書き先を探し直す間隔
-GIVE_UP = 6  # cmux に続けてこの回数届かなければ終わる（cmux が終わったか、起動し直された）
+GIVE_UP = 6  # cmux に続けてこの回数届かなければ終わる
+TAKEOVER_SECONDS = 15  # 前の cmux が起こしたものが終わるのを待つ長さ
 LOCK = os.path.expanduser("~/.cache/cmux-sidebar-feed.lock")
 CMUX = shutil.which("cmux") or "/Applications/cmux.app/Contents/Resources/bin/cmux"
 
@@ -90,13 +91,61 @@ def carrier():
     return True, None
 
 
-def main():
-    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
-    lock = open(LOCK, "w")
+def cmux_pid():
+    """自分を起こした cmux 本体のプロセス。親をたどって探す。見つからなければ None。"""
+    pid = os.getpid()
+    for _ in range(32):
+        parent, _, command = sh("ps", "-o", "ppid=,comm=", "-p", str(pid)).strip().partition(" ")
+        if command.strip().endswith("/Contents/MacOS/cmux"):
+            return pid
+        if not parent.isdigit() or int(parent) <= 1:
+            return None
+        pid = int(parent)
+    return None
+
+
+def alive(pid):
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return  # もう動いている
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def take_lock(host):
+    """1 つだけ動くための錠。取れたらそのファイルを返す。同じ cmux のものがもう動いていれば None。
+
+    錠には、持ち主を起こした cmux のプロセス番号を書いておく。別の cmux（起動し直す前のもの）が起こした
+    持ち主は、その cmux が終わったのに気づいて終わるので、それを待って引き継ぐ。
+    """
+    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    lock = open(LOCK, "a+")
+    for _ in range(TAKEOVER_SECONDS):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lock.seek(0)
+            if lock.read().strip() == str(host):
+                return None
+            time.sleep(1)
+            continue
+        lock.seek(0)
+        lock.truncate()
+        lock.write(str(host))
+        lock.flush()
+        return lock
+    return None
+
+
+def main():
+    host = cmux_pid()
+    if not host:
+        return  # cmux の外で起こされた。接続を受けてもらえない
+    lock = take_lock(host)
+    if not lock:
+        return
 
     cores = int(sh("sysctl", "-n", "hw.ncpu") or 0)
     total = int(sh("sysctl", "-n", "hw.memsize") or 0)
@@ -104,6 +153,8 @@ def main():
     before, before_at = counters(), time.time()
     while True:
         time.sleep(INTERVAL)
+        if not alive(host):
+            return
         after, at = counters(), time.time()
         net = None
         if after and before and after[0] == before[0]:
