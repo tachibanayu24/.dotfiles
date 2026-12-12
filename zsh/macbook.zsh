@@ -1,10 +1,7 @@
 # 手元で使う機械（MacBook）だけに入れる設定。install.sh --profile macbook で読み込まれる。
 
 # Claude Code
-alias claude-rc='claude --dangerously-load-development-channels server:cc-remote'
 alias claude-yolo='claude --dangerously-skip-permissions'
-alias claude-rc-yolo='claude-rc --dangerously-skip-permissions'
-alias claude-yolo-rc='claude-rc --dangerously-skip-permissions'
 
 # iOS と Android のビルド環境
 if [[ -d /Applications/Xcode.app/Contents/Developer ]]; then
