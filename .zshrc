@@ -47,27 +47,34 @@ _path_prepend "$N_PREFIX/bin"
 _path_prepend "$HOME/.local/bin"
 _path_prepend "$HOME/.antigravity/antigravity/bin"
 
-# プロジェクトに入っているコマンドを名前だけで呼ぶ
-path+=(./node_modules/.bin)
-
 # ------------------------------
 # ZIM Framework 初期化
 # ------------------------------
 
 ZIM_CONFIG_FILE=${ZDOTDIR:-$HOME}/.zimrc
 ZIM_HOME=${ZDOTDIR:-${HOME}}/.zim
+_zimfw=${HOMEBREW_PREFIX:-/opt/homebrew}/opt/zimfw/share/zimfw.zsh
 # モジュールが不足している場合はインストールし、init.zshを更新
-if [[ ! ${ZIM_HOME}/init.zsh -nt ${ZIM_CONFIG_FILE:-${ZDOTDIR:-${HOME}}/.zimrc} ]]; then
-  source ${HOMEBREW_PREFIX:-/opt/homebrew}/opt/zimfw/share/zimfw.zsh init
+if [[ -r $_zimfw && ! ${ZIM_HOME}/init.zsh -nt ${ZIM_CONFIG_FILE} ]]; then
+  source $_zimfw init
 fi
-source ${ZIM_HOME}/init.zsh
+unset _zimfw
+
+if [[ -r ${ZIM_HOME}/init.zsh ]]; then
+  source ${ZIM_HOME}/init.zsh
+  # カスタムプロンプトテーマの読み込み（zim のモジュールを前提にしている）
+  source ${ZDOTDIR:-$HOME}/.tachibanayu24.zsh-theme
+else
+  # zimfw がまだ入っていない機械では、標準のプロンプトのまま起動する
+  print -u2 "zimfw が無いので、プロンプトと補完の設定を飛ばした（brew install zimfw で入る）"
+fi
+
+# プロジェクトに入っているコマンドを名前だけで呼ぶ。ほかのどのコマンドよりも後に探す
+path+=(./node_modules/.bin)
 
 # ------------------------------
 # ZIM モジュール設定
 # ------------------------------
-
-# カスタムプロンプトテーマの読み込み
-source ${ZDOTDIR:-$HOME}/.tachibanayu24.zsh-theme
 
 # 補完設定
 zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'
@@ -102,12 +109,14 @@ ZSH_HIGHLIGHT_HIGHLIGHTERS=(main brackets)
 
 # zsh-history-substring-search
 # 矢印キーで履歴検索を可能にする
-zmodload -F zsh/terminfo +p:terminfo
-for key ('^[[A' '^P' ${terminfo[kcuu1]}) bindkey ${key} history-substring-search-up
-for key ('^[[B' '^N' ${terminfo[kcud1]}) bindkey ${key} history-substring-search-down
-for key ('k') bindkey -M vicmd ${key} history-substring-search-up
-for key ('j') bindkey -M vicmd ${key} history-substring-search-down
-unset key
+if (( $+widgets[history-substring-search-up] )); then
+  zmodload -F zsh/terminfo +p:terminfo
+  for key ('^[[A' '^P' ${terminfo[kcuu1]}) bindkey ${key} history-substring-search-up
+  for key ('^[[B' '^N' ${terminfo[kcud1]}) bindkey ${key} history-substring-search-down
+  for key ('k') bindkey -M vicmd ${key} history-substring-search-up
+  for key ('j') bindkey -M vicmd ${key} history-substring-search-down
+  unset key
+fi
 
 # ------------------------------
 # エイリアス
@@ -171,13 +180,37 @@ fi
 # ------------------------------
 # 誤操作の防止
 # ------------------------------
-# 入力したコマンドが危険な形のとき、実行前に止める。
+# 危険な形のコマンドを、実行前に止める。エイリアスを展開した後の形で判定するので、
+# g push origin main のような書き方や、&& でつないだ後ろのコマンドも対象になる。
 # どうしても実行したいときは、先頭に \ を付ける（例: \git push origin main）。
 
-# 止めるべきコマンドなら 0 を返す。$1 は入力したままの文字列
-_is_dangerous_command() {
+# >>> guards（scripts/test-guards.zsh がこの範囲を読み込む）
+
+# 単純コマンド 1 つ（単語の並び）が止めるべきものなら 0 を返す
+_is_dangerous_simple_command() {
+  emulate -L zsh
   local -a words
-  words=(${(z)1})
+  words=("$@")
+
+  # 前に付く代入、sudo、command などを外して、実際に動くコマンドを先頭にする
+  while (( $#words )); do
+    if [[ $words[1] =~ '^[A-Za-z_][A-Za-z0-9_]*=' ]]; then
+      shift words
+    elif [[ $words[1] == sudo ]]; then
+      shift words
+      while (( $#words )) && [[ $words[1] == -* ]]; do
+        # 引数を取るオプションは、その引数ごと外す
+        if [[ $words[1] == -[ughpCDRTU] ]]; then
+          shift words
+        fi
+        (( $#words )) && shift words
+      done
+    elif [[ $words[1] == (command|noglob|nocorrect|time|nohup|env|exec) ]]; then
+      shift words
+    else
+      break
+    fi
+  done
   (( $#words )) || return 1
 
   case $words[1] in
@@ -190,22 +223,54 @@ _is_dangerous_command() {
       ;;
     rm)
       # ルートやホームを丸ごと消す再帰削除
-      local recursive=0 w
+      local recursive=0 options_done=0 w v quoting
+      local -a targets
       for w in ${words[2,-1]}; do
-        case $w in
-          --recursive) recursive=1 ;;
-          --*) ;;
-          -*) [[ $w == *[rR]* ]] && recursive=1 ;;
-        esac
+        if (( ! options_done )) && [[ $w == -* ]]; then
+          case $w in
+            --) options_done=1 ;;
+            --recursive) recursive=1 ;;
+            --*) ;;
+            *) [[ $w == *[rR]* ]] && recursive=1 ;;
+          esac
+        else
+          targets+=($w)
+        fi
       done
       (( recursive )) || return 1
-      for w in ${words[2,-1]}; do
-        case ${w//\"/} in
-          /|'/*'|'~'|'~/'|'~/*'|'$HOME'|'$HOME/'|'$HOME/*'|$HOME|$HOME/|"$HOME/*")
-            return 0 ;;
-          .|'*'|./|'./*')
-            [[ $PWD == / || $PWD == $HOME ]] && return 0 ;;
-        esac
+
+      for w in $targets; do
+        # 引用符の種類を見て、外した中身を取り出す
+        if [[ $w == \'*\' ]]; then
+          quoting=single; v=${w[2,-2]}
+        elif [[ $w == *\"* ]]; then
+          quoting=double; v=${w//\"/}
+        else
+          quoting=none; v=$w
+        fi
+
+        # ルート
+        [[ $v == / ]] && return 0
+        [[ $quoting == none && $v == '/*' ]] && return 0
+
+        # 展開済みのホームのパス（どの引用でも同じ場所を指す）
+        [[ $v == $HOME || $v == $HOME/ ]] && return 0
+        [[ $quoting != single && $v == "$HOME/*" ]] && return 0
+
+        # $HOME と ${HOME}（単一引用符の中では展開されない）
+        if [[ $quoting != single ]]; then
+          case $v in
+            '$HOME'|'$HOME/'|'$HOME/*'|'${HOME}'|'${HOME}/'|'${HOME}/*') return 0 ;;
+          esac
+        fi
+
+        # ~ と、今いる場所の全部（引用符の中では展開されない）
+        if [[ $quoting == none ]]; then
+          case $v in
+            '~'|'~/'|'~/*') return 0 ;;
+            .|./|'*'|'./*') [[ $PWD == / || $PWD == $HOME ]] && return 0 ;;
+          esac
+        fi
       done
       ;;
     code)
@@ -218,12 +283,35 @@ _is_dangerous_command() {
   return 1
 }
 
+# コマンドの全文を ; && || | で区切り、止めるべき単純コマンドが 1 つでもあれば 0 を返す
+_is_dangerous_command() {
+  emulate -L zsh
+  local -a words segment
+  local w
+  words=(${(z)1} ';')
+  for w in $words; do
+    case $w in
+      ';'|'&&'|'||'|'|'|'|&'|'&'|'&!'|'&|')
+        if (( $#segment )) && _is_dangerous_simple_command $segment; then
+          return 0
+        fi
+        segment=()
+        ;;
+      *) segment+=($w) ;;
+    esac
+  done
+  return 1
+}
+
+# preexec フック。$1 は入力したままの文字列、$3 はエイリアスを展開した全文
 _block_dangerous_command() {
-  if _is_dangerous_command "$1"; then
+  if _is_dangerous_command "${3:-$1}"; then
     print -P "%F{yellow}[Warn] If you want to run this command, escape it with a '\\\\'.%f"
     kill -INT 0
   fi
 }
+
+# <<< guards
 
 setopt prompt_subst
 autoload -Uz add-zsh-hook
