@@ -13,11 +13,16 @@ brew "mise"             # 言語とツールのバージョン管理（.zshrc �
 brew "ripgrep"          # Neovim の検索（telescope）が使う
 brew "curl"
 brew "wget"
+brew "tree"             # ディレクトリのツリー表示（eza がある機械では .zshrc の tree 関数が先に効く）
 
 # Development Tools
 brew "docker"
 brew "docker-compose"
 brew "gh"               # GitHub CLI
+brew "n"                # Node.js のバージョン管理
+brew "pnpm"             # Node.js のパッケージ管理
+brew "awscli"           # AWS CLI
+cask "ngrok"            # ローカルのサーバーを外に公開する
 
 # Useful Tools
 brew "jq"               # JSON processor
