@@ -7,7 +7,7 @@
 //   - 行の塗りはワークスペースの色。選択中は明るくなる
 //   - 状態は題の左の点の色だけで出す（緑: 実行中、紫: 手番終了、黄: 返事待ち）。
 //     経過時間や使用率などセッションの中身は右のボードが受け持ち、ここには重ねない
-//   - 2 行目は場所の情報。ブランチ（変更があれば印）、プルリクエストの番号、ポート、直近 3 分の稼働のグラフ
+//   - 2 行目は場所の情報。Cmd+数字で飛べる番号、ブランチ（変更があれば印）、プルリクエストの番号、ポート、直近 3 分の稼働のグラフ
 //   - 返事待ちのときだけ、札を出して行の縁ごと明滅させる
 //
 // 動きは 1 秒刻み（サイドバーが使える時計が 1 秒ごと）。回したりはせず、
@@ -531,6 +531,19 @@ const flatEntries = computed(() => {
   return [...pinned, ...rest];
 });
 
+// Cmd+数字で飛べる行の番号。本体と同じ数え方にしてある: 見えている通常の行に上から 1〜8、
+// 最後の行は常に 9。グループの見出しと、畳んだグループの中の行は数えない。
+// 本体は番号を渡してくれないので、ここで数え直している（manaflow-ai/cmux#41741）
+const shortcutDigits = computed(() => {
+  const ids = flatEntries().filter((e) => e.kind === "ws").map((e) => e.wsId);
+  const out = new Map();
+  ids.forEach((id, i) => {
+    if (i < 8) out.set(id, i + 1);
+    else if (i === ids.length - 1) out.set(id, 9);
+  });
+  return out;
+});
+
 // --- drop resolution ---------------------------------------------------------
 // `index` is the dragged row's slot in the flat list (headers included).
 // `extra.side` resolves the ambiguous boundary slots: "above" nests with the
@@ -740,6 +753,12 @@ function workspaceRow(w, entry) {
           Spacer({ minLength: 0 }),
         ]),
         HStack({ spacing: 4 }, [
+          // Cmd+数字で飛べる番号。状態の点の真下に置く
+          Text(() => String(shortcutDigits().get(w()?.id) ?? ""))
+            .font(8).monospaced().weight("bold")
+            .lineLimit(1)
+            .color(() => (isSelected(w()) ? SUBTEXT : FAINT))
+            .frame({ width: 8 }),
           // 返事待ちのときだけ札を出す。人の手が要るのはこの状態だけなので
           Text(() => (isWaiting(w()) ? "WAIT" : ""))
             .font(8).monospaced().weight("bold")
@@ -785,7 +804,7 @@ function workspaceRow(w, entry) {
             .onTap(() => { if (portsOf(w()).length) openURL("http://localhost:" + portsOf(w())[0]); }),
           Spacer({ minLength: 0 }),
           graphLine(() => rowSpark(w()), HEAT, 9).layoutPriority(2),
-        ]).paddingLeading(12),
+        ]),
       ]).frame({ maxWidth: "infinity" }),
     ]),
     ZStack({}, [
