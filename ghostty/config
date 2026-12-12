@@ -2,6 +2,8 @@
 # フォント設定
 # ------------------------------
 font-family = JetBrainsMono Nerd Font
+# 日本語（かな、漢字、全角記号）に使う書体を決めておく。指定しないと OS 任せになる
+font-codepoint-map = U+3000-U+30FF,U+4E00-U+9FFF,U+FF00-U+FFEF=Hiragino Sans
 font-size = 13
 font-thicken = true
 
