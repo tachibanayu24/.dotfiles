@@ -25,3 +25,30 @@ if [ -n "$CMUX_WORKSPACE_ID" ] && command -v cmux >/dev/null 2>&1; then
         cmux set-progress "$fraction" --label "context ${used}%" >/dev/null 2>&1 &
     fi
 fi
+
+# 利用枠（5 時間や 7 日で使った割合と、戻る時刻）が分かるときは、置き場のファイルに書く。
+# 状況を出す画面がこれを読む。1 契約 1 ファイルで、設定の置き場所を分けて複数のアカウントを
+# 使うときは、その置き場所の名前で区別する
+limits=$(echo "$input" | jq -c '
+    [(.rate_limits // {}) | to_entries[]
+     | select((.value | type) == "object" and .value.used_percentage != null)
+     | {label: ({five_hour: "5h", seven_day: "7d"}[.key] // .key),
+        used: (.value.used_percentage | floor), resetsAt: (.value.resets_at // 0)}]
+    | sort_by(.resetsAt)' 2>/dev/null)
+if [ -n "$limits" ] && [ "$limits" != "[]" ]; then
+    account=claude
+    case "${CLAUDE_CONFIG_DIR%/}" in
+        "" | "$HOME/.claude") ;;
+        *) account=$(basename "$CLAUDE_CONFIG_DIR" | tr -c 'A-Za-z0-9._\n-' '-'); account=${account#.} ;;
+    esac
+    dir="${AGENT_USAGE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-usage}"
+    file="$dir/$account.json"
+    # 中身が変わったときだけ書く。書きかけを読まれないよう、別の名前で書いてから置き換える
+    if [ "$limits" != "$(jq -c '.windows' "$file" 2>/dev/null)" ]; then
+        mkdir -p "$dir" &&
+            jq -n -c --arg name "$account" --argjson windows "$limits" \
+                '{name: $name, updatedAt: now | floor, windows: $windows}' > "$file.$$" 2>/dev/null &&
+            mv -f "$file.$$" "$file"
+    fi
+fi
+
