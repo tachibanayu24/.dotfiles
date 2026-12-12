@@ -56,6 +56,23 @@ plutil -convert json -o /dev/null cmux/dock.json || die "cmux/dock.json が JSON
 # 公開されるので、この機械だけのパスを入れない
 if grep -n "/Users/" claude/settings.json agents/AGENTS.md; then die "決め打ちのパスが入っている"; fi
 
+echo "== ドックの端末 =="
+/bin/sh -n cmux/dock-control
+# 偽の cmux に渡された引数を記録させ、再開コマンドの登録と、開くコマンドの選び方を確かめる
+DOCK="$TMP/dock"
+mkdir -p "$DOCK/bin" "$DOCK/home/.local/bin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/cmux.log"\n' "$DOCK" > "$DOCK/bin/cmux"
+printf '#!/bin/sh\necho board\n' > "$DOCK/home/.local/bin/agent-x"
+printf '#!/bin/sh\necho fallback "$@"\n' > "$DOCK/bin/other"
+chmod +x "$DOCK/bin/cmux" "$DOCK/home/.local/bin/agent-x" "$DOCK/bin/other"
+dock() { HOME="$DOCK/home" PATH="$DOCK/bin:$SAFE_PATH" SHELL=/usr/bin/true "$ROOT/cmux/dock-control" "$@"; }
+[ "$(dock agent-x other arg)" = "board" ] || die "dock-control が、入っているコマンドを開かない"
+[ "$(tail -1 "$DOCK/cmux.log")" = "'$ROOT/cmux/dock-control' agent-x other arg" ] || die "dock-control が、自分を再開コマンドとして登録しない: $(cat "$DOCK/cmux.log")"
+[ "$(dock agent-none other arg)" = "fallback arg" ] || die "dock-control が、代わりのコマンドを開かない"
+dock agent-none || die "dock-control が、代わりが無いときにシェルを開かない"
+# cmux が無い機械でも開ける
+[ "$(HOME="$DOCK/home" PATH="$SAFE_PATH" "$ROOT/cmux/dock-control" agent-x)" = "board" ] || die "dock-control が、cmux の無い機械で開けない"
+
 echo "== 誤操作防止 =="
 zsh -f scripts/test-guards.zsh .zshrc
 
@@ -87,6 +104,7 @@ for mode in desktop headless; do
         assert_link "$home/.config/ghostty" "$ROOT/ghostty"
         assert_link "$home/.config/cmux/cmux.json" "$ROOT/cmux/cmux.json"
         assert_link "$home/.config/cmux/dock.json" "$ROOT/cmux/dock.json"
+        assert_link "$home/.config/cmux/dock-control" "$ROOT/cmux/dock-control"
         assert_link "$home/.config/cmux/sidebars/fleet.js" "$ROOT/cmux/sidebars/fleet.js"
         assert_link "$home/.config/cmux/sidebar-feed.py" "$ROOT/cmux/sidebar-feed.py"
         assert_link "$home/.config/karabiner/karabiner.json" "$ROOT/karabiner/karabiner.json"
