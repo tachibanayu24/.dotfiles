@@ -52,7 +52,7 @@ window-padding-y = 10
 window-padding-color = extend
 window-decoration = true
 window-inherit-working-directory = true
-confirm-close-surface = false
+confirm-close-surface = true
 
 # ------------------------------
 # macOS 固有設定
@@ -101,5 +101,5 @@ desktop-notifications = true
 cursor-style = block
 cursor-style-blink = false
 mouse-hide-while-typing = true
-copy-on-select = clipboard
+copy-on-select = false
 scrollback-limit = 10000
