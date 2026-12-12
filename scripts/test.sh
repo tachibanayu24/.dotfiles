@@ -94,6 +94,27 @@ for mode in desktop headless; do
     echo "ok: $mode"
 done
 
+echo "== --check は食い違いを見つけ、何も変えない =="
+home="$TMP/fresh-headless"
+install "$home" --headless --check > /dev/null
+# アプリがリンクを実ファイルに置き換えた状況
+rm "$home/.claude/CLAUDE.md"
+echo "added by a tool" > "$home/.claude/CLAUDE.md"
+rm "$home/.gitconfig"
+snapshot "$home" > "$TMP/before.txt"
+if HOME="$home" PATH="$SAFE_PATH" /bin/bash "$ROOT/install.sh" --headless --check > "$TMP/check.log" 2>&1; then
+    die "食い違いがあるのに --check の終了コードが 0"
+fi
+snapshot "$home" > "$TMP/after.txt"
+diff "$TMP/before.txt" "$TMP/after.txt" > /dev/null || die "--check が HOME を変えた"
+grep -q "実ファイルになっている: $home/.claude/CLAUDE.md" "$TMP/check.log" || die "実ファイルへの置き換わりを報告していない"
+grep -q "リンクが無い: $home/.gitconfig" "$TMP/check.log" || die "無くなったリンクを報告していない"
+# 流し直すと、書き足された内容は退避され、リンクに戻る
+install "$home" --headless > /dev/null
+grep -rqx "added by a tool" "$home/.dotfiles-backup" || die "実ファイルに書かれた内容が退避されていない"
+install "$home" --headless --check > /dev/null
+echo "ok"
+
 echo "== 既にあるリンクの保全 =="
 home="$TMP/links"
 mkdir -p "$home/elsewhere"

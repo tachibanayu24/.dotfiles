@@ -9,6 +9,7 @@ BACKUP_ROOT="$HOME/.dotfiles-backup"
 HEADLESS=0
 RUN_BREW=1
 DRY_RUN=0
+CHECK=0
 BACKUP_DIR=""
 FAILURES=""
 
@@ -20,6 +21,7 @@ dotfiles のセットアップ。何度流しても同じ結果になる。途�
   ./install.sh --headless          画面のない機械向け。GUI アプリとその設定を入れない
   ./install.sh --no-brew           Homebrew とパッケージの導入を飛ばす
   ./install.sh --dry-run           何をするかだけ表示する
+  ./install.sh --check             何も変えずに、リンクがリポジトリを指しているかを調べる
 
 リポジトリを取得する前の新しい Mac では、次の 1 行で始められる。
   curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/install.sh | bash
@@ -31,6 +33,7 @@ while [ $# -gt 0 ]; do
         --headless) HEADLESS=1; shift ;;
         --no-brew) RUN_BREW=0; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
+        --check) CHECK=1; RUN_BREW=0; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "不明な引数: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -120,6 +123,7 @@ if [ -z "$SCRIPT_DIR" ] || [ ! -f "$SCRIPT_DIR/Brewfile" ]; then
     args=()
     [ "$HEADLESS" -eq 1 ] && args+=(--headless)
     [ "$RUN_BREW" -eq 0 ] && args+=(--no-brew)
+    [ "$CHECK" -eq 1 ] && args+=(--check)
     exec "$DEFAULT_DOTPATH/install.sh" ${args[@]+"${args[@]}"}
 fi
 DOTPATH="$SCRIPT_DIR"
@@ -169,6 +173,18 @@ link() {
         return 0
     fi
 
+    # --check は調べるだけ。アプリがリンクを実ファイルに置き換えると、ここで見つかる
+    if [ "$CHECK" -eq 1 ]; then
+        if [ -L "$dst" ]; then
+            fail "別の場所を指すリンク: $dst -> $(readlink "$dst")"
+        elif [ -e "$dst" ]; then
+            fail "リンクではなく実ファイルになっている: ${dst}（変更があればリポジトリに取り込んでから install.sh を流す）"
+        else
+            fail "リンクが無い: $dst"
+        fi
+        return 0
+    fi
+
     local bak=""
     if [ -e "$dst" ] || [ -L "$dst" ]; then
         ensure_backup_dir
@@ -205,6 +221,8 @@ if [ "$RUN_BREW" -eq 1 ]; then
             fail "入らなかったパッケージがある: ${brewfile}（brew bundle check --verbose --file=\"$brewfile\" で確認。手で入れたアプリと重なった cask もここに出る）"
         fi
     done
+elif [ "$CHECK" -eq 1 ]; then
+    echo "調べない（--check が見るのはリンクだけ）"
 else
     echo "飛ばした（--no-brew）"
 fi
@@ -240,7 +258,7 @@ if [ "$HEADLESS" -eq 0 ]; then
         echo "VSCode の設定ディレクトリが無いので飛ばした（VSCode を一度起動してから流し直す）"
     fi
 
-    if command -v code >/dev/null 2>&1; then
+    if [ "$CHECK" -eq 0 ] && command -v code >/dev/null 2>&1; then
         if [ "$DRY_RUN" -eq 1 ]; then
             # code コマンドは一覧を出すだけでも設定ディレクトリを作るので、呼ばない
             echo "  (dry-run) vscode/extensions.txt のうち、入っていない VSCode 拡張を入れる"
@@ -269,8 +287,16 @@ if [ -n "$BACKUP_DIR" ]; then
     echo "退避したファイル: $BACKUP_DIR"
 fi
 if [ -n "$FAILURES" ]; then
-    echo "終わったが、失敗したものがある。" >&2
+    if [ "$CHECK" -eq 1 ]; then
+        echo "リポジトリと食い違っているものがある。" >&2
+    else
+        echo "終わったが、失敗したものがある。" >&2
+    fi
     printf '%s' "$FAILURES" >&2
     exit 1
+fi
+if [ "$CHECK" -eq 1 ]; then
+    echo "すべてリポジトリを指している。"
+    exit 0
 fi
 echo "完了。シェルを開き直すか、exec \$SHELL -l で反映される。"

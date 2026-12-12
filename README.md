@@ -17,6 +17,7 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 ./install.sh --headless  # 画面のない機械向け。GUI アプリとその設定を入れない
 ./install.sh --no-brew   # Homebrew とパッケージの導入を飛ばす
 ./install.sh --dry-run   # 何をするかだけ表示する
+./install.sh --check     # 何も変えずに、リンクがリポジトリを指しているかを調べる
 ```
 
 `install.sh` は途中で質問せず、何度流しても同じ結果になる。リンク先に既にファイルやリンクがあるときは、消さずに `~/.dotfiles-backup/<日時>-<乱数>/` へ退避する。失敗したものがあれば最後にまとめて表示し、終了コードを 1 にする。
@@ -59,6 +60,10 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 | Claude Code | `~/.claude/CLAUDE.md` |
 | Codex | `~/.codex/AGENTS.md` |
 | Gemini CLI、Antigravity | `~/.gemini/GEMINI.md` |
+
+書き足した内容は、この機械では次のセッションから効く。ほかの機械に届けるには、コミットして push し、その機械で pull する。
+
+ツールが保存のときにリンクを実ファイルに置き換えると、書き足した内容がリポジトリに入らなくなる。`./install.sh --check` で見つけられる。
 
 公開されるので、社名や案件の話は書かない。
 
