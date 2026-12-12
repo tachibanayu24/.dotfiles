@@ -1,5 +1,5 @@
-# Brewfile
-# 使い方: brew bundle --file=~/Workspace/tachibanayu24/.dotfiles/Brewfile
+# Brewfile（どの機械にも入れる CLI）
+# install.sh がこのファイルと Brewfile.<profile> を続けて流す
 
 # CLI Tools
 brew "git"
@@ -9,6 +9,8 @@ brew "eza"              # ls / tree の代替 (--git で git status マーカー
 # brew "rbenv"            # Ruby バージョン管理
 # brew "pyenv"            # Python バージョン管理
 brew "zimfw"            # Zsh フレームワーク
+brew "mise"             # 言語とツールのバージョン管理（.zshrc が有効化する）
+brew "ripgrep"          # Neovim の検索（telescope）が使う
 brew "curl"
 brew "wget"
 
@@ -19,21 +21,3 @@ brew "gh"               # GitHub CLI
 
 # Useful Tools
 brew "jq"               # JSON processor
-
-# Fonts
-cask "font-hack-nerd-font"
-
-# GUI Applications
-cask "slack"
-cask "notion"
-cask "visual-studio-code"
-cask "google-chrome"
-cask "ghostty"
-cask "chatgpt"
-cask "claude"
-cask "raycast"
-cask "karabiner-elements"
-cask "the-unarchiver"
-cask "itsycal"
-cask "zoom"
-cask "giphy-capture"
