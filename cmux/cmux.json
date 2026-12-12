@@ -47,17 +47,18 @@
     "copyOnSelect": false
   },
   // 通知の音を、何が起きたかで聞き分けられるようにする。
-  // 完了は静かな音、返事が要るものは目立つ音、失敗は低い音。完了だけ Claude と Codex で音を変える
+  // 完了は短い音、返事が要るものは聞き間違えない音、失敗は低い音。完了だけ Claude と Codex で音を変える。
+  // Glass、Hero、Tink は本人の好みに合わないので使わない
   "notifications": {
     "soundOverrides": {
       "claude": {
-        "turnDone": { "sound": "Glass" },
-        "needsInput": { "sound": "Ping" },
+        "turnDone": { "sound": "Pop" },
+        "needsInput": { "sound": "Submarine" },
         "errorStalled": { "sound": "Basso" }
       },
       "codex": {
         "turnDone": { "sound": "Bottle" },
-        "needsInput": { "sound": "Ping" },
+        "needsInput": { "sound": "Submarine" },
         "errorStalled": { "sound": "Basso" }
       }
     }
