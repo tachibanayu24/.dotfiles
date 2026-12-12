@@ -347,6 +347,12 @@ _cmux_auto_color() {
 # シェルの起動を待たせないよう裏で走らせる
 [[ -n "$CMUX_WORKSPACE_ID" ]] && { _cmux_auto_color &! }
 
+# サイドバーに機械の状態（バッテリー、CPU、メモリ、通信量）を渡す常駐を起こす。
+# cmux は自分の中で起動したプロセスからの接続しか受けないので、ここで起こす。もう動いていれば、すぐ終わる
+[[ -n "$CMUX_WORKSPACE_ID" && -r "$HOME/.config/cmux/sidebar-feed.py" ]] && {
+  /usr/bin/python3 "$HOME/.config/cmux/sidebar-feed.py" </dev/null &>/dev/null &!
+}
+
 # ------------------------------
 # この機械だけの設定
 # ------------------------------

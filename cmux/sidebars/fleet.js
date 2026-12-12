@@ -4,6 +4,7 @@
 //
 //   - 上に、時計と稼働計。針は、いま動いているエージェントの数を指す。横に、いまの状態が続いている時間、
 //     直近 30 分の稼働率と最高値
+//   - その下に、機械の状態（バッテリー、CPU、メモリ、通信量）。数字は cmux/sidebar-feed.py が渡す
 //   - 行の塗りはワークスペースの色。選択中は明るくなる
 //   - 状態は題の左の点の色だけで出す（緑: 実行中、紫: 手番終了、黄: 返事待ち）。
 //     経過時間や使用率などセッションの中身は右のボードが受け持ち、ここには重ねない
@@ -294,6 +295,79 @@ const readout = (label, value, color) =>
     Text(value).font(10).monospaced().weight("bold").color(color).lineLimit(1).fixedSize(),
   ]);
 
+// --- 機械の状態 -------------------------------------------------------------------
+// バッテリー、CPU、メモリ、通信量。サイドバーは自分では調べられないので、外の常駐（cmux/sidebar-feed.py）が
+// 5 秒おきに、グループのアンカーの説明文へ `@sys {JSON}` を書く。ここではそれを読んで描く
+const SYS_MARK = "@sys ";
+const SYS_STALE = 30; // これより古い数字は出さない（秒）
+const SYS_CELLS = 8;
+const sysData = computed(() => {
+  let latest = null;
+  for (const w of list(data.workspaces())) {
+    const note = String(w.description || "");
+    if (!note.startsWith(SYS_MARK)) continue;
+    try {
+      const parsed = JSON.parse(note.slice(SYS_MARK.length));
+      if (!latest || num(parsed.at) > latest.at) latest = parsed;
+    } catch (e) { /* 書きかけは読み飛ばす */ }
+  }
+  return latest && now() - latest.at < SYS_STALE ? latest : null;
+});
+// 使うほど危ないもの（CPU、メモリ）の色
+const loadColor = (pct) => (pct >= 90 ? "#f7768e" : pct >= 70 ? "#e0af68" : "#7aa2f7");
+// 減るほど危ないもの（バッテリー）の色
+const chargeColor = (pct) => (pct <= 15 ? "#f7768e" : pct <= 30 ? "#e0af68" : "#9ece6a");
+
+// ビット毎秒を 3〜4 文字に収める
+function rateText(bits) {
+  if (bits >= 1e9) return (bits / 1e9).toFixed(1) + "G";
+  if (bits >= 1e7) return Math.round(bits / 1e6) + "M";
+  if (bits >= 1e6) return (bits / 1e6).toFixed(1) + "M";
+  if (bits >= 1e3) return Math.round(bits / 1e3) + "k";
+  return "0";
+}
+
+const sysLabel = (text) => Text(text).font(8).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize();
+const sysValue = (text, color) => Text(text).font(9).monospaced().weight("bold").color(color).lineLimit(1).fixedSize();
+
+// 名前、目盛り、割合。read は sysData から { pct, suffix? } を取り出す
+function meter(label, read, colorOf) {
+  const reading = computed(() => (sysData() ? read(sysData()) : null));
+  const color = () => (reading() ? colorOf(reading().pct) : FAINT);
+  const lit = (i) => Boolean(reading()) && i < Math.max(1, Math.round((reading().pct / 100) * SYS_CELLS));
+  return HStack({ spacing: 4 }, [
+    sysLabel(label),
+    HStack({ spacing: 1 }, Array.from({ length: SYS_CELLS }, (_, i) =>
+      Rectangle()
+        .fill(() => (lit(i) ? color() : GHOST))
+        .opacity(() => (lit(i) ? 1 : 0.55))
+        .frame({ width: 3, height: 7 }))),
+    Spacer({ minLength: 0 }),
+    sysValue(() => (reading() ? reading().pct + "%" + (reading().suffix ?? "") : "--"), color),
+  ]).frame({ maxWidth: "infinity" });
+}
+
+function sysPanel() {
+  const net = () => sysData()?.net ?? null;
+  return VStack({ spacing: 4, alignment: "leading" }, [
+    HStack({ spacing: 10 }, [
+      // + は給電中
+      meter("BAT", (d) => (d.bat ? { pct: d.bat.pct, suffix: d.bat.ac ? "+" : "" } : null), chargeColor),
+      meter("CPU", (d) => d.cpu ?? null, loadColor),
+    ]),
+    HStack({ spacing: 10 }, [
+      meter("MEM", (d) => d.mem ?? null, loadColor),
+      // いま流れている通信量（ビット毎秒）。回線の速さの計測ではない
+      HStack({ spacing: 4 }, [
+        sysLabel("NET"),
+        Spacer({ minLength: 0 }),
+        sysValue(() => (net() ? "↓" + rateText(net().down) : "--"), () => (net() ? "#73daca" : FAINT)),
+        sysValue(() => (net() ? "↑" + rateText(net().up) : ""), SUBTEXT),
+      ]).frame({ maxWidth: "infinity" }),
+    ]),
+  ]).paddingTop(4);
+}
+
 function header() {
   return VStack({ spacing: 5, alignment: "leading" }, [
     HStack({ spacing: 8 }, [
@@ -305,6 +379,7 @@ function header() {
         readout("PEAK", () => String(fleet().peak), SUBTEXT),
       ]).frame({ maxWidth: "infinity" }),
     ]),
+    sysPanel(),
   ])
     .paddingHorizontal(8)
     .paddingBottom(12) // 下の一覧とは、線ではなく余白で区切る

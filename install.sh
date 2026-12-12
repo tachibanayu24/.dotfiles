@@ -258,6 +258,8 @@ if [ "$HEADLESS" -eq 0 ]; then
     link "$DOTPATH/cmux/dock.json" "$HOME/.config/cmux/dock.json"
     # 左のサイドバー。張っただけでは切り替わらない。使うときは cmux sidebar select fleet
     link "$DOTPATH/cmux/sidebars/fleet.js" "$HOME/.config/cmux/sidebars/fleet.js"
+    # サイドバーに機械の状態を渡す常駐。cmux の中で開いたシェルが起こす（.zshrc）
+    link "$DOTPATH/cmux/sidebar-feed.py" "$HOME/.config/cmux/sidebar-feed.py"
     link "$DOTPATH/karabiner/karabiner.json" "$HOME/.config/karabiner/karabiner.json"
 
     VSCODE_USER_DIR="$HOME/Library/Application Support/Code/User"
