@@ -65,7 +65,7 @@ if [[ -r ${ZIM_HOME}/init.zsh ]]; then
   # カスタムプロンプトテーマの読み込み（zim のモジュールを前提にしている）
   source ${ZDOTDIR:-$HOME}/.tachibanayu24.zsh-theme
 else
-  # zimfw がまだ入っていない機械では、標準のプロンプトのまま起動する
+  # zimfw がまだ入っていないマシンでは、標準のプロンプトのまま起動する
   print -u2 "zimfw が無いので、プロンプトと補完の設定を飛ばした（brew install zimfw で入る）"
 fi
 
@@ -139,7 +139,7 @@ alias python='python3'
 alias ports='lsof -iTCP -sTCP:LISTEN -n -P'  # listen 中のポートと PID を一覧
 alias claude-yolo='claude --dangerously-skip-permissions'
 
-# 代替コマンドは、入っている機械でだけ差し替える
+# 代替コマンドは、入っているマシンでだけ差し替える
 (( $+commands[nvim] )) && alias vim='nvim'
 (( $+commands[bat] )) && alias cat='bat'
 if (( $+commands[eza] )); then
@@ -181,7 +181,7 @@ if (( $+commands[mise] )); then
   eval "$(mise activate zsh)"
 fi
 
-# iOS と Android のビルド環境（入っている機械でだけ設定する）
+# iOS と Android のビルド環境（入っているマシンでだけ設定する）
 if [[ -d /Applications/Xcode.app/Contents/Developer ]]; then
   export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 fi
@@ -349,7 +349,7 @@ _cmux_auto_color() {
 # シェルの起動を待たせないよう裏で走らせる
 [[ -n "$CMUX_WORKSPACE_ID" ]] && { _cmux_auto_color &! }
 
-# サイドバーに機械の状態（バッテリー、CPU、メモリ、通信量）を渡す常駐を起こす。
+# サイドバーにマシンの状態（バッテリー、CPU、メモリ、通信量）を渡す常駐を起こす。
 # cmux は自分の中で起動したプロセスからの接続しか受けないので、ここで起こす。もう動いていれば、すぐ終わる
 [[ -n "$CMUX_WORKSPACE_ID" && -r "$HOME/.config/cmux/sidebar-feed.py" ]] && {
   /usr/bin/python3 "$HOME/.config/cmux/sidebar-feed.py" </dev/null &>/dev/null &!
@@ -369,8 +369,8 @@ if [[ -n "$CLAUDECODE" ]]; then
 fi
 
 # ------------------------------
-# この機械だけの設定
+# このマシンだけの設定
 # ------------------------------
 
-# Git で管理しない設定。インストーラーが ~/.zshrc に追記した行で、この機械だけのものもここへ移す
+# Git で管理しない設定。インストーラーが ~/.zshrc に追記した行で、このマシンだけのものもここへ移す
 [[ -f "$HOME/.zshrc.local" ]] && source "$HOME/.zshrc.local"

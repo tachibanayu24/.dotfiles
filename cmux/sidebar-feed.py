@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""機械の状態（バッテリー、CPU、メモリ、通信量）を数秒おきに集めて、cmux のサイドバー（sidebars/fleet.js）へ渡す。
+"""マシンの状態（バッテリー、CPU、メモリ、通信量）を数秒おきに集めて、cmux のサイドバー（sidebars/fleet.js）へ渡す。
 
 カスタムサイドバーは、ファイルもコマンドも読めない。受け取れるのは cmux が渡すワークスペースの情報だけなので、
 グループのアンカー（見出しの裏にあって、行としては出ないワークスペース）の説明文に `@sys {JSON}` を書いて渡す。
@@ -42,7 +42,7 @@ def sh(*cmd, timeout=10):
 
 
 def battery():
-    """残量と、給電中かどうか。バッテリーの無い機械では None。"""
+    """残量と、給電中かどうか。バッテリーの無いマシンでは None。"""
     out = sh("pmset", "-g", "batt")
     found = re.search(r"(\d+)%", out)
     return {"pct": int(found.group(1)), "ac": "AC Power" in out} if found else None

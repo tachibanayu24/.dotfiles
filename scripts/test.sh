@@ -53,7 +53,7 @@ echo "== Claude Code の設定 =="
 plutil -convert json -o /dev/null claude/settings.json || die "claude/settings.json が JSON として読めない"
 plutil -convert json -o /dev/null cmux/dock.json || die "cmux/dock.json が JSON として読めない"
 /usr/bin/python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' cmux/sidebar-feed.py || die "cmux/sidebar-feed.py が Python として読めない"
-# 公開されるので、この機械だけのパスを入れない
+# 公開されるので、このマシンだけのパスを入れない
 if grep -n "/Users/" claude/settings.json agents/AGENTS.md; then die "決め打ちのパスが入っている"; fi
 
 echo "== ドックの端末 =="
@@ -70,8 +70,8 @@ dock() { HOME="$DOCK/home" PATH="$DOCK/bin:$SAFE_PATH" SHELL=/usr/bin/true "$ROO
 [ "$(tail -1 "$DOCK/cmux.log")" = "'$ROOT/cmux/dock-control' agent-x other arg" ] || die "dock-control が、自分を再開コマンドとして登録しない: $(cat "$DOCK/cmux.log")"
 [ "$(dock agent-none other arg)" = "fallback arg" ] || die "dock-control が、代わりのコマンドを開かない"
 dock agent-none || die "dock-control が、代わりが無いときにシェルを開かない"
-# cmux が無い機械でも開ける
-[ "$(HOME="$DOCK/home" PATH="$SAFE_PATH" "$ROOT/cmux/dock-control" agent-x)" = "board" ] || die "dock-control が、cmux の無い機械で開けない"
+# cmux が無いマシンでも開ける
+[ "$(HOME="$DOCK/home" PATH="$SAFE_PATH" "$ROOT/cmux/dock-control" agent-x)" = "board" ] || die "dock-control が、cmux の無いマシンで開けない"
 
 echo "== サイドバーの GitHub 集計 =="
 cat > "$STUB/gh" <<'GH'
@@ -194,7 +194,7 @@ for mode in desktop headless; do
         assert_link "$home/$f" "$ROOT/$f"
     done
     assert_link "$home/.config/nvim" "$ROOT/nvim"
-    # エージェントへの指示は、どの機械にも入る
+    # エージェントへの指示は、どのマシンにも入る
     assert_link "$home/.codex/AGENTS.md" "$ROOT/agents/AGENTS.md"
     assert_link "$home/.gemini/GEMINI.md" "$ROOT/agents/AGENTS.md"
     assert_link "$home/.claude/CLAUDE.md" "$ROOT/agents/AGENTS.md"
@@ -345,16 +345,16 @@ assert_link "$home/.zshrc" "$checkout/.zshrc"
 assert_link "$home/.claude/CLAUDE.md" "$checkout/agents/AGENTS.md"
 [ ! -e "$home/.config/ghostty" ] || die "標準入力からの実行で --headless が引き継がれていない"
 
-# 既に古い版が置かれていたら、それを実行せずに止まる
+# 既に古いバージョンが置かれていたら、それを実行せずに止まる
 home="$TMP/pipe-old"
 old="$home/Workspace/tachibanayu24/.dotfiles"
 mkdir -p "$old"
 printf '#!/bin/sh\necho ran >> "%s/old-ran"\n' "$TMP" > "$old/install.sh"; chmod +x "$old/install.sh"
 touch "$old/Brewfile"
 if HOME="$home" PATH="$STUB:$SAFE_PATH" /bin/bash -s -- --headless --no-brew < install.sh > "$TMP/pipe-old.log" 2>&1; then
-    die "古い版があるのに終了コードが 0"
+    die "古いバージョンがあるのに終了コードが 0"
 fi
-[ ! -e "$TMP/old-ran" ] || die "古い版の install.sh を実行した"
+[ ! -e "$TMP/old-ran" ] || die "古いバージョンの install.sh を実行した"
 
 # 標準入力からでも --help が出る
 HOME="$TMP/pipe" PATH="$SAFE_PATH" /bin/bash -s -- --help < install.sh | grep -q -- "--headless" || die "標準入力からの --help が壊れている"

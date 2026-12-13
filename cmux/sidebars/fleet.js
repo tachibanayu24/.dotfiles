@@ -4,7 +4,7 @@
 //
 //   - 上に、時計と稼働計。針は、いま動いているエージェントの数を指す。横に、いまの状態が続いている時間、
 //     直近 30 分の稼働率と最高値
-//   - その下に、機械の状態（バッテリー、CPU、メモリ、通信量）。数字は cmux/sidebar-feed.py が渡す
+//   - その下に、マシンの状態（バッテリー、CPU、メモリ、通信量）。数字は cmux/sidebar-feed.py が渡す
 //   - 行の塗りはワークスペースの色。選択中は明るくなる
 //   - 状態は題の左の点の色だけで出す（緑: 実行中、紫: 手番終了、黄: 返事待ち）。
 //     経過時間や使用率などセッションの中身は右のボードが受け持ち、ここには重ねない
@@ -351,7 +351,7 @@ const readout = (label, value, color) =>
     Text(value).font(10).monospaced().weight("bold").color(color).lineLimit(1).fixedSize(),
   ]);
 
-// --- 機械の状態 -------------------------------------------------------------------
+// --- マシンの状態 -------------------------------------------------------------------
 // バッテリー、CPU、メモリ、通信量。サイドバーは自分では調べられないので、外の常駐（cmux/sidebar-feed.py）が
 // 5 秒おきに、グループのアンカーの説明文へ `@sys {JSON}` を書く。ここではそれを読んで描く
 const SYS_CELLS = 8;
@@ -390,7 +390,7 @@ function meter(label, read, colorOf) {
 }
 
 function githubRow(github) {
-  // 機械の計器とは意味が違うので、名前の代わりにアイコンで出す
+  // マシンの計器とは意味が違うので、名前の代わりにアイコンで出す
   const item = (icon, key, ...extra) => HStack({ spacing: 4 }, [
     Image(icon).font(9).weight("semibold").color(SUBTEXT),
     sysValue(() => String(github()?.[key] ?? 0), () => (github()?.[key] ? TEXT : FAINT)),
