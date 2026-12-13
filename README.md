@@ -79,7 +79,7 @@ Claude Code は、`/config` やモデルの切り替え、プラグインの有�
 
 ふだん使う端末は [cmux](https://cmux.com/)。エージェントを並べて見るための端末で、フォント、配色、透過、キーは `ghostty/config` をそのまま読む。見た目を変えるときは `ghostty/config` を直す。
 
-`cmux/cmux.json` には cmux だけの設定を、`cmux/dock.json` には右側に常駐させる端末を書く。ドックには `claude agents`（バックグラウンドで動いているセッションの一覧）を置いてある。`agent-board` というコマンドが入っているマシンでは、代わりにそれを開く。その下には、`agent-usage`（契約ごとの利用枠）が入っていればそれを、無ければ素の端末を置く。利用枠の数字は、Claude Code のステータスライン（`claude/statusline.sh`）が `~/.cache/agent-usage/` に書く。ドックの定義が効くのは初めて開くときだけで、その後は前回の配置が復元される。復元されるのは配置だけなので、`cmux/dock-control` が、開くたびに自分をそのペインの再開コマンドとして cmux に登録する。cmux が再起動のあとにそれを自動で流すには、マシンごとに 1 回の承認が要る。
+`cmux/cmux.json` には cmux だけの設定を、`cmux/dock.json` には右側に常駐させる端末を書く。ドックには `claude agents`（バックグラウンドで動いているセッションの一覧）を置いてある。`agent-board` というコマンドが入っているマシンでは、代わりにそれを開く。その下には、`agent-usage`（契約ごとの利用枠）が入っていればそれを、無ければ素の端末を置く。利用枠の数字は、Claude Code のステータスライン（`claude/statusline.sh`）が `~/.cache/agent-usage/` に書く。ドックの定義が効くのは初めて開くときだけで、その後は前回の配置が復元される。復元されるのは配置だけなので、`cmux/dock-control` が、開くたびに自分をそのペインの再開コマンドとして cmux に登録する。cmux が再起動のあとにそれを自動で流すには、マシンごとに 1 回、ドックのペインを右クリックして `Resume Commands` → `Edit`（そのまま保存）→ `Review Approval…` → `Auto-Restore` を選ぶ。ボードはマウスを受け取るので、先に `q` で終わらせてから右クリックする。
 
 `cmux/sidebars/fleet.js` は、左のサイドバーを差し替える自作の一覧。上に稼働計（動いているエージェントの数を針で指す）、下にワークスペースをグループごとに並べる。`agent-board` があれば、稼働計と行の点は Claude Code の状態にその判定を使う。リンクを張っただけでは切り替わらないので、使うときは `cmux sidebar select fleet` を実行する。
 
