@@ -32,17 +32,23 @@
   },
   "model": "fable",
   "hooks": {
-    "Stop": [
+    "SessionStart": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "node ~/.claude/hooks/cc-remote-hook.mjs stop",
+            "command": "node ~/.claude/hooks/cc-notifier-hook.mjs",
             "timeout": 10
-          },
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/notify.py",
+            "command": "node ~/.claude/hooks/cc-notifier-hook.mjs",
             "timeout": 10
           }
         ]
@@ -53,7 +59,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/notify.py",
+            "command": "node ~/.claude/hooks/cc-notifier-hook.mjs",
             "timeout": 10
           }
         ]
@@ -64,20 +70,30 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node ~/.claude/hooks/cc-remote-hook.mjs posttool",
-            "timeout": 5
+            "command": "node ~/.claude/hooks/cc-notifier-hook.mjs",
+            "timeout": 10
           }
         ]
       }
     ],
-    "PermissionRequest": [
+    "Stop": [
       {
-        "matcher": "AskUserQuestion",
         "hooks": [
           {
             "type": "command",
-            "command": "node ~/.claude/hooks/ask-user-question.mjs",
-            "timeout": 120
+            "command": "node ~/.claude/hooks/cc-notifier-hook.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ~/.claude/hooks/cc-notifier-hook.mjs",
+            "timeout": 10
           }
         ]
       }

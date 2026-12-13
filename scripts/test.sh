@@ -56,9 +56,6 @@ plutil -convert json -o /dev/null cmux/dock.json || die "cmux/dock.json が JSON
 # 公開されるので、このマシンだけのパスを入れない
 if grep -n "/Users/" claude/settings.json agents/AGENTS.md; then die "決め打ちのパスが入っている"; fi
 
-echo "== スマホへの通知 =="
-/usr/bin/python3 scripts/test-notify.py || die "claude/notify.py のテストが落ちた"
-
 echo "== ドックの端末 =="
 /bin/sh -n cmux/dock-control
 # 偽の cmux に渡された引数を記録させ、再開コマンドの登録と、開くコマンドの選び方を確かめる
@@ -202,7 +199,6 @@ for mode in desktop headless; do
     assert_link "$home/.gemini/GEMINI.md" "$ROOT/agents/AGENTS.md"
     assert_link "$home/.claude/CLAUDE.md" "$ROOT/agents/AGENTS.md"
     assert_link "$home/.claude/statusline.sh" "$ROOT/claude/statusline.sh"
-    assert_link "$home/.claude/notify.py" "$ROOT/claude/notify.py"
     assert_link "$home/.claude/settings.json" "$ROOT/claude/settings.json"
     grep -rqx "previous zshrc" "$home/.dotfiles-backup" || die "既存の .zshrc が退避されていない: $mode"
     grep -rqx "previous claude" "$home/.dotfiles-backup" || die "既存の CLAUDE.md が退避されていない: $mode"
