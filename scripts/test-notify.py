@@ -72,12 +72,10 @@ class StopTest(Case):
         self.assertEqual(got["message"], "3 本ともマージしました。")
         self.assertEqual(got["click"], "https://claude.ai/code/session_01X")
 
-    def test_it_carries_the_icon_kept_in_this_repository(self):
+    def test_it_carries_an_icon(self):
         self.write_transcript(self.prompt(600))
         icon = self.build(self.stop())["icon"]
-        self.assertTrue(icon.endswith("/claude/notify-icon.png"))
-        with open(os.path.join(ROOT, "claude", "notify-icon.png"), "rb") as f:
-            self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
+        self.assertTrue(icon.startswith("https://") and icon.endswith(".png"))
 
     def test_a_short_turn_is_not_reported(self):
         self.write_transcript(self.prompt(20), self.tool_result(5))

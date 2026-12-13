@@ -23,8 +23,8 @@ MIN_TURN_SECONDS = 60
 MESSAGE_LIMIT = 300
 WAITING = ("permission_prompt", "elicitation_dialog")
 TAIL_BYTES = 4_000_000
-# 通知に出す絵。ntfy は URL でしか受け取らないので、公開されているこのリポジトリのものを指す
-ICON = "https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/claude/notify-icon.png"
+# 通知に出す絵（Claude Code のマスコット）。ntfy は URL でしか受け取らないので、配布元をそのまま指す
+ICON = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/clawd.png"
 
 
 def is_prompt(entry):
