@@ -91,7 +91,6 @@ print "guard: 判定 ok"
 zmodload zsh/zpty || { print "zpty が使えないので、フックの検査を飛ばした"; exit 0 }
 
 tmp=$(mktemp -d)
-trap 'rm -rf $tmp' EXIT
 log=$tmp/reached.log
 : > $log
 
@@ -107,6 +106,9 @@ PS1='> '
 RC
 
 zpty hook env ZDOTDIR=$tmp LOGF=$log TERM=dumb zsh -i
+# 後始末は、擬似端末を作ったあとに仕掛ける。先に仕掛けると、擬似端末の側のプロセスにも引き継がれ、
+# 中のシェルが終わりきる前に zpty -d で止められたとき、そちらが $tmp を消してしまう（結果を読む前に消える）
+trap 'rm -rf $tmp' EXIT
 
 # 端末の出力を読み捨てる（溜めたままにすると中のシェルが止まる）
 drain() { local chunk; while zpty -r -t hook chunk 2>/dev/null; do :; done }
