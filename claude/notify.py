@@ -1,0 +1,131 @@
+#!/usr/bin/python3
+"""Claude Code のフックから、スマホへ通知を送る。
+
+Stop（手番の終わり）と Notification（許可や質問の待ち）で呼ばれる。送り先は ntfy のトピックで、
+その URL を ~/.config/claude-notify/url に 1 行で書く。トピック名を知っていれば誰でも読めるので、
+このファイルはリポジトリに入れない。ファイルが無いマシンでは何もしない。
+
+通知をタップすると、Remote Control でつながっているセッションを Claude アプリで開く。
+フックが失敗するとセッションの邪魔になるので、何が起きても黙って成功で終わる。
+"""
+import datetime
+import glob
+import json
+import os
+import sys
+import urllib.parse
+import urllib.request
+
+CONFIG = "~/.config/claude-notify/url"
+SESSIONS = "~/.claude/sessions"
+# これより短い手番は、端末の前で見ているはずなので送らない
+MIN_TURN_SECONDS = 60
+MESSAGE_LIMIT = 300
+WAITING = ("permission_prompt", "elicitation_dialog")
+TAIL_BYTES = 4_000_000
+
+
+def is_prompt(entry):
+    if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isCompactSummary"):
+        return False
+    content = (entry.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return True
+    return isinstance(content, list) and not any(
+        isinstance(block, dict) and block.get("type") == "tool_result" for block in content
+    )
+
+
+def turn_started_at(transcript_path):
+    """最後に本人が入力した時刻。読めなければ None。"""
+    try:
+        with open(transcript_path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - TAIL_BYTES))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except (OSError, TypeError):
+        return None
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict) or not is_prompt(entry):
+            continue
+        try:
+            at = datetime.datetime.strptime(entry["timestamp"][:19], "%Y-%m-%dT%H:%M:%S")
+        except (KeyError, TypeError, ValueError):
+            return None
+        return at.replace(tzinfo=datetime.timezone.utc).timestamp()
+    return None
+
+
+def session_name(session_id, sessions_dir):
+    for path in glob.glob(os.path.join(sessions_dir, "*.json")):
+        try:
+            with open(path) as f:
+                session = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(session, dict) and session.get("sessionId") == session_id:
+            return session.get("name")
+    return None
+
+
+def cut(text):
+    text = " ".join(str(text or "").split())
+    if len(text) > MESSAGE_LIMIT:
+        text = text[: MESSAGE_LIMIT - 1] + "…"
+    return text
+
+
+def build(event, env, now, sessions_dir):
+    """送る内容。送らないときは None。"""
+    kind = event.get("hook_event_name")
+    if kind == "Stop":
+        started = turn_started_at(event.get("transcript_path"))
+        if started is not None and now - started < MIN_TURN_SECONDS:
+            return None
+        label, message = "完了", event.get("last_assistant_message")
+    elif kind == "Notification" and event.get("notification_type") in WAITING:
+        label, message = "確認待ち", event.get("message")
+    else:
+        return None
+
+    name = session_name(event.get("session_id"), sessions_dir)
+    name = name or os.path.basename(str(event.get("cwd") or "").rstrip("/")) or "Claude Code"
+    payload = {"title": "%s %s" % (label, name), "message": cut(message) or label}
+    bridge = env.get("CLAUDE_CODE_BRIDGE_SESSION_ID")
+    if bridge:
+        payload["click"] = "https://claude.ai/code/" + bridge
+    return payload
+
+
+def send(url, payload):
+    parts = urllib.parse.urlsplit(url)
+    body = dict(payload, topic=parts.path.strip("/"))
+    request = urllib.request.Request(
+        "%s://%s/" % (parts.scheme, parts.netloc),
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    urllib.request.urlopen(request, timeout=5).close()
+
+
+def main():
+    with open(os.path.expanduser(CONFIG)) as f:
+        url = f.read().strip()
+    if not url:
+        return
+    import time
+
+    payload = build(json.load(sys.stdin), os.environ, time.time(), os.path.expanduser(SESSIONS))
+    if payload:
+        send(url, payload)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        pass
