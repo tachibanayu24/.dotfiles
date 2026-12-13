@@ -87,6 +87,10 @@
     - fork 型は親のモデルを継承するので、特に重要な場合を除いて使わない
 - 場所の分からないファイル名は `~/Downloads` を指す
 - 「スクショ」は `~/Pictures/Screenshots`、「最新のスクショ」はその中で更新日時が最新のファイルを指す
+- ブラウザの使い分け
+    - cmux のペインのブラウザ（`cmux browser`）は、`localhost` などの手元のサーバーを開くときだけ使う
+    - それ以外のサイト（ログインが要るもの、外部のページ）は Claude in Chrome で開く
+    - cmux のブラウザに、ほかのブラウザのログイン状態を取り込まない（`cmux browser import` を使わない）
 - 「差分見せて」と言われたら、cmux の中（`CMUX_SURFACE_ID` がある）では `cmux diff` で横のペインに開く（返信に差分を貼らない）
     - 既定は直前の手番の変更（`--last-turn`）で、変更が無ければ未コミットの変更（`--unstaged`、`--staged`）
     - ブランチや PR の差分を指していれば `--branch`、特定のコミットなら `git diff <範囲> | cmux diff -`
