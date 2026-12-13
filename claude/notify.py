@@ -23,9 +23,6 @@ MIN_TURN_SECONDS = 60
 MESSAGE_LIMIT = 300
 WAITING = ("permission_prompt", "elicitation_dialog")
 TAIL_BYTES = 4_000_000
-# 通知に出す絵（Claude Code の起動画面のマスコットを、同じ形と色で描いたもの）。
-# ntfy は URL でしか受け取らないので、公開されているこのリポジトリのものを指す
-ICON = "https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/claude/notify-icon.png"
 
 
 def is_prompt(entry):
@@ -102,7 +99,7 @@ def build(event, env, now, workspace=None):
         return None
 
     name = workspace or os.path.basename(str(event.get("cwd") or "").rstrip("/")) or "Claude Code"
-    payload = {"title": "[%s] %s" % (label, name), "message": cut(message) or label, "icon": ICON}
+    payload = {"title": "[%s] %s" % (label, name), "message": cut(message) or label}
     bridge = env.get("CLAUDE_CODE_BRIDGE_SESSION_ID")
     if bridge:
         payload["click"] = "https://claude.ai/code/" + bridge
