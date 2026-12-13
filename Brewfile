@@ -1,4 +1,4 @@
-# Brewfile（どの機械にも入れる CLI）
+# Brewfile（どのマシンにも入れる CLI）
 # install.sh がこのファイルを流し、--headless でなければ Brewfile.desktop も流す
 
 # CLI Tools

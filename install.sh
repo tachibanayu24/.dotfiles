@@ -18,7 +18,7 @@ usage() {
 dotfiles のセットアップ。何度流しても同じ結果になる。途中で質問しない。
 
   ./install.sh                     すべて入れる
-  ./install.sh --headless          画面のない機械向け。GUI アプリとその設定を入れない
+  ./install.sh --headless          画面のないマシン向け。GUI アプリとその設定を入れない
   ./install.sh --no-brew           Homebrew とパッケージの導入を飛ばす
   ./install.sh --dry-run           何をするかだけ表示する
   ./install.sh --check             何も変えずに、リンクがリポジトリを指しているかを調べる
@@ -99,7 +99,7 @@ fi
 if [ -z "$SCRIPT_DIR" ] || [ ! -f "$SCRIPT_DIR/Brewfile" ]; then
     echo "=== リポジトリを取得する ==="
     if [ -e "$DEFAULT_DOTPATH" ]; then
-        # 既にあるものは書き換えない。このスクリプトと同じ使い方ができる版かだけ確かめる
+        # 既にあるものは書き換えない。このスクリプトと同じ使い方ができるバージョンかだけ確かめる
         if [ ! -f "$DEFAULT_DOTPATH/Brewfile" ] || ! grep -q -- '--headless' "$DEFAULT_DOTPATH/install.sh" 2>/dev/null; then
             echo "${DEFAULT_DOTPATH} は既にあるが、古いか不完全で、この手順では使えない。" >&2
             echo "中身を確かめて最新にしてから（git -C \"$DEFAULT_DOTPATH\" pull など）、その中の install.sh を流す。" >&2
@@ -251,7 +251,7 @@ link "$DOTPATH/claude/statusline.sh" "$HOME/.claude/statusline.sh"
 
 if [ "$HEADLESS" -eq 0 ]; then
     echo ""
-    echo "=== 画面のある機械向け ==="
+    echo "=== 画面のあるマシン向け ==="
     link "$DOTPATH/ghostty" "$HOME/.config/ghostty"
     # cmux は端末の見た目とキーを ghostty/config から読む。ここで張るのは cmux だけの設定
     link "$DOTPATH/cmux/cmux.json" "$HOME/.config/cmux/cmux.json"
@@ -260,7 +260,7 @@ if [ "$HEADLESS" -eq 0 ]; then
     link "$DOTPATH/cmux/dock-control" "$HOME/.config/cmux/dock-control"
     # 左のサイドバー。張っただけでは切り替わらない。使うときは cmux sidebar select fleet
     link "$DOTPATH/cmux/sidebars/fleet.js" "$HOME/.config/cmux/sidebars/fleet.js"
-    # サイドバーに機械の状態を渡す常駐。cmux の中で開いたシェルが起こす（.zshrc）
+    # サイドバーにマシンの状態を渡す常駐。cmux の中で開いたシェルが起こす（.zshrc）
     link "$DOTPATH/cmux/sidebar-feed.py" "$HOME/.config/cmux/sidebar-feed.py"
     link "$DOTPATH/karabiner/karabiner.json" "$HOME/.config/karabiner/karabiner.json"
 
