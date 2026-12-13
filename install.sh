@@ -248,7 +248,6 @@ echo ""
 echo "=== Claude Code の設定 ==="
 link "$DOTPATH/claude/settings.json" "$HOME/.claude/settings.json"
 link "$DOTPATH/claude/statusline.sh" "$HOME/.claude/statusline.sh"
-link "$DOTPATH/claude/notify.py" "$HOME/.claude/notify.py"
 
 if [ "$HEADLESS" -eq 0 ]; then
     echo ""
