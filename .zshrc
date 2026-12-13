@@ -139,6 +139,13 @@ alias python='python3'
 alias ports='lsof -iTCP -sTCP:LISTEN -n -P'  # listen 中のポートと PID を一覧
 alias claude-yolo='claude --dangerously-skip-permissions'
 
+# cmux の差分ビュー（横のブラウザペインに開く）
+if (( $+commands[cmux] )); then
+  alias cdl='cmux diff --last-turn'  # エージェントが直前の手番で変えた分
+  alias cdb='cmux diff --branch'     # ブランチ全体（マージ元との差分）
+  alias cdu='cmux diff --unstaged'   # 未ステージの変更
+fi
+
 # 代替コマンドは、入っているマシンでだけ差し替える
 (( $+commands[nvim] )) && alias vim='nvim'
 (( $+commands[bat] )) && alias cat='bat'
