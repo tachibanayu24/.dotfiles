@@ -131,6 +131,8 @@
   "preferredNotifChannel": "notifications_disabled",
   "showTurnDuration": false,
   "agentPushNotifEnabled": true,
+  "taskCompleteNotifEnabled": true,
+  "inputNeededNotifEnabled": true,
   "allowedTools": [
     "WebSearch"
   ]
