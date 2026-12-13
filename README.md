@@ -47,7 +47,7 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 | `nvim/` | Neovim の設定（kickstart.nvim が土台） |
 | `ghostty/`、`cmux/`、`karabiner/`、`vscode/` | 各アプリの設定 |
 | `agents/AGENTS.md` | どのリポジトリでもエージェントに守らせる指示の原本 |
-| `claude/` | Claude Code の設定（`settings.json`）とステータスライン |
+| `claude/` | Claude Code の設定（`settings.json`）、ステータスライン、スマホへの通知 |
 | `scripts/test.sh` | 一時ディレクトリを HOME にして `install.sh` を検査する |
 | `AGENTS.md`、`CLAUDE.md` | このリポジトリを編集するエージェントへの注意 |
 
@@ -74,6 +74,8 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 Claude Code は、`/config` やモデルの切り替え、プラグインの有効化のときにこのファイルを自分で書き換える。リポジトリに差分が出たら、引き継ぎたい変更だけをコミットする。公開されるので、このマシンだけのパスや非公開のリポジトリの名前が入っていないかを確かめる。保存のときにリンクが実ファイルに置き換わっていないかは `./install.sh --check` で分かる。
 
 フックは [claude-code-remote](https://github.com/tachibanayu24/claude-code-remote) のスクリプト（`~/.claude/hooks/`）を呼ぶ。新しいマシンでは、それを入れるまでフックが失敗する。認証情報の入った `~/.claude/hooks/.env` は、このリポジトリに入れない。
+
+`claude/notify.py` は、長くかかった手番が終わったときと、許可や質問で止まったときに、[ntfy](https://ntfy.sh) でスマホへ通知する。通知をタップすると、Claude アプリでそのセッションが開く。送り先のトピックの URL（`https://ntfy.sh/<トピック名>`）を `~/.config/claude-notify/url` に 1 行で書き、スマホの ntfy アプリで同じトピックを購読する。トピック名を知っていれば誰でも読めるので、推測できない名前にして、このリポジトリに入れない。このファイルが無いマシンでは何も送らない。
 
 ## 端末
 
