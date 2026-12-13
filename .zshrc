@@ -349,6 +349,16 @@ _cmux_auto_color() {
 # シェルの起動を待たせないよう裏で走らせる
 [[ -n "$CMUX_WORKSPACE_ID" ]] && { _cmux_auto_color &! }
 
+# cmux は再起動のあと、自動で再開するペインに `cmux restore --surface` と打ち込む。ドックのペインでは、
+# cmux が呼び出し元のペインを見つけられずに失敗する（0.65.2）。ペインの ID を足して渡す
+cmux() {
+  if [[ $# -eq 2 && "$1" == restore && "$2" == --surface && -n "$CMUX_SURFACE_ID" ]]; then
+    command cmux restore --surface "$CMUX_SURFACE_ID"
+  else
+    command cmux "$@"
+  fi
+}
+
 # サイドバーにマシンの状態（バッテリー、CPU、メモリ、通信量）を渡す常駐を起こす。
 # cmux は自分の中で起動したプロセスからの接続しか受けないので、ここで起こす。もう動いていれば、すぐ終わる
 [[ -n "$CMUX_WORKSPACE_ID" && -r "$HOME/.config/cmux/sidebar-feed.py" ]] && {

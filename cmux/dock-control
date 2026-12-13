@@ -4,7 +4,7 @@
 #
 # cmux は再起動するとドックの配置だけを復元し、dock.json のコマンドは流し直さない。
 # そこで、開くたびに自分自身をこのペインの再開コマンドとして cmux に登録する。
-# 登録したコマンドを cmux が自動で流すには、マシンごとに 1 回の承認が要る。
+# 登録したコマンドを cmux が自動で流すには、マシンごとに 1 回、ペインの右クリックから Auto-Restore を選ぶ（README）。
 PATH="$HOME/.local/bin:$PATH"
 
 if command -v cmux >/dev/null 2>&1; then
