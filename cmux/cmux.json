@@ -48,6 +48,15 @@
   "terminal": {
     "copyOnSelect": false
   },
+  // ペインのブラウザは、開発中の画面（localhost）を確かめるためだけに使う。
+  // エージェントが操作できるので、ログインが要るサイトや外部のページは開かせない（それらは Chrome で開く）
+  "browser": {
+    // 開けるのは手元のサーバーだけ
+    "urlAllowlist": ["localhost", "*.localhost", "127.0.0.1", "::1", "0.0.0.0", "*.localtest.me"],
+    // 端末のリンクも、手元のサーバーだけをペインのブラウザで開く。ほかは既定のブラウザへ渡す
+    "hostsToOpenInEmbeddedBrowser": ["localhost", "*.localhost", "127.0.0.1", "::1", "0.0.0.0", "*.localtest.me"],
+    "showImportHintOnBlankTabs": false
+  },
   // 通知の音を、何が起きたかで聞き分けられるようにする。
   // 完了ははっきり聞こえる音、返事が要るものは聞き間違えない音、失敗は低い音。Claude と Codex は同じ音にする。
   // Glass、Hero、Tink は本人の好みに合わないので使わない
