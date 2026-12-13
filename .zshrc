@@ -356,11 +356,50 @@ _cmux_auto_color() {
 # シェルの起動を待たせないよう裏で走らせる
 [[ -n "$CMUX_WORKSPACE_ID" ]] && { _cmux_auto_color &! }
 
-# cmux は再起動のあと、自動で再開するペインに `cmux restore --surface` と打ち込む。ドックのペインでは、
-# cmux が呼び出し元のペインを見つけられずに失敗する（0.65.2）。ペインの ID を足して渡す
+# このワークスペースに開いている差分ビューを閉じる（開くたびにペインが増えないように）
+_cmux_diff_views() {
+  command cmux tree --workspace "$CMUX_WORKSPACE_ID" 2>/dev/null \
+    | grep 'cmux-diff-viewer://' | grep -o 'surface:[0-9]*'
+}
+_cmux_close_diff_views() {
+  [[ -n "$CMUX_WORKSPACE_ID" ]] || return 0
+  local s
+  for s in $(_cmux_diff_views); do
+    command cmux close-surface --surface "$s" >/dev/null 2>&1
+  done
+}
+
+# 差分ビューを開く。前のビューを閉じてから開き、cmux がときどき返す Broken pipe（0.65.2）はやり直す
+_cmux_diff() {
+  local out rc i input=
+  # 標準入力のパッチ（`cmux diff -`）は、やり直せるように一度ファイルへ受ける
+  if (( ${@[(I)-]} )) && [[ ! -t 0 ]]; then
+    input=$(mktemp) && cat > "$input"
+  fi
+  _cmux_close_diff_views
+  for i in {1..5}; do
+    if [[ -n "$input" ]]; then
+      out=$(command cmux "$@" < "$input" 2>&1); rc=$?
+    else
+      out=$(command cmux "$@" 2>&1); rc=$?
+    fi
+    [[ "$out" == *"Broken pipe"* ]] || break
+    sleep 0.5
+  done
+  [[ -n "$input" ]] && rm -f "$input"
+  print -r -- "$out"
+  return $rc
+}
+
+# cmux の、そのままでは失敗する呼び方を直して渡す（0.65.2）
+# - `cmux restore --surface`: 再起動のあと、自動で再開するペインに cmux が打ち込む。ドックのペインでは
+#   呼び出し元のペインを見つけられずに失敗するので、ペインの ID を足す
+# - `cmux diff`: _cmux_diff を通す
 cmux() {
   if [[ $# -eq 2 && "$1" == restore && "$2" == --surface && -n "$CMUX_SURFACE_ID" ]]; then
     command cmux restore --surface "$CMUX_SURFACE_ID"
+  elif [[ "$1" == diff ]]; then
+    _cmux_diff "$@"
   else
     command cmux "$@"
   fi
