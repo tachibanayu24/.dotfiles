@@ -9,20 +9,23 @@ Stop（手番の終わり）と Notification（許可や質問の待ち）で呼
 フックが失敗するとセッションの邪魔になるので、何が起きても黙って成功で終わる。
 """
 import datetime
-import glob
 import json
 import os
+import subprocess
 import sys
+import time
 import urllib.parse
 import urllib.request
 
 CONFIG = "~/.config/claude-notify/url"
-SESSIONS = "~/.claude/sessions"
 # これより短い手番は、端末の前で見ているはずなので送らない
 MIN_TURN_SECONDS = 60
 MESSAGE_LIMIT = 300
 WAITING = ("permission_prompt", "elicitation_dialog")
 TAIL_BYTES = 4_000_000
+# 通知に出す絵（Claude Code の起動画面のマスコットを、同じ形と色で描いたもの）。
+# ntfy は URL でしか受け取らないので、公開されているこのリポジトリのものを指す
+ICON = "https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/claude/notify-icon.png"
 
 
 def is_prompt(entry):
@@ -60,15 +63,21 @@ def turn_started_at(transcript_path):
     return None
 
 
-def session_name(session_id, sessions_dir):
-    for path in glob.glob(os.path.join(sessions_dir, "*.json")):
-        try:
-            with open(path) as f:
-                session = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if isinstance(session, dict) and session.get("sessionId") == session_id:
-            return session.get("name")
+def workspace_title(env):
+    """このセッションがいる cmux のワークスペースの名前。cmux の外や、聞けなかったときは None。"""
+    workspace_id = env.get("CMUX_WORKSPACE_ID")
+    if not workspace_id:
+        return None
+    try:
+        done = subprocess.run(
+            [env.get("CMUX_BUNDLED_CLI_PATH") or "cmux", "workspace", "list", "--json"],
+            capture_output=True, text=True, timeout=3, env=dict(env, CMUX_QUIET="1"),
+        )
+        for workspace in json.loads(done.stdout)["workspaces"]:
+            if workspace.get("id") == workspace_id:
+                return workspace.get("title") or None
+    except Exception:
+        pass
     return None
 
 
@@ -79,22 +88,21 @@ def cut(text):
     return text
 
 
-def build(event, env, now, sessions_dir):
+def build(event, env, now, workspace=None):
     """送る内容。送らないときは None。"""
     kind = event.get("hook_event_name")
     if kind == "Stop":
         started = turn_started_at(event.get("transcript_path"))
         if started is not None and now - started < MIN_TURN_SECONDS:
             return None
-        label, message = "完了", event.get("last_assistant_message")
+        label, message = "DONE", event.get("last_assistant_message")
     elif kind == "Notification" and event.get("notification_type") in WAITING:
-        label, message = "確認待ち", event.get("message")
+        label, message = "WAIT", event.get("message")
     else:
         return None
 
-    name = session_name(event.get("session_id"), sessions_dir)
-    name = name or os.path.basename(str(event.get("cwd") or "").rstrip("/")) or "Claude Code"
-    payload = {"title": "%s %s" % (label, name), "message": cut(message) or label}
+    name = workspace or os.path.basename(str(event.get("cwd") or "").rstrip("/")) or "Claude Code"
+    payload = {"title": "[%s] %s" % (label, name), "message": cut(message) or label, "icon": ICON}
     bridge = env.get("CLAUDE_CODE_BRIDGE_SESSION_ID")
     if bridge:
         payload["click"] = "https://claude.ai/code/" + bridge
@@ -117,9 +125,7 @@ def main():
         url = f.read().strip()
     if not url:
         return
-    import time
-
-    payload = build(json.load(sys.stdin), os.environ, time.time(), os.path.expanduser(SESSIONS))
+    payload = build(json.load(sys.stdin), os.environ, time.time(), workspace_title(os.environ))
     if payload:
         send(url, payload)
 

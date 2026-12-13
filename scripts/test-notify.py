@@ -30,8 +30,6 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.sessions = os.path.join(self.tmp.name, "sessions")
-        os.mkdir(self.sessions)
         self.transcript = os.path.join(self.tmp.name, "t.jsonl")
 
     def write_transcript(self, *entries):
@@ -60,17 +58,24 @@ class Case(unittest.TestCase):
         event.update(extra)
         return event
 
-    def build(self, event, env=None):
-        return notify.build(event, env or {}, NOW, self.sessions)
+    def build(self, event, env=None, workspace=None):
+        return notify.build(event, env or {}, NOW, workspace)
 
 
 class StopTest(Case):
     def test_a_long_turn_is_reported_with_what_was_said_last(self):
         self.write_transcript(self.prompt(600), self.tool_result(5))
         got = self.build(self.stop(), {"CLAUDE_CODE_BRIDGE_SESSION_ID": "session_01X"})
-        self.assertEqual(got["title"], "完了 factory")
+        self.assertEqual(got["title"], "[DONE] factory")
         self.assertEqual(got["message"], "3 本ともマージしました。")
         self.assertEqual(got["click"], "https://claude.ai/code/session_01X")
+
+    def test_it_carries_an_icon(self):
+        self.write_transcript(self.prompt(600))
+        icon = self.build(self.stop())["icon"]
+        self.assertTrue(icon.startswith("https://") and icon.endswith("/claude/notify-icon.png"))
+        with open(os.path.join(ROOT, "claude", "notify-icon.png"), "rb") as f:
+            self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
 
     def test_a_short_turn_is_not_reported(self):
         self.write_transcript(self.prompt(20), self.tool_result(5))
@@ -89,13 +94,9 @@ class StopTest(Case):
     def test_a_turn_whose_start_cannot_be_read_is_reported(self):
         self.assertIsNotNone(self.build(self.stop(transcript_path="/nonexistent")))
 
-    def test_the_session_name_is_used_when_it_has_one(self):
+    def test_the_workspace_name_is_used_when_there_is_one(self):
         self.write_transcript(self.prompt(600))
-        with open(os.path.join(self.sessions, "1.json"), "w") as f:
-            json.dump({"sessionId": "abc", "name": "通知の実装"}, f)
-        with open(os.path.join(self.sessions, "2.json"), "w") as f:
-            json.dump({"sessionId": "other", "name": "別のセッション"}, f)
-        self.assertEqual(self.build(self.stop())["title"], "完了 通知の実装")
+        self.assertEqual(self.build(self.stop(), workspace="Factory kitting")["title"], "[DONE] Factory kitting")
 
     def test_without_remote_control_there_is_nothing_to_open(self):
         self.write_transcript(self.prompt(600))
@@ -120,7 +121,7 @@ class NotificationTest(Case):
 
     def test_a_permission_prompt_is_reported(self):
         got = self.build(self.event("permission_prompt"))
-        self.assertEqual(got["title"], "確認待ち factory")
+        self.assertEqual(got["title"], "[WAIT] factory")
         self.assertEqual(got["message"], "Claude needs your permission to use Bash")
 
     def test_a_question_is_reported(self):
@@ -174,8 +175,19 @@ class EndToEndTest(Case):
         (path, body), = Receiver.received
         self.assertEqual(path, "/")
         self.assertEqual(body["topic"], "my-topic")
-        self.assertEqual(body["title"], "完了 factory")
+        self.assertEqual(body["title"], "[DONE] factory")
         self.assertEqual(body["click"], "https://claude.ai/code/session_01X")
+
+    def test_the_title_carries_the_name_of_the_cmux_workspace(self):
+        stub = os.path.join(self.tmp.name, "cmux")
+        with open(stub, "w") as f:
+            f.write("#!/bin/sh\n[ \"$1 $2 $3\" = 'workspace list --json' ] || exit 1\n")
+            f.write("echo '{\"workspaces\":[{\"id\":\"A\",\"title\":\"Private\"},{\"id\":\"B\",\"title\":\"Factory kitting\"}]}'\n")
+        os.chmod(stub, 0o755)
+        self.assertEqual(notify.workspace_title({"CMUX_WORKSPACE_ID": "B", "CMUX_BUNDLED_CLI_PATH": stub}), "Factory kitting")
+        self.assertIsNone(notify.workspace_title({"CMUX_WORKSPACE_ID": "Z", "CMUX_BUNDLED_CLI_PATH": stub}))
+        self.assertIsNone(notify.workspace_title({"CMUX_WORKSPACE_ID": "B", "CMUX_BUNDLED_CLI_PATH": "/nonexistent"}))
+        self.assertIsNone(notify.workspace_title({"CMUX_BUNDLED_CLI_PATH": stub}))
 
     def test_without_the_config_it_does_nothing_and_succeeds(self):
         done = self.run_hook(self.stop(transcript_path="/nonexistent"), self.tmp.name)

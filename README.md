@@ -75,7 +75,7 @@ Claude Code は、`/config` やモデルの切り替え、プラグインの有�
 
 フックは [claude-code-remote](https://github.com/tachibanayu24/claude-code-remote) のスクリプト（`~/.claude/hooks/`）を呼ぶ。新しいマシンでは、それを入れるまでフックが失敗する。認証情報の入った `~/.claude/hooks/.env` は、このリポジトリに入れない。
 
-`claude/notify.py` は、長くかかった手番が終わったときと、許可や質問で止まったときに、[ntfy](https://ntfy.sh) でスマホへ通知する。通知をタップすると、Claude アプリでそのセッションが開く。送り先のトピックの URL（`https://ntfy.sh/<トピック名>`）を `~/.config/claude-notify/url` に 1 行で書き、スマホの ntfy アプリで同じトピックを購読する。トピック名を知っていれば誰でも読めるので、推測できない名前にして、このリポジトリに入れない。このファイルが無いマシンでは何も送らない。
+`claude/notify.py` は、長くかかった手番が終わったときと、許可や質問で止まったときに、[ntfy](https://ntfy.sh) でスマホへ通知する。通知をタップすると、Claude アプリでそのセッションが開く。通知の絵は `claude/notify-icon.png`（Claude Code の起動画面のマスコットを、同じ形と色で描いたもの）で、公開されているこのリポジトリの URL を ntfy に渡す。送り先のトピックの URL（`https://ntfy.sh/<トピック名>`）を `~/.config/claude-notify/url` に 1 行で書き、スマホの ntfy アプリで同じトピックを購読する。トピック名を知っていれば誰でも読めるので、推測できない名前にして、このリポジトリに入れない。このファイルが無いマシンでは何も送らない。
 
 ## 端末
 
