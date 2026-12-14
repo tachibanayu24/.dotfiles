@@ -248,6 +248,11 @@ echo ""
 echo "=== Claude Code の設定 ==="
 link "$DOTPATH/claude/settings.json" "$HOME/.claude/settings.json"
 link "$DOTPATH/claude/statusline.sh" "$HOME/.claude/statusline.sh"
+# 自作のスキル。ほかの手段で入れたスキルと並ぶので、ディレクトリごとに張る
+for skill in "$DOTPATH"/claude/skills/*/; do
+    [ -d "$skill" ] || continue
+    link "${skill%/}" "$HOME/.claude/skills/$(basename "$skill")"
+done
 
 if [ "$HEADLESS" -eq 0 ]; then
     echo ""
