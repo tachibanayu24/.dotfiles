@@ -1,6 +1,4 @@
 {
-  "awaySummaryEnabled": false,
-  "remoteControlAtStartup": true,
   "env": {
     "CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION": "3000"
   },
@@ -125,14 +123,21 @@
       "effortLevel": "high"
     }
   },
+  "awaySummaryEnabled": false,
   "tui": "fullscreen",
+  "voice": {
+    "enabled": true,
+    "mode": "hold"
+  },
   "skipDangerousModePermissionPrompt": true,
   "theme": "dark",
   "preferredNotifChannel": "notifications_disabled",
   "showTurnDuration": false,
-  "agentPushNotifEnabled": true,
-  "taskCompleteNotifEnabled": true,
+  "remoteControlAtStartup": true,
   "inputNeededNotifEnabled": true,
+  "agentPushNotifEnabled": true,
+  "voiceEnabled": true,
+  "taskCompleteNotifEnabled": true,
   "allowedTools": [
     "WebSearch"
   ]
