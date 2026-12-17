@@ -891,7 +891,30 @@ const memText = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(1) + "G" : Math.round(
 
 const LEAD = 8; // 行の左端の、状態の点の幅
 const WATERMARK = 46; // 行の地に敷く番号の大きさ
+const WATERMARK_DROP = 2; // 番号を中央から下げる量
 const digitOf = (w) => String(shortcutDigits().get(w?.id) ?? "");
+
+// 番号の無い行（9 個目以降で、最後ではない行）には、番号の代わりに動物の絵文字を敷く。
+// ワークスペースの ID から決めるので、同じワークスペースにはいつも同じ絵文字が出る。
+// 番号の無い行どうしでは重ならないように、先に使われていたら次の絵文字へずらす
+const MASCOTS = ["🐰", "🐹", "🐱", "🐶", "🦊", "🐻", "🐼", "🐨", "🐯", "🦁", "🐸", "🐵", "🐧", "🐥", "🦉", "🐺", "🐮", "🐷", "🐭"];
+const MASCOT_SIZE = 32;
+function pickMascots(ids) {
+  const out = new Map();
+  const used = new Set();
+  for (const id of ids) {
+    let h = 0;
+    for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    let i = h % MASCOTS.length;
+    for (let n = 0; n < MASCOTS.length && used.has(i); n += 1) i = (i + 1) % MASCOTS.length;
+    used.add(i);
+    out.set(id, MASCOTS[i]);
+  }
+  return out;
+}
+const mascots = computed(() => pickMascots(
+  flatEntries().filter((e) => e.kind === "ws" && !shortcutDigits().has(e.wsId)).map((e) => e.wsId)));
+const mascotOf = (w) => mascots().get(w?.id) ?? "";
 
 function workspaceRow(w, entry) {
   // 行の中身は 3 行。1 行目は状態の点と題、2 行目は場所の情報（ブランチ、プルリクエスト、ポート）と稼働のグラフ、
@@ -900,16 +923,18 @@ function workspaceRow(w, entry) {
   // 番号は行の上下の中央に置き、未読の数などは右上に浮かせるので、重ねを 2 段にする
   return ZStack({ alignment: "trailing" }, [
     // Cmd+数字で飛べる番号。行の地に大きく敷く。高さを決めて、行の高さを押し広げないようにする
+    VStack({ spacing: 0 }, [
+    // 見た目の中央に合うように、上に透明な詰め物を置いて少し下げる
+    Rectangle({ height: WATERMARK_DROP * 2 }).fill("clear"),
     HStack({ spacing: 0 }, [
       Spacer({ minLength: 0 }),
-      Text(() => digitOf(w()))
-        .font(WATERMARK).monospaced().weight("heavy")
+      Text(() => digitOf(w()) || mascotOf(w()))
+        .font(() => (digitOf(w()) ? WATERMARK : MASCOT_SIZE)).weight("black").italic()
         .lineLimit(1).fixedSize()
         .color(() => stateOf(w())?.color ?? TEXT)
-        .opacity(() => (stateOf(w()) ? 0.3 : 0.14)),
-    ]).frame({ maxWidth: "infinity", height: 38 }).paddingHorizontal(8)
-      // 数字の字面は、文字の枠の中で下に寄っている。そのぶん持ち上げて、見た目の中央に合わせる
-      .paddingBottom(6),
+        .opacity(() => (!digitOf(w()) ? 0.45 : stateOf(w()) ? 0.3 : 0.14)),
+    ]).frame({ maxWidth: "infinity", height: 38 }).paddingHorizontal(8),
+    ]),
     ZStack({ alignment: "topTrailing" }, [
     HStack({ spacing: 0 }, [
       VStack({ spacing: 0, alignment: "leading" }, [

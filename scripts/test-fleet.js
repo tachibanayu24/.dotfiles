@@ -63,3 +63,10 @@ assert.equal(rowLoadColor(9000, MEM_LIMITS, w), LOAD_HIGH);
 assert.notEqual(rowLoadColor(199, CPU_LIMITS, w), LOAD_WARN);
 assert.equal(memText(598), "598M");
 assert.equal(memText(4276), "4.2G");
+// 番号の無い行に敷く絵文字。同じ ID にはいつも同じ絵文字で、行どうしでは重ならない
+const { pickMascots, MASCOTS } = vm.runInContext("({pickMascots, MASCOTS})", ctx);
+const many = Array.from({ length: MASCOTS.length }, (_, i) => "ws-" + i);
+const picked = pickMascots(many);
+assert.equal(new Set(picked.values()).size, MASCOTS.length);
+assert.equal(pickMascots(["ws-3"]).get("ws-3"), pickMascots(["ws-3"]).get("ws-3"));
+assert.ok(MASCOTS.includes(pickMascots([id]).get(id)));
