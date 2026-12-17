@@ -6,9 +6,10 @@
 //     直近 30 分の稼働率と最高値
 //   - その下に、マシンの状態（バッテリー、CPU、メモリ、通信量）。数字は cmux/sidebar-feed.py が渡す
 //   - 行の塗りはワークスペースの色。選択中は明るくなる
-//   - 状態は題の左の点の色だけで出す（緑: 実行中、紫: 手番終了、黄: 返事待ち）。
+//   - 状態は題の左の番号（Cmd+数字で飛べる番号）の色だけで出す（緑: 実行中、紫: 手番終了、黄: 返事待ち）。
+//     番号の無い行は色の点にする。
 //     経過時間や使用率などセッションの中身は右のボードが受け持ち、ここには重ねない
-//   - 2 行目は場所の情報。Cmd+数字で飛べる番号、ブランチ（変更があれば印）、プルリクエストの番号、ポート、直近 3 分の稼働のグラフ
+//   - 2 行目は場所の情報。ブランチ（変更があれば印）、プルリクエストの番号、ポート、直近 3 分の稼働のグラフ
 //   - 3 行目は負荷。ワークスペースの端末で動いているプロセスの CPU とメモリ。高くなると黄、赤にする
 //   - 返事待ちのときだけ、札を出して行の縁ごと明滅させる
 //
@@ -888,18 +889,32 @@ const rowLoadColor = (value, limits, w) =>
   (value >= limits[1] ? LOAD_HIGH : value >= limits[0] ? LOAD_WARN : isSelected(w) ? SUBTEXT : FAINT);
 const memText = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(1) + "G" : Math.round(mb) + "M");
 
+const LEAD = 8; // 行の左端の、状態の点の幅
+const WATERMARK = 46; // 行の地に敷く番号の大きさ
+const digitOf = (w) => String(shortcutDigits().get(w?.id) ?? "");
+
 function workspaceRow(w, entry) {
   // 行の中身は 3 行。1 行目は状態の点と題、2 行目は場所の情報（ブランチ、プルリクエスト、ポート）と稼働のグラフ、
   // 3 行目は負荷（CPU とメモリ）。
   // 未読の数、ピン、閉じるボタンは右端に浮かせる（場所を取らせない）。
   return ZStack({ alignment: "topTrailing" }, [
+    // Cmd+数字で飛べる番号。行の地に大きく敷く。高さを決めて、行の高さを押し広げないようにする
+    HStack({ spacing: 0 }, [
+      Spacer({ minLength: 0 }),
+      Text(() => digitOf(w()))
+        .font(WATERMARK).monospaced().weight("heavy")
+        .lineLimit(1).fixedSize()
+        .color(() => stateOf(w())?.color ?? TEXT)
+        .opacity(() => (stateOf(w()) ? 0.3 : 0.14)),
+    ]).frame({ maxWidth: "infinity", height: 38 }).paddingHorizontal(18),
     HStack({ spacing: 0 }, [
       VStack({ spacing: 2, alignment: "leading" }, [
         HStack({ spacing: 6 }, [
           // 状態は色の点だけで出す。細かい中身は右のボードが受け持つ
           Circle({ size: 6 })
             .fill(() => stateOf(w())?.color ?? GHOST)
-            .opacity(() => blink(w())),
+            .opacity(() => blink(w()))
+            .frame({ width: LEAD }),
           Text(() => displayTitle(w()))
             .font(11).monospaced()
             .weight(() => (isSelected(w()) ? "bold" : "medium"))
@@ -910,12 +925,8 @@ function workspaceRow(w, entry) {
           Spacer({ minLength: 0 }),
         ]),
         HStack({ spacing: 4 }, [
-          // Cmd+数字で飛べる番号。状態の点の真下に置く
-          Text(() => String(shortcutDigits().get(w()?.id) ?? ""))
-            .font(10).monospaced().weight("bold")
-            .lineLimit(1)
-            .color(() => (isSelected(w()) ? SUBTEXT : FAINT))
-            .frame({ width: 8 }),
+          // 1 行目の番号の幅だけ空けて、題と頭をそろえる
+          Text("").frame({ width: LEAD }),
           // 返事待ちのときだけ札を出す。人の手が要るのはこの状態だけなので
           Text(() => (isWaiting(w()) ? "WAIT" : ""))
             .font(8).monospaced().weight("bold")
@@ -963,8 +974,7 @@ function workspaceRow(w, entry) {
           graphLine(() => rowSpark(w()), HEAT, 9).layoutPriority(2),
         ]),
         HStack({ spacing: 4 }, [
-          // 2 行目の番号の幅だけ空けて、ブランチの印と頭をそろえる
-          Text("").frame({ width: 8 }),
+          Text("").frame({ width: LEAD }),
           Text("CPU").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
           Text(() => (loadOf(w()) ? loadOf(w()).cpu + "%" : "--"))
             .font(10).monospaced().weight("bold").lineLimit(1).fixedSize()
