@@ -463,7 +463,7 @@ function dockerSection(docker) {
           Text("DISK").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
           Text(() => sizeText(disk()[0])).font(11).monospaced().weight("bold").color(SUBTEXT).lineLimit(1).fixedSize(),
           Spacer({ minLength: 0 }),
-          Text("RECLAIM").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
+          Text("UNUSED").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
           Text(() => sizeText(disk()[1])).font(11).monospaced().weight("bold").lineLimit(1).fixedSize()
             .color(() => (disk()[1] >= RECLAIM_WARN ? LOAD_WARN : SUBTEXT)),
         ]).frame({ maxWidth: "infinity" })),
