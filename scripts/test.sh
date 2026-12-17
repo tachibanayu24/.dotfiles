@@ -178,7 +178,8 @@ def collect(result):
     os.environ["RESULT"] = result
     with patch.dict(feed, sh=sh, cmux_pid=lambda: 1, take_lock=lambda host: True,
                     carrier=lambda: (True, "anchor"), alive=lambda host: not notes, counters=lambda: None,
-                    battery=lambda: None, cpu=lambda cores: None, memory=lambda total: None), \
+                    battery=lambda: None, cpu=lambda cores: None, memory=lambda total: None,
+                    tty_workspaces=lambda: {"ttys001": "w"}, workspace_load=lambda owners: {"w": [3, 20]}), \
          patch("threading.Thread.start"), patch("time.sleep"):
         main()
     return notes.pop()
@@ -186,6 +187,7 @@ def collect(result):
 assert collect("ok").get("agents") == [
     {"phase":"busy", "workspaceId":"w", "surfaceId":"s", "sinceEpoch":10, "lastActivityAt":12}
 ], "agent-board の結果が説明文に載らない"
+assert collect("ok").get("load") == {"w": [3, 20]}, "ワークスペースごとの負荷が説明文に載らない"
 stub = Path(os.environ["PATH"].split(":")[0]) / "agent-board"
 local = Path.home() / ".local/bin/agent-board"
 local.parent.mkdir(parents=True)
