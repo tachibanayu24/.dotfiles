@@ -4,7 +4,8 @@
 //
 //   - 上に、時計と稼働計。針は、いま動いているエージェントの数を指す。横に、いまの状態が続いている時間、
 //     直近 30 分の稼働率と最高値
-//   - その下に、マシンの状態（バッテリー、CPU、メモリ、通信量）。数字は cmux/sidebar-feed.py が渡す
+//   - その下に、マシンの状態（バッテリー、CPU、メモリ、通信量）と GitHub の件数。数字は cmux/sidebar-feed.py が渡す
+//   - 一覧の下に、Docker の使用状況（全体と、compose のプロジェクトごとの内訳）
 //   - 行の塗りはワークスペースの色。選択中は明るくなる
 //   - 状態は題の左の番号（Cmd+数字で飛べる番号）の色だけで出す（緑: 実行中、紫: 手番終了、黄: 返事待ち）。
 //     番号の無い行は色の点にする。
@@ -410,6 +411,86 @@ function githubRow(github) {
     item("smallcircle.filled.circle", "iss"),
     Spacer({ minLength: 0 }),
   ]).paddingTop(4);
+}
+
+// Docker の節。ワークスペースの一覧の下に置く。見出し、全体（VM のメモリに対する使用量と CPU）、
+// compose のプロジェクトごとの内訳（メモリの多い順）。Docker が動いていなければ出さない
+const sizeText = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(1) + "G" : Math.round(mb) + "M");
+const dockerPct = (d) => (d?.cap ? Math.min(100, Math.round((d.mem / d.cap) * 100)) : null);
+const DOCKER_CELLS = 24; // 全体の目盛りの数
+const DOCKER_ROW_CELLS = 8; // 内訳の目盛りの数。全体の使用量に対する割合
+const RECLAIM_WARN = 20 * 1024; // 消せる量がこれ以上なら黄にする（MB）
+const DOCKER_BLUE = "#7dcfff";
+function cells(count, lit, color, size) {
+  return HStack({ spacing: 1 }, Array.from({ length: count }, (_, i) =>
+    Rectangle()
+      .fill(() => (i < lit() ? color() : GHOST))
+      .opacity(() => (i < lit() ? 1 : 0.55))
+      .frame(size)));
+}
+function dockerSection(docker) {
+  const pct = () => dockerPct(docker());
+  const color = () => (pct() === null ? FAINT : loadColor(pct()));
+  const rows = () => list(docker()?.top).map((row) => ({ name: row[0], count: row[1], mem: row[2] }));
+  return VStack({ spacing: 2, alignment: "leading" }, [
+    // ワークスペースの一覧とは、余白で区切る
+    Rectangle({ height: 14 }).fill("clear"),
+    // 見出し。グループの見出しと同じ調子にする
+    HStack({ spacing: 5 }, [
+      Text("DOCKER").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
+      Rectangle({ height: 1 }).fill(GHOST).frame({ maxWidth: "infinity" }),
+      Text(() => (docker()?.n ?? 0) + (docker()?.n === 1 ? " container" : " containers")).font(9).monospaced().weight("bold").color(DOCKER_BLUE).lineLimit(1).fixedSize(),
+    ]).paddingLeading(8).paddingTrailing(8).paddingTop(7).paddingBottom(3).frame({ maxWidth: "infinity" }),
+    // 全体
+    VStack({ spacing: 5, alignment: "leading" }, [
+      HStack({ spacing: 6 }, [
+        Text("MEM").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
+        Text(() => (pct() === null ? "--" : sizeText(docker().mem)))
+          .font(13).monospaced().weight("bold").color(color).lineLimit(1).fixedSize(),
+        Text(() => (pct() === null ? "" : "/ " + sizeText(docker().cap)))
+          .font(10).monospaced().color(FAINT).lineLimit(1).fixedSize(),
+        Spacer({ minLength: 0 }),
+        Text("CPU").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
+        Text(() => (docker()?.n ? docker().cpu + "%" : "--"))
+          .font(13).monospaced().weight("bold").lineLimit(1).fixedSize()
+          .color(() => (docker()?.n ? rowLoadColor(docker().cpu, CPU_LIMITS, { selected: true }) : FAINT)),
+      ]).frame({ maxWidth: "infinity" }),
+      cells(DOCKER_CELLS, () => (pct() === null ? 0 : Math.max(1, Math.round((pct() / 100) * DOCKER_CELLS))), color,
+        { maxWidth: "infinity", height: 6 }),
+      // ディスク。イメージ、ボリューム、ビルドキャッシュなどの合計と、そのうち消せる量
+      ForEach({ items: () => (Array.isArray(docker()?.disk) ? [docker().disk] : []), key: () => "disk" }, (disk) =>
+        HStack({ spacing: 6 }, [
+          Text("DISK").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
+          Text(() => sizeText(disk()[0])).font(11).monospaced().weight("bold").color(SUBTEXT).lineLimit(1).fixedSize(),
+          Spacer({ minLength: 0 }),
+          Text("UNUSED").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
+          Text(() => sizeText(disk()[1])).font(11).monospaced().weight("bold").lineLimit(1).fixedSize()
+            .color(() => (disk()[1] >= RECLAIM_WARN ? LOAD_WARN : SUBTEXT)),
+        ]).frame({ maxWidth: "infinity" })),
+    ])
+      .paddingHorizontal(8).paddingVertical(7)
+      .cornerRadius(4)
+      .background("#7f7f7f12")
+      .frame({ maxWidth: "infinity" }),
+    // 内訳
+    ForEach({ items: rows, key: (row) => row.name }, (row) =>
+      HStack({ spacing: 6 }, [
+        Text(() => String(row().name)).font(11).monospaced().weight("medium").color(SUBTEXT).lineLimit(1).truncation("tail"),
+        Text(() => "×" + row().count).font(9).monospaced().color(FAINT).lineLimit(1).fixedSize(),
+        Spacer({ minLength: 0 }),
+        cells(DOCKER_ROW_CELLS,
+          () => (docker()?.mem ? Math.max(1, Math.round((row().mem / docker().mem) * DOCKER_ROW_CELLS)) : 0),
+          () => DOCKER_BLUE, { width: 3, height: 7 }),
+        Text(() => sizeText(row().mem)).font(11).monospaced().weight("bold").color(TEXT).lineLimit(1).fixedSize()
+          .frame({ width: 40 }),
+      ])
+        .paddingHorizontal(8).paddingVertical(4)
+        .cornerRadius(4)
+        .background("#7f7f7f12")
+        .frame({ maxWidth: "infinity" })),
+    ForEach({ items: () => (docker()?.more ? [docker().more] : []), key: () => "more" }, (n) =>
+      Text(() => "+" + n() + " more").font(9).monospaced().color(FAINT).paddingHorizontal(8)),
+  ]).frame({ maxWidth: "infinity" });
 }
 
 function sysPanel() {
@@ -887,7 +968,6 @@ function loadOf(w) {
 }
 const rowLoadColor = (value, limits, w) =>
   (value >= limits[1] ? LOAD_HIGH : value >= limits[0] ? LOAD_WARN : isSelected(w) ? SUBTEXT : FAINT);
-const memText = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(1) + "G" : Math.round(mb) + "M");
 
 const LEAD = 8; // 行の左端の、状態の点の幅
 const WATERMARK = 46; // 行の地に敷く番号の大きさ
@@ -1009,7 +1089,7 @@ function workspaceRow(w, entry) {
             .font(10).monospaced().weight("bold").lineLimit(1).fixedSize()
             .color(() => (loadOf(w()) ? rowLoadColor(loadOf(w()).cpu, CPU_LIMITS, w()) : GHOST)),
           Text("MEM").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize().paddingHorizontal(2),
-          Text(() => (loadOf(w()) ? memText(loadOf(w()).mem) : "--"))
+          Text(() => (loadOf(w()) ? sizeText(loadOf(w()).mem) : "--"))
             .font(10).monospaced().weight("bold").lineLimit(1).fixedSize()
             .color(() => (loadOf(w()) ? rowLoadColor(loadOf(w()).mem, MEM_LIMITS, w()) : GHOST)),
           Spacer({ minLength: 0 }),
@@ -1190,5 +1270,6 @@ sidebar(() =>
       return entry.editing ? workspaceEditRow(w, e) : workspaceRow(w, e);
     }
   ),
+  ForEach({ items: () => (sysData()?.docker ? [sysData().docker] : []), key: () => "docker" }, dockerSection),
   ])
 )

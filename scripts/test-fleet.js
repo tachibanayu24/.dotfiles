@@ -52,8 +52,8 @@ anchor.description = anchor.description.replace('"at":80', '"at":1999');
 assert.equal(fleet().run, 2);
 assert.equal(fleet().cap, 3);
 // ワークスペースの負荷。ID は大小文字をそろえて引き、しきい値で色を変える
-const { loadOf, rowLoadColor, memText, CPU_LIMITS, MEM_LIMITS, LOAD_WARN, LOAD_HIGH } =
-  vm.runInContext("({loadOf, rowLoadColor, memText, CPU_LIMITS, MEM_LIMITS, LOAD_WARN, LOAD_HIGH})", ctx);
+const { loadOf, rowLoadColor, sizeText, CPU_LIMITS, MEM_LIMITS, LOAD_WARN, LOAD_HIGH } =
+  vm.runInContext("({loadOf, rowLoadColor, sizeText, CPU_LIMITS, MEM_LIMITS, LOAD_WARN, LOAD_HIGH})", ctx);
 anchor.description = "@sys " + JSON.stringify({ at: 1999, load: { [id.toLowerCase()]: [240, 9000] } });
 assert.deepEqual({ ...loadOf(w) }, { cpu: 240, mem: 9000 });
 assert.equal(loadOf(anchor), null);
@@ -61,8 +61,8 @@ assert.equal(rowLoadColor(240, CPU_LIMITS, w), LOAD_WARN);
 assert.equal(rowLoadColor(400, CPU_LIMITS, w), LOAD_HIGH);
 assert.equal(rowLoadColor(9000, MEM_LIMITS, w), LOAD_HIGH);
 assert.notEqual(rowLoadColor(199, CPU_LIMITS, w), LOAD_WARN);
-assert.equal(memText(598), "598M");
-assert.equal(memText(4276), "4.2G");
+assert.equal(sizeText(598), "598M");
+assert.equal(sizeText(4276), "4.2G");
 // 番号の無い行に敷く絵文字。同じ ID にはいつも同じ絵文字で、行どうしでは重ならない
 const { pickMascots, MASCOTS } = vm.runInContext("({pickMascots, MASCOTS})", ctx);
 const many = Array.from({ length: MASCOTS.length }, (_, i) => "ws-" + i);
@@ -70,3 +70,9 @@ const picked = pickMascots(many);
 assert.equal(new Set(picked.values()).size, MASCOTS.length);
 assert.equal(pickMascots(["ws-3"]).get("ws-3"), pickMascots(["ws-3"]).get("ws-3"));
 assert.ok(MASCOTS.includes(pickMascots([id]).get(id)));
+// Docker の節。メモリは VM の割り当てに対する割合にする
+const { dockerPct } = vm.runInContext("({dockerPct})", ctx);
+assert.equal(dockerPct({ mem: 2419, cap: 7837 }), 31);
+assert.equal(dockerPct({ n: 0 }), null);
+assert.equal(sizeText(2419), "2.4G");
+assert.equal(sizeText(179), "179M");
