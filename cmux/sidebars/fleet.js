@@ -1076,9 +1076,7 @@ function workspaceRow(w, entry) {
             .lineLimit(1)
             .fixedSize()
             .color("#73daca")
-            .layoutPriority(1)
-            .help("Open in browser")
-            .onTap(() => { if (portsOf(w()).length) openURL("http://localhost:" + portsOf(w())[0]); }),
+            .layoutPriority(1),
           Spacer({ minLength: 0 }),
           graphLine(() => rowSpark(w()), HEAT, 9).layoutPriority(2),
         ]),
