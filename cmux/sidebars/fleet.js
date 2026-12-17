@@ -897,7 +897,8 @@ function workspaceRow(w, entry) {
   // 行の中身は 3 行。1 行目は状態の点と題、2 行目は場所の情報（ブランチ、プルリクエスト、ポート）と稼働のグラフ、
   // 3 行目は負荷（CPU とメモリ）。
   // 未読の数、ピン、閉じるボタンは右端に浮かせる（場所を取らせない）。
-  return ZStack({ alignment: "topTrailing" }, [
+  // 番号は行の上下の中央に置き、未読の数などは右上に浮かせるので、重ねを 2 段にする
+  return ZStack({ alignment: "trailing" }, [
     // Cmd+数字で飛べる番号。行の地に大きく敷く。高さを決めて、行の高さを押し広げないようにする
     HStack({ spacing: 0 }, [
       Spacer({ minLength: 0 }),
@@ -906,9 +907,12 @@ function workspaceRow(w, entry) {
         .lineLimit(1).fixedSize()
         .color(() => stateOf(w())?.color ?? TEXT)
         .opacity(() => (stateOf(w()) ? 0.3 : 0.14)),
-    ]).frame({ maxWidth: "infinity", height: 38 }).paddingHorizontal(18),
+    ]).frame({ maxWidth: "infinity", height: 38 }).paddingHorizontal(8)
+      // 数字の字面は、文字の枠の中で下に寄っている。そのぶん持ち上げて、見た目の中央に合わせる
+      .paddingBottom(6),
+    ZStack({ alignment: "topTrailing" }, [
     HStack({ spacing: 0 }, [
-      VStack({ spacing: 2, alignment: "leading" }, [
+      VStack({ spacing: 0, alignment: "leading" }, [
         HStack({ spacing: 6 }, [
           // 状態は色の点だけで出す。細かい中身は右のボードが受け持つ
           Circle({ size: 6 })
@@ -1015,6 +1019,7 @@ function workspaceRow(w, entry) {
         .showOnHover()
         .onTap(() => closeWorkspace(w().id)),
     ]),
+    ]),
   ])
     .paddingHorizontal(8)
     .paddingVertical(5)
@@ -1054,7 +1059,7 @@ function workspaceEditRow(w, entry) {
     .paddingVertical(6)
     .cornerRadius(4)
     .background("#7f7f7f3d")
-    .frame({ maxWidth: "infinity", minHeight: 50 }); // ふつうの行（3 行）と同じ高さにして、行が跳ねないようにする
+    .frame({ maxWidth: "infinity", minHeight: 46 }); // ふつうの行（3 行）と同じ高さにして、行が跳ねないようにする
 }
 
 function groupHeader(groupId) {
