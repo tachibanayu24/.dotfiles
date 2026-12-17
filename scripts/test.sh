@@ -140,6 +140,35 @@ assert load({"ttys001": "a", "ttys009": "b"}, table) == {"a": [56, 4]}, "子孫�
 assert load({}, table) == {}, "端末が分からないのに値を返した"
 PY
 
+echo "== サイドバーの Docker の使用状況 =="
+cat > "$STUB/docker" <<'DOCKER'
+#!/bin/sh
+[ "$DOCKER_MODE" = down ] && exit 1
+case "$1" in
+    ps)
+        [ "$DOCKER_MODE" = empty ] && exit 0
+        printf 'aaa\tapp-db-1\tapp\nbbb\tapp-web-1\tapp\nccc\tlonely\t\n' ;;
+    stats)
+        printf 'aaa\t1.50%%\t512MiB / 8GiB\nbbb\t0.25%%\t1.5GiB / 8GiB\nccc\t10.00%%\t100MiB / 8GiB\nzzz\t50.00%%\t9GiB / 8GiB\n' ;;
+    *) exit 1 ;;
+esac
+DOCKER
+chmod +x "$STUB/docker"
+HOME="$TMP" PATH="$STUB:$SAFE_PATH" /usr/bin/python3 - <<'PY'
+import os
+import runpy
+
+usage = runpy.run_path("cmux/sidebar-feed.py")["docker_usage"]
+# プロジェクトごとにまとめ、メモリの多い順に並べる。compose でないコンテナは名前で出す。一覧に無いコンテナは数えない
+assert usage() == {"n": 3, "cpu": 12, "mem": 2148, "cap": 8192,
+                   "top": [["app", 2, 2048], ["lonely", 1, 100]], "more": 0}, usage()
+os.environ["DOCKER_MODE"] = "empty"
+assert usage() == {"n": 0}, "コンテナが無いときの値が違う"
+os.environ["DOCKER_MODE"] = "down"
+assert usage() is None, "Docker が止まっているのに値を返した"
+PY
+rm "$STUB/docker"
+
 echo "== サイドバーのエージェント状態 =="
 cat > "$STUB/agent-board" <<'BOARD'
 #!/bin/sh

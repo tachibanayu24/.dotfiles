@@ -26,6 +26,9 @@ MARK = "@sys "
 INTERVAL = 5  # 集めて書く間隔（秒）
 GITHUB_INTERVAL = 5 * 60
 GITHUB_MAX_AGE = 30 * 60
+DOCKER_INTERVAL = 30
+DOCKER_MAX_AGE = 2 * 60
+DOCKER_TOP = 6  # 内訳を出すプロジェクトの数。残りは数だけ渡す
 RESOLVE_SECONDS = 60  # 書き先を探し直す間隔
 GIVE_UP = 6  # cmux に続けてこの回数届かなければ終わる
 TAKEOVER_SECONDS = 15  # 前の cmux が起こしたものが終わるのを待つ長さ
@@ -194,25 +197,95 @@ def github_counts():
         return None
 
 
-class GitHubFeed:
-    def __init__(self):
+SIZE_UNITS = {"B": 1, "kB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12, "KiB": 2**10, "MiB": 2**20, "GiB": 2**30, "TiB": 2**40}
+
+
+def megabytes(text):
+    """docker が書く大きさ（227.3MiB など）を MB にする。読めなければ None。"""
+    found = re.fullmatch(r"([\d.]+)\s*([A-Za-z]+)", text.strip())
+    if not found or found.group(2) not in SIZE_UNITS:
+        return None
+    try:
+        return float(found.group(1)) * SIZE_UNITS[found.group(2)] / 2**20
+    except ValueError:
+        return None
+
+
+def docker_usage():
+    """動いているコンテナの数、CPU、メモリと、compose のプロジェクトごとの内訳。Docker に聞けなければ None。
+
+    メモリの上限は、コンテナに制限が無ければ VM に割り当てた量になる。内訳はメモリの多い順。
+    """
+    if not shutil.which("docker"):
+        return None
+    listing = subprocess.run(["docker", "ps", "--format", '{{.ID}}\t{{.Names}}\t{{.Label "com.docker.compose.project"}}'],
+                             capture_output=True, text=True, timeout=20)
+    if listing.returncode != 0:
+        return None  # Docker が起動していない
+    projects = {}
+    for line in listing.stdout.splitlines():
+        fields = line.split("\t")
+        if len(fields) == 3:
+            projects[fields[0]] = fields[2] or fields[1]
+    if not projects:
+        return {"n": 0}
+    stats = subprocess.run(["docker", "stats", "--no-stream", "--format", "{{.ID}}\t{{.CPUPerc}}\t{{.MemUsage}}"],
+                           capture_output=True, text=True, timeout=30)
+    if stats.returncode != 0:
+        return None
+    share, used, cap, groups = 0.0, 0.0, 0.0, {}
+    for line in stats.stdout.splitlines():
+        fields = line.split("\t")
+        if len(fields) != 3 or fields[0] not in projects:
+            continue
+        usage, _, limit = fields[2].partition("/")
+        memory, ceiling = megabytes(usage), megabytes(limit)
+        try:
+            percent = float(fields[1].rstrip("%"))
+        except ValueError:
+            continue
+        if memory is None:
+            continue
+        share += percent
+        used += memory
+        cap = max(cap, ceiling or 0)
+        group = groups.setdefault(projects[fields[0]], [0, 0.0])
+        group[0] += 1
+        group[1] += memory
+    ranked = sorted(groups.items(), key=lambda item: -item[1][1])
+    return {"n": sum(count for count, _ in groups.values()), "cpu": round(share), "mem": round(used), "cap": round(cap),
+            "top": [[name, count, round(memory)] for name, (count, memory) in ranked[:DOCKER_TOP]],
+            "more": max(0, len(ranked) - DOCKER_TOP)}
+
+
+class Feed:
+    """時間のかかる集計を、別のスレッドで決まった間隔で取り直す。古くなった値と、取れなかった値は渡さない。"""
+
+    def __init__(self, collect, interval, max_age, keep_last=True):
+        self.collect, self.interval, self.max_age = collect, interval, max_age
+        self.keep_last = keep_last  # 取れなかったときに、前の値を期限まで使い続けるか
         self.lock = threading.Lock()
-        self.counts = None
+        self.value = None
         self.updated_at = 0
 
     def run(self):
         while True:
-            counts = github_counts()
-            if counts is not None:
-                with self.lock:
-                    self.counts = counts
+            try:
+                value = self.collect()
+            except (OSError, UnicodeError, subprocess.TimeoutExpired):
+                value = None
+            with self.lock:
+                if value is not None:
+                    self.value = value
                     self.updated_at = time.time()
-            time.sleep(GITHUB_INTERVAL)
+                elif not self.keep_last:
+                    self.updated_at = 0
+            time.sleep(self.interval)
 
     def latest(self):
         with self.lock:
-            if 0 <= time.time() - self.updated_at <= GITHUB_MAX_AGE:
-                return self.counts
+            if 0 <= time.time() - self.updated_at <= self.max_age:
+                return self.value
             return None
 
 
@@ -287,8 +360,11 @@ def main():
     if not lock:
         return
 
-    github = GitHubFeed()
+    github = Feed(github_counts, GITHUB_INTERVAL, GITHUB_MAX_AGE)
     threading.Thread(target=github.run, daemon=True).start()
+    # Docker を止めたら、すぐに表示から消す
+    docker = Feed(docker_usage, DOCKER_INTERVAL, DOCKER_MAX_AGE, keep_last=False)
+    threading.Thread(target=docker.run, daemon=True).start()
     cores = int(sh("sysctl", "-n", "hw.ncpu") or 0)
     total = int(sh("sysctl", "-n", "hw.memsize") or 0)
     target, resolved_at, misses = None, 0.0, 0
@@ -315,6 +391,9 @@ def main():
             continue  # グループが無いか、どのアンカーにも人が書いた説明文がある
         payload = {"at": int(at), "bat": battery(), "cpu": cpu(cores), "mem": memory(total),
                    "net": net, "github": github.latest()}
+        containers = docker.latest()
+        if containers is not None:
+            payload["docker"] = containers
         agents = agent_states()
         if agents is not None:
             payload["agents"] = agents
