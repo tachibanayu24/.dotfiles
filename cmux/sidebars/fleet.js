@@ -436,11 +436,10 @@ function dockerSection(docker) {
     Rectangle({ height: 14 }).fill("clear"),
     // 見出し。グループの見出しと同じ調子にする
     HStack({ spacing: 5 }, [
-      Image("shippingbox.fill").font(8).color(DOCKER_BLUE).frame({ width: 10, height: 14 }),
       Text("DOCKER").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
       Rectangle({ height: 1 }).fill(GHOST).frame({ maxWidth: "infinity" }),
       Text(() => (docker()?.n ?? 0) + (docker()?.n === 1 ? " container" : " containers")).font(9).monospaced().weight("bold").color(DOCKER_BLUE).lineLimit(1).fixedSize(),
-    ]).paddingLeading(6).paddingTrailing(8).paddingTop(7).paddingBottom(3).frame({ maxWidth: "infinity" }),
+    ]).paddingLeading(8).paddingTrailing(8).paddingTop(7).paddingBottom(3).frame({ maxWidth: "infinity" }),
     // 全体
     VStack({ spacing: 5, alignment: "leading" }, [
       HStack({ spacing: 6 }, [
