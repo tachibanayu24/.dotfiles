@@ -120,6 +120,26 @@ os.environ["GH_FAIL"] = "1"
 assert counts() is None, "検索の一部が失敗したのに値を返した"
 PY
 
+echo "== サイドバーのワークスペースごとの負荷 =="
+/usr/bin/python3 - <<'PY'
+import runpy
+
+load = runpy.run_path("cmux/sidebar-feed.py")["workspace_load"]
+table = """
+  1  0 ??      1.0   100
+ 10  1 ttys001 2.0  1024
+ 11 10 ??     50.0  2048
+ 12 11 ??      3.5  1024
+ 13  1 ??      9.0  9999
+ 14 14 ??      1.0     1
+ 20  1 ttys002 0.4   512
+壊れた行
+"""
+# 端末のプロセスと、端末から切り離された子孫を足す。親が launchd のものと、表に無い端末は入れない
+assert load({"ttys001": "a", "ttys009": "b"}, table) == {"a": [56, 4]}, "子孫の合計が違う"
+assert load({}, table) == {}, "端末が分からないのに値を返した"
+PY
+
 echo "== サイドバーのエージェント状態 =="
 cat > "$STUB/agent-board" <<'BOARD'
 #!/bin/sh

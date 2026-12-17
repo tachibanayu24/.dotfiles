@@ -80,6 +80,70 @@ def counters():
     return None
 
 
+def tty_workspaces():
+    """端末の tty から、それが属するワークスペースの ID（小文字）を引く表。cmux に聞けなければ None。"""
+    try:
+        windows = json.loads(sh(CMUX, "tree", "--all", "--json"))["windows"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    owners = {}
+    try:
+        for window in windows:
+            for space in window["workspaces"]:
+                for pane in space["panes"]:
+                    for surface in pane["surfaces"]:
+                        if surface.get("tty"):
+                            owners[surface["tty"]] = space["id"].lower()
+    except (KeyError, TypeError, AttributeError):
+        return None
+    return owners
+
+
+def workspace_load(owners, table=None):
+    """ワークスペースごとの、CPU の使用率（1 コアが 100）と、メモリの使用量（MB）。
+
+    端末のプロセスと、その子孫を足す。エージェントが起こしたコマンドは端末から切り離されているので、
+    tty ではなく親子の関係でたどる。メモリは RSS の合計で、共有している分は重ねて数える。
+    親から切り離されて常駐したもの（親が launchd）と、コンテナの中のプロセスは入らない。
+    """
+    if table is None:
+        table = sh("ps", "-Ao", "pid=,ppid=,tty=,%cpu=,rss=")
+    rows = {}
+    for line in table.splitlines():
+        fields = line.split()
+        if len(fields) != 5:
+            continue
+        try:
+            rows[int(fields[0])] = (int(fields[1]), fields[2], float(fields[3]), int(fields[4]))
+        except ValueError:
+            continue
+    found = {}
+
+    def owner(pid):
+        chain = []
+        result = None
+        while pid in rows and pid not in found and len(chain) < 64:
+            chain.append(pid)
+            if rows[pid][1] in owners:
+                result = owners[rows[pid][1]]
+                break
+            pid = rows[pid][0]
+        else:
+            result = found.get(pid)
+        for seen in chain:
+            found[seen] = result
+        return result
+
+    load = {}
+    for pid, (_, _, share, rss) in rows.items():
+        space = owner(pid)
+        if space:
+            total = load.setdefault(space, [0.0, 0])
+            total[0] += share
+            total[1] += rss
+    return {space: [round(share), round(rss / 1024)] for space, (share, rss) in load.items()}
+
+
 def agent_states():
     path = os.pathsep.join((os.path.expanduser("~/.local/bin"), os.environ.get("PATH", "")))
     board = shutil.which("agent-board", path=path)
@@ -228,6 +292,7 @@ def main():
     cores = int(sh("sysctl", "-n", "hw.ncpu") or 0)
     total = int(sh("sysctl", "-n", "hw.memsize") or 0)
     target, resolved_at, misses = None, 0.0, 0
+    owners, owners_at = None, 0.0
     before, before_at = counters(), time.time()
     while True:
         time.sleep(INTERVAL)
@@ -253,6 +318,10 @@ def main():
         agents = agent_states()
         if agents is not None:
             payload["agents"] = agents
+        if not owners or at - owners_at >= RESOLVE_SECONDS:
+            owners, owners_at = tty_workspaces(), at
+        if owners:
+            payload["load"] = workspace_load(owners)
         note = MARK + json.dumps(payload, separators=(",", ":"))
         if not sh(CMUX, "workspace-action", "--workspace", target, "--action", "set-description", "--description", note):
             target = None  # 書き先が消えた。次の周期で探し直す
