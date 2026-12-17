@@ -439,7 +439,7 @@ function dockerSection(docker) {
       Image("shippingbox.fill").font(8).color(DOCKER_BLUE).frame({ width: 10, height: 14 }),
       Text("DOCKER").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
       Rectangle({ height: 1 }).fill(GHOST).frame({ maxWidth: "infinity" }),
-      Text(() => "▣" + (docker()?.n ?? 0)).font(9).monospaced().weight("bold").color(DOCKER_BLUE).lineLimit(1).fixedSize(),
+      Text(() => (docker()?.n ?? 0) + (docker()?.n === 1 ? " container" : " containers")).font(9).monospaced().weight("bold").color(DOCKER_BLUE).lineLimit(1).fixedSize(),
     ]).paddingLeading(6).paddingTrailing(8).paddingTop(7).paddingBottom(3).frame({ maxWidth: "infinity" }),
     // 全体
     VStack({ spacing: 5, alignment: "leading" }, [
