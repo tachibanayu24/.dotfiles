@@ -6,9 +6,11 @@
 //     直近 30 分の稼働率と最高値
 //   - その下に、マシンの状態（バッテリー、CPU、メモリ、通信量）。数字は cmux/sidebar-feed.py が渡す
 //   - 行の塗りはワークスペースの色。選択中は明るくなる
-//   - 状態は題の左の点の色だけで出す（緑: 実行中、紫: 手番終了、黄: 返事待ち）。
+//   - 状態は題の左の番号（Cmd+数字で飛べる番号）の色だけで出す（緑: 実行中、紫: 手番終了、黄: 返事待ち）。
+//     番号の無い行は色の点にする。
 //     経過時間や使用率などセッションの中身は右のボードが受け持ち、ここには重ねない
-//   - 2 行目は場所の情報。Cmd+数字で飛べる番号、ブランチ（変更があれば印）、プルリクエストの番号、ポート、直近 3 分の稼働のグラフ
+//   - 2 行目は場所の情報。ブランチ（変更があれば印）、プルリクエストの番号、ポート、直近 3 分の稼働のグラフ
+//   - 3 行目は負荷。ワークスペースの端末で動いているプロセスの CPU とメモリ。高くなると黄、赤にする
 //   - 返事待ちのときだけ、札を出して行の縁ごと明滅させる
 //
 // 動きは 1 秒刻み（サイドバーが使える時計が 1 秒ごと）。回したりはせず、
@@ -872,17 +874,76 @@ function focusWaiting(w) {
   else selectWorkspace(w.id);
 }
 
+// ワークスペースの負荷。端末のプロセスとその子孫の、CPU の使用率（1 コアが 100）とメモリの使用量（MB）。
+// 数字は cmux/sidebar-feed.py が渡す。届いていなければ null
+const LOAD_WARN = "#e0af68";
+const LOAD_HIGH = "#f7768e";
+const CPU_LIMITS = [200, 400]; // これ以上で黄、赤（%）
+const MEM_LIMITS = [4096, 8192]; // これ以上で黄、赤（MB）
+function loadOf(w) {
+  const pair = sysData()?.load?.[String(w?.id ?? "").toLowerCase()];
+  if (!Array.isArray(pair) || num(pair[0]) === null || num(pair[1]) === null) return null;
+  return { cpu: pair[0], mem: pair[1] };
+}
+const rowLoadColor = (value, limits, w) =>
+  (value >= limits[1] ? LOAD_HIGH : value >= limits[0] ? LOAD_WARN : isSelected(w) ? SUBTEXT : FAINT);
+const memText = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(1) + "G" : Math.round(mb) + "M");
+
+const LEAD = 8; // 行の左端の、状態の点の幅
+const WATERMARK = 46; // 行の地に敷く番号の大きさ
+const WATERMARK_DROP = 2; // 番号を中央から下げる量
+const digitOf = (w) => String(shortcutDigits().get(w?.id) ?? "");
+
+// 番号の無い行（9 個目以降で、最後ではない行）には、番号の代わりに動物の絵文字を敷く。
+// ワークスペースの ID から決めるので、同じワークスペースにはいつも同じ絵文字が出る。
+// 番号の無い行どうしでは重ならないように、先に使われていたら次の絵文字へずらす
+const MASCOTS = ["🐰", "🐹", "🐱", "🐶", "🦊", "🐻", "🐼", "🐨", "🐯", "🦁", "🐸", "🐵", "🐧", "🐥", "🦉", "🐺", "🐮", "🐷", "🐭"];
+const MASCOT_SIZE = 32;
+function pickMascots(ids) {
+  const out = new Map();
+  const used = new Set();
+  for (const id of ids) {
+    let h = 0;
+    for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    let i = h % MASCOTS.length;
+    for (let n = 0; n < MASCOTS.length && used.has(i); n += 1) i = (i + 1) % MASCOTS.length;
+    used.add(i);
+    out.set(id, MASCOTS[i]);
+  }
+  return out;
+}
+const mascots = computed(() => pickMascots(
+  flatEntries().filter((e) => e.kind === "ws" && !shortcutDigits().has(e.wsId)).map((e) => e.wsId)));
+const mascotOf = (w) => mascots().get(w?.id) ?? "";
+
 function workspaceRow(w, entry) {
-  // 行の中身は 2 行。1 行目は状態の点と題、2 行目は場所の情報（ブランチ、プルリクエスト、ポート）と稼働のグラフ。
+  // 行の中身は 3 行。1 行目は状態の点と題、2 行目は場所の情報（ブランチ、プルリクエスト、ポート）と稼働のグラフ、
+  // 3 行目は負荷（CPU とメモリ）。
   // 未読の数、ピン、閉じるボタンは右端に浮かせる（場所を取らせない）。
-  return ZStack({ alignment: "topTrailing" }, [
+  // 番号は行の上下の中央に置き、未読の数などは右上に浮かせるので、重ねを 2 段にする
+  return ZStack({ alignment: "trailing" }, [
+    // Cmd+数字で飛べる番号。行の地に大きく敷く。高さを決めて、行の高さを押し広げないようにする
+    VStack({ spacing: 0 }, [
+    // 見た目の中央に合うように、上に透明な詰め物を置いて少し下げる
+    Rectangle({ height: WATERMARK_DROP * 2 }).fill("clear"),
     HStack({ spacing: 0 }, [
-      VStack({ spacing: 4, alignment: "leading" }, [
+      Spacer({ minLength: 0 }),
+      Text(() => digitOf(w()) || mascotOf(w()))
+        .font(() => (digitOf(w()) ? WATERMARK : MASCOT_SIZE)).weight("black").italic()
+        .lineLimit(1).fixedSize()
+        .color(() => stateOf(w())?.color ?? TEXT)
+        .opacity(() => (!digitOf(w()) ? 0.45 : stateOf(w()) ? 0.3 : 0.14)),
+    ]).frame({ maxWidth: "infinity", height: 38 }).paddingHorizontal(8),
+    ]),
+    ZStack({ alignment: "topTrailing" }, [
+    HStack({ spacing: 0 }, [
+      VStack({ spacing: 0, alignment: "leading" }, [
         HStack({ spacing: 6 }, [
           // 状態は色の点だけで出す。細かい中身は右のボードが受け持つ
           Circle({ size: 6 })
             .fill(() => stateOf(w())?.color ?? GHOST)
-            .opacity(() => blink(w())),
+            .opacity(() => blink(w()))
+            .frame({ width: LEAD }),
           Text(() => displayTitle(w()))
             .font(11).monospaced()
             .weight(() => (isSelected(w()) ? "bold" : "medium"))
@@ -893,12 +954,8 @@ function workspaceRow(w, entry) {
           Spacer({ minLength: 0 }),
         ]),
         HStack({ spacing: 4 }, [
-          // Cmd+数字で飛べる番号。状態の点の真下に置く
-          Text(() => String(shortcutDigits().get(w()?.id) ?? ""))
-            .font(10).monospaced().weight("bold")
-            .lineLimit(1)
-            .color(() => (isSelected(w()) ? SUBTEXT : FAINT))
-            .frame({ width: 8 }),
+          // 1 行目の番号の幅だけ空けて、題と頭をそろえる
+          Text("").frame({ width: LEAD }),
           // 返事待ちのときだけ札を出す。人の手が要るのはこの状態だけなので
           Text(() => (isWaiting(w()) ? "WAIT" : ""))
             .font(8).monospaced().weight("bold")
@@ -945,6 +1002,18 @@ function workspaceRow(w, entry) {
           Spacer({ minLength: 0 }),
           graphLine(() => rowSpark(w()), HEAT, 9).layoutPriority(2),
         ]),
+        HStack({ spacing: 4 }, [
+          Text("").frame({ width: LEAD }),
+          Text("CPU").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
+          Text(() => (loadOf(w()) ? loadOf(w()).cpu + "%" : "--"))
+            .font(10).monospaced().weight("bold").lineLimit(1).fixedSize()
+            .color(() => (loadOf(w()) ? rowLoadColor(loadOf(w()).cpu, CPU_LIMITS, w()) : GHOST)),
+          Text("MEM").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize().paddingHorizontal(2),
+          Text(() => (loadOf(w()) ? memText(loadOf(w()).mem) : "--"))
+            .font(10).monospaced().weight("bold").lineLimit(1).fixedSize()
+            .color(() => (loadOf(w()) ? rowLoadColor(loadOf(w()).mem, MEM_LIMITS, w()) : GHOST)),
+          Spacer({ minLength: 0 }),
+        ]),
       ]).frame({ maxWidth: "infinity" }),
     ]),
     ZStack({}, [
@@ -974,6 +1043,7 @@ function workspaceRow(w, entry) {
         .hoverBackground("#7f7f7f4a")
         .showOnHover()
         .onTap(() => closeWorkspace(w().id)),
+    ]),
     ]),
   ])
     .paddingHorizontal(8)
@@ -1014,7 +1084,7 @@ function workspaceEditRow(w, entry) {
     .paddingVertical(6)
     .cornerRadius(4)
     .background("#7f7f7f3d")
-    .frame({ maxWidth: "infinity", minHeight: 40 }); // ふつうの行（2 行）と同じ高さにして、行が跳ねないようにする
+    .frame({ maxWidth: "infinity", minHeight: 46 }); // ふつうの行（3 行）と同じ高さにして、行が跳ねないようにする
 }
 
 function groupHeader(groupId) {

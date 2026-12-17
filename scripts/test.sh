@@ -120,6 +120,26 @@ os.environ["GH_FAIL"] = "1"
 assert counts() is None, "検索の一部が失敗したのに値を返した"
 PY
 
+echo "== サイドバーのワークスペースごとの負荷 =="
+/usr/bin/python3 - <<'PY'
+import runpy
+
+load = runpy.run_path("cmux/sidebar-feed.py")["workspace_load"]
+table = """
+  1  0 ??      1.0   100
+ 10  1 ttys001 2.0  1024
+ 11 10 ??     50.0  2048
+ 12 11 ??      3.5  1024
+ 13  1 ??      9.0  9999
+ 14 14 ??      1.0     1
+ 20  1 ttys002 0.4   512
+壊れた行
+"""
+# 端末のプロセスと、端末から切り離された子孫を足す。親が launchd のものと、表に無い端末は入れない
+assert load({"ttys001": "a", "ttys009": "b"}, table) == {"a": [56, 4]}, "子孫の合計が違う"
+assert load({}, table) == {}, "端末が分からないのに値を返した"
+PY
+
 echo "== サイドバーのエージェント状態 =="
 cat > "$STUB/agent-board" <<'BOARD'
 #!/bin/sh
@@ -158,7 +178,8 @@ def collect(result):
     os.environ["RESULT"] = result
     with patch.dict(feed, sh=sh, cmux_pid=lambda: 1, take_lock=lambda host: True,
                     carrier=lambda: (True, "anchor"), alive=lambda host: not notes, counters=lambda: None,
-                    battery=lambda: None, cpu=lambda cores: None, memory=lambda total: None), \
+                    battery=lambda: None, cpu=lambda cores: None, memory=lambda total: None,
+                    tty_workspaces=lambda: {"ttys001": "w"}, workspace_load=lambda owners: {"w": [3, 20]}), \
          patch("threading.Thread.start"), patch("time.sleep"):
         main()
     return notes.pop()
@@ -166,6 +187,7 @@ def collect(result):
 assert collect("ok").get("agents") == [
     {"phase":"busy", "workspaceId":"w", "surfaceId":"s", "sinceEpoch":10, "lastActivityAt":12}
 ], "agent-board の結果が説明文に載らない"
+assert collect("ok").get("load") == {"w": [3, 20]}, "ワークスペースごとの負荷が説明文に載らない"
 stub = Path(os.environ["PATH"].split(":")[0]) / "agent-board"
 local = Path.home() / ".local/bin/agent-board"
 local.parent.mkdir(parents=True)
