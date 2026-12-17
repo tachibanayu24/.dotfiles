@@ -148,6 +148,9 @@ case "$1" in
     ps)
         [ "$DOCKER_MODE" = empty ] && exit 0
         printf 'aaa\tapp-db-1\tapp\nbbb\tapp-web-1\tapp\nccc\tlonely\t\n' ;;
+    system)
+        [ "$DOCKER_MODE" = nodisk ] && exit 1
+        printf '25.4GB\t18.42GB (72%%)\n31.38MB\t49.15kB (0%%)\n4.412GB\t1.43GB (32%%)\n7.577GB\t5.173GB\n' ;;
     stats)
         printf 'aaa\t1.50%%\t512MiB / 8GiB\nbbb\t0.25%%\t1.5GiB / 8GiB\nccc\t10.00%%\t100MiB / 8GiB\nzzz\t50.00%%\t9GiB / 8GiB\n' ;;
     *) exit 1 ;;
@@ -158,12 +161,19 @@ HOME="$TMP" PATH="$STUB:$SAFE_PATH" /usr/bin/python3 - <<'PY'
 import os
 import runpy
 
-usage = runpy.run_path("cmux/sidebar-feed.py")["docker_usage"]
+feed = runpy.run_path("cmux/sidebar-feed.py")
+usage = feed["docker_usage"]
+# ディスクは、イメージ、コンテナ、ボリューム、ビルドキャッシュの合計と、そのうち消せる量
+disk = [35687, 23864]
 # プロジェクトごとにまとめ、メモリの多い順に並べる。compose でないコンテナは名前で出す。一覧に無いコンテナは数えない
 assert usage() == {"n": 3, "cpu": 12, "mem": 2148, "cap": 8192,
-                   "top": [["app", 2, 2048], ["lonely", 1, 100]], "more": 0}, usage()
+                   "top": [["app", 2, 2048], ["lonely", 1, 100]], "more": 0, "disk": disk}, usage()
 os.environ["DOCKER_MODE"] = "empty"
-assert usage() == {"n": 0}, "コンテナが無いときの値が違う"
+assert usage() == {"n": 0, "disk": disk}, "コンテナが無いときの値が違う"
+# ディスクだけ取れなくても、ほかの値は返す
+feed["_DOCKER_DISK"].update(at=0.0, value=None)
+os.environ["DOCKER_MODE"] = "nodisk"
+assert usage()["disk"] is None and usage()["n"] == 3, "ディスクが取れないときの値が違う"
 os.environ["DOCKER_MODE"] = "down"
 assert usage() is None, "Docker が止まっているのに値を返した"
 PY

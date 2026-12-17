@@ -28,6 +28,7 @@ GITHUB_INTERVAL = 5 * 60
 GITHUB_MAX_AGE = 30 * 60
 DOCKER_INTERVAL = 30
 DOCKER_MAX_AGE = 2 * 60
+DOCKER_DISK_INTERVAL = 5 * 60  # ディスクの使用量は増減がゆっくりなので、間隔を空ける
 DOCKER_TOP = 30  # 内訳を渡すプロジェクトの数の上限。説明文を膨らませすぎないための歯止めで、ふつうは全部渡る
 RESOLVE_SECONDS = 60  # 書き先を探し直す間隔
 GIVE_UP = 6  # cmux に続けてこの回数届かなければ終わる
@@ -211,8 +212,36 @@ def megabytes(text):
         return None
 
 
+_DOCKER_DISK = {"at": 0.0, "value": None}
+
+
+def docker_disk(now=None):
+    """イメージ、コンテナ、ボリューム、ビルドキャッシュが使っているディスクの合計と、そのうち消せる量（MB）。
+
+    取れなければ None。前に取ってから DOCKER_DISK_INTERVAL が経つまでは、覚えておいた値を返す。
+    """
+    now = time.time() if now is None else now
+    if _DOCKER_DISK["value"] is not None and 0 <= now - _DOCKER_DISK["at"] < DOCKER_DISK_INTERVAL:
+        return _DOCKER_DISK["value"]
+    listing = subprocess.run(["docker", "system", "df", "--format", "{{.Size}}\t{{.Reclaimable}}"],
+                             capture_output=True, text=True, timeout=60)
+    if listing.returncode != 0:
+        return None
+    used, spare = 0.0, 0.0
+    for line in listing.stdout.splitlines():
+        size, _, reclaimable = line.partition("\t")
+        # 消せる量は「18.42GB (72%)」のように、割合が付くことがある
+        size, reclaimable = megabytes(size), megabytes((reclaimable.split() or [""])[0])
+        if size is None or reclaimable is None:
+            return None
+        used += size
+        spare += reclaimable
+    _DOCKER_DISK.update(at=now, value=[round(used), round(spare)])
+    return _DOCKER_DISK["value"]
+
+
 def docker_usage():
-    """動いているコンテナの数、CPU、メモリと、compose のプロジェクトごとの内訳。Docker に聞けなければ None。
+    """動いているコンテナの数、CPU、メモリ、ディスクと、compose のプロジェクトごとの内訳。Docker に聞けなければ None。
 
     メモリの上限は、コンテナに制限が無ければ VM に割り当てた量になる。内訳はメモリの多い順。
     """
@@ -227,8 +256,9 @@ def docker_usage():
         fields = line.split("\t")
         if len(fields) == 3:
             projects[fields[0]] = fields[2] or fields[1]
+    disk = docker_disk()
     if not projects:
-        return {"n": 0}
+        return {"n": 0, "disk": disk}
     stats = subprocess.run(["docker", "stats", "--no-stream", "--format", "{{.ID}}\t{{.CPUPerc}}\t{{.MemUsage}}"],
                            capture_output=True, text=True, timeout=30)
     if stats.returncode != 0:
@@ -255,7 +285,7 @@ def docker_usage():
     ranked = sorted(groups.items(), key=lambda item: -item[1][1])
     return {"n": sum(count for count, _ in groups.values()), "cpu": round(share), "mem": round(used), "cap": round(cap),
             "top": [[name, count, round(memory)] for name, (count, memory) in ranked[:DOCKER_TOP]],
-            "more": max(0, len(ranked) - DOCKER_TOP)}
+            "more": max(0, len(ranked) - DOCKER_TOP), "disk": disk}
 
 
 class Feed:

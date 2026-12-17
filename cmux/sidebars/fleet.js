@@ -419,6 +419,7 @@ const sizeText = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(1) + "G" : Math.round
 const dockerPct = (d) => (d?.cap ? Math.min(100, Math.round((d.mem / d.cap) * 100)) : null);
 const DOCKER_CELLS = 24; // 全体の目盛りの数
 const DOCKER_ROW_CELLS = 8; // 内訳の目盛りの数。全体の使用量に対する割合
+const RECLAIM_WARN = 20 * 1024; // 消せる量がこれ以上なら黄にする（MB）
 const DOCKER_BLUE = "#7dcfff";
 function cells(count, lit, color, size) {
   return HStack({ spacing: 1 }, Array.from({ length: count }, (_, i) =>
@@ -456,6 +457,16 @@ function dockerSection(docker) {
       ]).frame({ maxWidth: "infinity" }),
       cells(DOCKER_CELLS, () => (pct() === null ? 0 : Math.max(1, Math.round((pct() / 100) * DOCKER_CELLS))), color,
         { maxWidth: "infinity", height: 6 }),
+      // ディスク。イメージ、ボリューム、ビルドキャッシュなどの合計と、そのうち消せる量
+      ForEach({ items: () => (Array.isArray(docker()?.disk) ? [docker().disk] : []), key: () => "disk" }, (disk) =>
+        HStack({ spacing: 6 }, [
+          Text("DISK").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
+          Text(() => sizeText(disk()[0])).font(11).monospaced().weight("bold").color(SUBTEXT).lineLimit(1).fixedSize(),
+          Spacer({ minLength: 0 }),
+          Text("RECLAIM").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
+          Text(() => sizeText(disk()[1])).font(11).monospaced().weight("bold").lineLimit(1).fixedSize()
+            .color(() => (disk()[1] >= RECLAIM_WARN ? LOAD_WARN : SUBTEXT)),
+        ]).frame({ maxWidth: "infinity" })),
     ])
       .paddingHorizontal(8).paddingVertical(7)
       .cornerRadius(4)
