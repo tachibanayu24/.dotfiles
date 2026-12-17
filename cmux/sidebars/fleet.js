@@ -432,6 +432,8 @@ function dockerSection(docker) {
   const color = () => (pct() === null ? FAINT : loadColor(pct()));
   const rows = () => list(docker()?.top).map((row) => ({ name: row[0], count: row[1], mem: row[2] }));
   return VStack({ spacing: 2, alignment: "leading" }, [
+    // ワークスペースの一覧とは、余白で区切る
+    Rectangle({ height: 14 }).fill("clear"),
     // 見出し。グループの見出しと同じ調子にする
     HStack({ spacing: 5 }, [
       Image("shippingbox.fill").font(8).color(DOCKER_BLUE).frame({ width: 10, height: 14 }),
