@@ -148,6 +148,37 @@ def workspace_load(owners, table=None):
     return {space: [round(share), round(rss / 1024)] for space, (share, rss) in load.items()}
 
 
+# 自分で内部用のポートを開くエージェントの、実行ファイルの名前
+PORT_OWNING_AGENTS = ("claude",)
+AGENT_PORTS_SECONDS = 30  # エージェントのポートを調べ直す間隔
+
+
+def agent_ports(listing=None, command_of=None):
+    """エージェント自身が待ち受けているポート。開発用のサーバーと区別して、サイドバーに出さないために渡す。
+
+    調べられなければ None。
+    """
+    if listing is None:
+        listing = sh("lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn")
+        if not listing:
+            return None
+    if command_of is None:
+        def command_of(pid):
+            return sh("ps", "-o", "comm=", "-p", str(pid)).strip()
+    ports, wanted = set(), {}
+    pid = None
+    for line in listing.splitlines():
+        if line.startswith("p") and line[1:].isdigit():
+            pid = int(line[1:])
+            if pid not in wanted:
+                wanted[pid] = os.path.basename(command_of(pid)) in PORT_OWNING_AGENTS
+        elif line.startswith("n") and pid is not None and wanted[pid]:
+            port = line.rpartition(":")[2]
+            if port.isdigit():
+                ports.add(int(port))
+    return sorted(ports)
+
+
 def agent_states():
     path = os.pathsep.join((os.path.expanduser("~/.local/bin"), os.environ.get("PATH", "")))
     board = shutil.which("agent-board", path=path)
@@ -399,6 +430,7 @@ def main():
     total = int(sh("sysctl", "-n", "hw.memsize") or 0)
     target, resolved_at, misses = None, 0.0, 0
     owners, owners_at = None, 0.0
+    own_ports, own_ports_at = None, 0.0
     before, before_at = counters(), time.time()
     while True:
         time.sleep(INTERVAL)
@@ -427,6 +459,10 @@ def main():
         agents = agent_states()
         if agents is not None:
             payload["agents"] = agents
+        if at - own_ports_at >= AGENT_PORTS_SECONDS:
+            own_ports, own_ports_at = agent_ports(), at
+        if own_ports is not None:
+            payload["agentPorts"] = own_ports
         if not owners or at - owners_at >= RESOLVE_SECONDS:
             owners, owners_at = tty_workspaces(), at
         if owners:
