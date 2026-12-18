@@ -83,3 +83,7 @@ assert.deepEqual([...portsOf({ ports: [51782, 3210, 5173] })], [3210, 5173]);
 assert.deepEqual([...portsOf({ ports: ["51782"] })], []);
 anchor.description = "@sys " + JSON.stringify({ at: 1999 });
 assert.deepEqual([...portsOf({ ports: [51782, 3210] })], [51782, 3210]);
+// タブの数は、cmux が渡すタブをそのまま数える
+const { tabCount } = vm.runInContext("({tabCount})", ctx);
+assert.equal(tabCount({ tabs: [{}, {}, {}] }), 3);
+assert.equal(tabCount({}), 0);

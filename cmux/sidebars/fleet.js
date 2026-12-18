@@ -10,7 +10,7 @@
 //   - 状態は題の左の番号（Cmd+数字で飛べる番号）の色だけで出す（緑: 実行中、紫: 手番終了、黄: 返事待ち）。
 //     番号の無い行は色の点にする。
 //     経過時間や使用率などセッションの中身は右のボードが受け持ち、ここには重ねない
-//   - 2 行目は場所の情報。ブランチ（変更があれば印）、プルリクエストの番号、ポート、直近 3 分の稼働のグラフ
+//   - 2 行目は場所の情報。ブランチ（変更があれば印）、プルリクエストの番号、タブの数、ポート、直近 3 分の稼働のグラフ
 //   - 3 行目は負荷。ワークスペースの端末で動いているプロセスの CPU とメモリ。高くなると黄、赤にする
 //   - 返事待ちのときだけ、札を出して行の縁ごと明滅させる
 //
@@ -248,6 +248,7 @@ function rowSpark(w) {
 // 右には、直近 30 分の稼働率と、いまの状態（動いている / 止まっている）が続いている時間を出す。
 const TRUNKS = new Set(["main", "master", "trunk", "develop"]);
 const offTrunk = (w) => Boolean(w?.branch) && !TRUNKS.has(String(w.branch));
+const tabCount = (w) => list(w?.tabs).length;
 // 待ち受けているポート。エージェント自身が内部用に開いているポート（Claude Code がセッションごとに 1 つ開く）は、
 // 開発用のサーバーではないので除く。どれがそうかは cmux/sidebar-feed.py が渡す
 const portsOf = (w) => {
@@ -1075,6 +1076,15 @@ function workspaceRow(w, entry) {
             .layoutPriority(2)
             .help("Open pull request")
             .onTap(() => { if (prOf(w())?.url) openURL(prOf(w()).url); }),
+          // タブの数（全ペインの合計）。1 個のときは出さない
+          Image("square.on.square")
+            .font(8).color(() => (isSelected(w()) ? SUBTEXT : FAINT))
+            .opacity(() => (tabCount(w()) > 1 ? 1 : 0))
+            .frame(() => ({ width: tabCount(w()) > 1 ? 10 : 0 })),
+          Text(() => (tabCount(w()) > 1 ? String(tabCount(w())) : ""))
+            .font(9).monospaced().weight("bold")
+            .lineLimit(1).fixedSize()
+            .color(() => (isSelected(w()) ? SUBTEXT : FAINT)),
           // 待ち受けているポート。開発用のサーバーが立っている場所が分かる
           Text(() => (portsOf(w()).length ? ":" + portsOf(w())[0] + (portsOf(w()).length > 1 ? "+" : "") : ""))
             .font(9).monospaced()
