@@ -248,7 +248,12 @@ function rowSpark(w) {
 // 右には、直近 30 分の稼働率と、いまの状態（動いている / 止まっている）が続いている時間を出す。
 const TRUNKS = new Set(["main", "master", "trunk", "develop"]);
 const offTrunk = (w) => Boolean(w?.branch) && !TRUNKS.has(String(w.branch));
-const portsOf = (w) => list(w?.ports);
+// 待ち受けているポート。エージェント自身が内部用に開いているポート（Claude Code がセッションごとに 1 つ開く）は、
+// 開発用のサーバーではないので除く。どれがそうかは cmux/sidebar-feed.py が渡す
+const portsOf = (w) => {
+  const own = new Set(list(sysData()?.agentPorts).map(Number));
+  return list(w?.ports).filter((port) => !own.has(Number(port)));
+};
 
 const FLEET_KEEP = 120; // 15 秒 × 120 = 30 分
 const fleetHistory = new Map(); // 列 → { n, run, cap }

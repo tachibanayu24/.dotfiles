@@ -140,6 +140,18 @@ assert load({"ttys001": "a", "ttys009": "b"}, table) == {"a": [56, 4]}, "子孫�
 assert load({}, table) == {}, "端末が分からないのに値を返した"
 PY
 
+echo "== サイドバーに出さない、エージェント自身のポート =="
+/usr/bin/python3 - <<'PY'
+import runpy
+
+ports = runpy.run_path("cmux/sidebar-feed.py")["agent_ports"]
+listing = "p10\nf19\nn127.0.0.1:51782\np20\nf5\nn*:3210\nf6\nn[::1]:3210\np30\nf7\nn127.0.0.1:63680\nf8\nn127.0.0.1:63680\n"
+commands = {10: "/home/someone/.local/bin/claude", 20: "node", 30: "claude"}
+# 持ち主がエージェントのポートだけを、重複なく返す
+assert ports(listing, commands.get) == [51782, 63680], ports(listing, commands.get)
+assert ports("p20\nn*:3210\n", commands.get) == [], "エージェントのいないときに空を返さない"
+PY
+
 echo "== サイドバーの Docker の使用状況 =="
 cat > "$STUB/docker" <<'DOCKER'
 #!/bin/sh
@@ -218,7 +230,8 @@ def collect(result):
     with patch.dict(feed, sh=sh, cmux_pid=lambda: 1, take_lock=lambda host: True,
                     carrier=lambda: (True, "anchor"), alive=lambda host: not notes, counters=lambda: None,
                     battery=lambda: None, cpu=lambda cores: None, memory=lambda total: None,
-                    tty_workspaces=lambda: {"ttys001": "w"}, workspace_load=lambda owners: {"w": [3, 20]}), \
+                    tty_workspaces=lambda: {"ttys001": "w"}, workspace_load=lambda owners: {"w": [3, 20]},
+                    agent_ports=lambda: [51782]), \
          patch("threading.Thread.start"), patch("time.sleep"):
         main()
     return notes.pop()
@@ -227,6 +240,7 @@ assert collect("ok").get("agents") == [
     {"phase":"busy", "workspaceId":"w", "surfaceId":"s", "sinceEpoch":10, "lastActivityAt":12}
 ], "agent-board の結果が説明文に載らない"
 assert collect("ok").get("load") == {"w": [3, 20]}, "ワークスペースごとの負荷が説明文に載らない"
+assert collect("ok").get("agentPorts") == [51782], "エージェント自身のポートが説明文に載らない"
 stub = Path(os.environ["PATH"].split(":")[0]) / "agent-board"
 local = Path.home() / ".local/bin/agent-board"
 local.parent.mkdir(parents=True)

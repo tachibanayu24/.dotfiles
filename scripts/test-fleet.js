@@ -76,3 +76,10 @@ assert.equal(dockerPct({ mem: 2419, cap: 7837 }), 31);
 assert.equal(dockerPct({ n: 0 }), null);
 assert.equal(sizeText(2419), "2.4G");
 assert.equal(sizeText(179), "179M");
+// エージェント自身が開いているポートは、行に出さない
+const { portsOf } = vm.runInContext("({portsOf})", ctx);
+anchor.description = "@sys " + JSON.stringify({ at: 1999, agentPorts: [51782] });
+assert.deepEqual([...portsOf({ ports: [51782, 3210, 5173] })], [3210, 5173]);
+assert.deepEqual([...portsOf({ ports: ["51782"] })], []);
+anchor.description = "@sys " + JSON.stringify({ at: 1999 });
+assert.deepEqual([...portsOf({ ports: [51782, 3210] })], [51782, 3210]);
