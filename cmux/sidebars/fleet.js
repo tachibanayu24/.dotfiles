@@ -1076,12 +1076,12 @@ function workspaceRow(w, entry) {
             .layoutPriority(2)
             .help("Open pull request")
             .onTap(() => { if (prOf(w())?.url) openURL(prOf(w()).url); }),
-          // タブの数（全ペインの合計）。1 個のときは出さない
+          // タブの数（全ペインの合計）
           Image("square.on.square")
             .font(8).color(() => (isSelected(w()) ? SUBTEXT : FAINT))
-            .opacity(() => (tabCount(w()) > 1 ? 1 : 0))
-            .frame(() => ({ width: tabCount(w()) > 1 ? 10 : 0 })),
-          Text(() => (tabCount(w()) > 1 ? String(tabCount(w())) : ""))
+            .opacity(() => (tabCount(w()) > 0 ? 1 : 0))
+            .frame(() => ({ width: tabCount(w()) > 0 ? 10 : 0 })),
+          Text(() => (tabCount(w()) > 0 ? String(tabCount(w())) : ""))
             .font(9).monospaced().weight("bold")
             .lineLimit(1).fixedSize()
             .color(() => (isSelected(w()) ? SUBTEXT : FAINT)),
