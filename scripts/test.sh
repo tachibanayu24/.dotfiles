@@ -309,6 +309,54 @@ for mode in desktop headless; do
     echo "ok: $mode"
 done
 
+echo "== Docker Desktop のメモリ =="
+# 実機のメモリと Docker Desktop の有無に左右されないよう、sysctl と pgrep を偽物にする
+docker_stub="$TMP/docker-stub"
+mkdir -p "$docker_stub"
+printf '#!/bin/sh\necho "${FAKE_MEMSIZE}"\n' > "$docker_stub/sysctl"
+printf '#!/bin/sh\n[ "${FAKE_DOCKER_RUNNING:-0}" = 1 ]\n' > "$docker_stub/pgrep"
+chmod +x "$docker_stub/sysctl" "$docker_stub/pgrep"
+docker_install() { # HOME 実メモリ(GiB) 動いているか [引数...]
+    local home="$1" gib="$2" running="$3"; shift 3
+    HOME="$home" PATH="$docker_stub:$SAFE_PATH" FAKE_MEMSIZE=$((gib * 1024 * 1024 * 1024)) FAKE_DOCKER_RUNNING="$running" \
+        /bin/bash "$ROOT/install.sh" --no-brew "$@"
+}
+memory_of() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("MemoryMiB", "none"))' "$1"; }
+for case in 32:16384 16:8192 64:16384 8:4096; do
+    home="$TMP/docker-${case%%:*}"
+    settings="$home/Library/Group Containers/group.com.docker/settings-store.json"
+    mkdir -p "$(dirname "$settings")"
+    echo '{"AutoStart": false, "SettingsVersion": 43}' > "$settings"
+    docker_install "$home" "${case%%:*}" 0 > /dev/null 2>&1 || die "install.sh が失敗した: ${case%%:*} GiB"
+    [ "$(memory_of "$settings")" = "${case##*:}" ] || die "実メモリ ${case%%:*} GiB で $(memory_of "$settings") MiB（期待 ${case##*:}）"
+    [ "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["SettingsVersion"])' "$settings")" = 43 ] || die "ほかの設定が消えた"
+done
+# 決まっている値は、計算と違っていても変えない
+home="$TMP/docker-32"
+settings="$home/Library/Group Containers/group.com.docker/settings-store.json"
+echo '{"MemoryMiB": 24576}' > "$settings"
+docker_install "$home" 32 0 > "$TMP/docker.log" 2>&1 || die "install.sh が失敗した"
+[ "$(memory_of "$settings")" = 24576 ] || die "手で決めたメモリを書き換えた"
+grep -q "✓ Docker Desktop のメモリ（24576 MiB）" "$TMP/docker.log" || die "今の値を表示していない"
+# 動いているあいだは書き換えず、残っていることを終了コードで伝える
+echo '{"AutoStart": false}' > "$settings"
+if docker_install "$home" 32 1 > "$TMP/docker.log" 2>&1; then
+    die "Docker Desktop が動いていて入れられなかったのに、終了コードが 0"
+fi
+[ "$(memory_of "$settings")" = none ] || die "Docker Desktop が動いているあいだに設定を書き換えた"
+grep -q "Docker Desktop を終了してから流し直すと 16384 MiB になる" "$TMP/docker.log" || die "残っている操作を伝えていない"
+# 設定が無い（まだ起動していない）、--headless、--check、--dry-run では触らない
+rm "$settings"
+docker_install "$home" 32 0 > "$TMP/docker.log" 2>&1 || die "設定が無いだけで失敗した"
+[ ! -e "$settings" ] || die "無い設定を作った"
+grep -q "Docker Desktop を一度起動してから流し直す" "$TMP/docker.log" || die "起動が要ることを伝えていない"
+for flag in --headless --check --dry-run; do
+    echo '{"AutoStart": false}' > "$settings"
+    docker_install "$home" 32 0 "$flag" > /dev/null 2>&1 || die "install.sh が失敗した: $flag"
+    [ "$(memory_of "$settings")" = none ] || die "$flag で Docker Desktop の設定を書き換えた"
+done
+echo "ok"
+
 echo "== --check は食い違いを見つけ、何も変えない =="
 home="$TMP/fresh-headless"
 install "$home" --headless --check > /dev/null
