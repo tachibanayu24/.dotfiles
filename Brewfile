@@ -1,4 +1,4 @@
-# Brewfile（どのマシンにも入れる CLI）
+# Brewfile（どのマシンにも入れる CLI と、画面なしでも使うアプリ）
 # install.sh がこのファイルを流し、--headless でなければ Brewfile.desktop も流す
 
 # CLI Tools
@@ -24,6 +24,7 @@ brew "awscli"           # AWS CLI
 brew "cloud-sql-proxy"  # 手元から Cloud SQL へつなぐ
 cask "ngrok"            # ローカルのサーバーを外に公開する
 brew "uv"               # Python のツールとスクリプトの実行
+cask "blender"          # 3D の書き出し。画面なしでも blender -b で使う
 brew "gitleaks"         # コミットに認証情報が混ざっていないかの検査
 
 # Useful Tools
