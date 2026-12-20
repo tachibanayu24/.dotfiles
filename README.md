@@ -33,8 +33,16 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 | CLI（`Brewfile`） | 入る | 入る |
 | フォント、GUI アプリ、iOS のビルド環境（`Brewfile.desktop`） | 入る | 入らない |
 | Ghostty、cmux、Karabiner-Elements、VSCode の設定と拡張 | 入る | 入らない |
+| Docker Desktop と、その VM のメモリ | 入る | 入らない |
 
 `--headless` は入れるものを減らすだけで、既に入っているものは消さない。
+
+コンテナは、画面のあるマシンでは Docker Desktop で動かす。VM のメモリは既定だと実メモリが多くても 8 GB なので、`install.sh` が実メモリの半分（上限 16 GiB）にする。
+
+- 入れるのは、まだ決まっていないときだけ。画面や手で決めた値は変えない
+- 設定は Docker Desktop を一度起動すると作られる。新しいマシンでは、起動して終了してから `install.sh` を流し直す
+- Docker Desktop が動いているあいだは書き換えない（止めるとコンテナも止まるので、自分では止めない）。終了してから流し直す
+- 画面のないマシンでは Docker Desktop を使わない（ログインした画面が要るため）。`docker` の CLI だけが入るので、実行環境は別に用意する
 
 ## 構成
 

@@ -208,6 +208,50 @@ link() {
     fi
 }
 
+# Docker Desktop の VM に渡すメモリ（MiB）。実メモリの半分で、上限は 16 GiB
+docker_memory_mib() {
+    local mib=$(($(sysctl -n hw.memsize) / 1024 / 1024 / 2))
+    [ "$mib" -le 16384 ] || mib=16384
+    echo "$mib"
+}
+
+# Docker Desktop の VM のメモリを決める。既定は実メモリが多くても 8 GB で、コンテナを並べると足りなくなる。
+# 入れるのは、まだ決まっていないときだけ（画面や手で決めた値は変えない）
+set_docker_memory() {
+    local settings="$HOME/Library/Group Containers/group.com.docker/settings-store.json" current want
+    if [ ! -f "$settings" ]; then
+        echo "Docker Desktop の設定が無いので飛ばした（Docker Desktop を一度起動してから流し直す）"
+        return 0
+    fi
+    current="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("MemoryMiB", ""))' "$settings")" || {
+        fail "Docker Desktop の設定を読めなかった: $settings"
+        return 0
+    }
+    if [ -n "$current" ]; then
+        echo "✓ Docker Desktop のメモリ（${current} MiB）"
+        return 0
+    fi
+    want="$(docker_memory_mib)"
+    # 動いているあいだに書いても効かず、終了するときに書き戻されうる。止めるとコンテナも止まるので、ここでは止めない
+    if pgrep -qf com.docker.backend; then
+        fail "Docker Desktop のメモリが既定のまま（動いているあいだは書き換えない。Docker Desktop を終了してから流し直すと ${want} MiB になる）"
+        return 0
+    fi
+    run python3 -c '
+import json, os, sys
+path, want = sys.argv[1], int(sys.argv[2])
+with open(path) as f:
+    settings = json.load(f)
+settings["MemoryMiB"] = want
+tmp = path + ".dotfiles"
+with open(tmp, "w") as f:
+    json.dump(settings, f, indent=2)
+    f.write("\n")
+os.replace(tmp, path)
+' "$settings" "$want"
+    echo "+ Docker Desktop のメモリ: ${want} MiB（次に起動したときから効く）"
+}
+
 echo ""
 echo "=== パッケージ ==="
 if [ "$RUN_BREW" -eq 1 ]; then
@@ -298,6 +342,8 @@ if [ "$HEADLESS" -eq 0 ]; then
             [ "$extensions_failed" -eq 0 ] && echo "✓ VSCode 拡張"
         fi
     fi
+
+    [ "$CHECK" -eq 1 ] || set_docker_memory
 fi
 
 echo ""
