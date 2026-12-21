@@ -94,6 +94,11 @@
     - cmux のペインのブラウザ（`cmux browser`）は、`localhost` などの手元のサーバーを開くときだけ使う
     - それ以外のサイト（ログインが要るもの、外部のページ）は Claude in Chrome で開く
     - cmux のブラウザに、ほかのブラウザのログイン状態を取り込まない（`cmux browser import` を使わない）
+- Claude in Chrome で操作を始める前に、つながっている Chrome のプロファイルが話題に合っているかを確かめる
+    - 仕事の話題は仕事の Google アカウント、それ以外は個人の Google アカウントのプロファイルを使う
+    - `https://myaccount.google.com/` を開き、ログインしているアカウントで見分ける
+    - 合っていなければ操作せず、ブラウザを切り替える（複数つながっていれば `list_connected_browsers` で選び直し、選べなければ本人に聞く）
+    - 確かめるのはセッションで 1 回でよい（ブラウザを切り替えたら確かめ直す）
 - 「差分見せて」と言われたら、cmux の中（`CMUX_SURFACE_ID` がある）では `cmux diff` で横のペインに開く（返信に差分を貼らない）
     - 既定は直前の手番の変更（`--last-turn`）で、変更が無ければ未コミットの変更（`--unstaged`、`--staged`）
     - ブランチや PR の差分を指していれば `--branch`、特定のコミットなら `git diff <範囲> | cmux diff -`
