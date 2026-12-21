@@ -763,7 +763,9 @@ const buildEntries = (ws) => {
 // 一覧には並べず、一覧の上に「0」の行として出す。cmux の設定のアクションが、この名前で作る
 const HOME_TITLE = "COMMAND CENTER";
 const isHome = (w) => !!w && w.title === HOME_TITLE;
-const homeWorkspace = computed(() => (data.workspaces() ?? []).find(isHome) ?? null);
+// 同じ題のものが 2 つあっても、並びに左右されないように id で 1 つに決める
+const homeWorkspace = computed(() =>
+  (data.workspaces() ?? []).filter(isHome).sort((a, b) => (a.id < b.id ? -1 : 1))[0] ?? null);
 
 const allEntries = computed(() => buildEntries(visibleWorkspaces()));
 const flatEntries = computed(() => {
@@ -804,13 +806,27 @@ function homePlace(ws, home, rows) {
   return { group, order };
 }
 
-// 並びが変わったら動かし直す。本体の反映（1 秒ほど）を待つあいだに、同じ指示を重ねない
-let homeMovedAt = -10;
+// 並びが変わったら動かし直す。
+//   - ドラッグの直後で、並びを先に描いているあいだ（orderOverride）は動かさない。描いている並びを基に動かすと、
+//     本体の並びがそれと一致しなくなり、いつまでも動かし続けることになる
+//   - 置く先が HOME_SETTLE 秒変わらなかったときにだけ動かす。本体に届く途中の並べ替えを、古い並びで上書きしない
+//   - 本体の反映を待つあいだ（HOME_WAIT 秒）は、同じ指示を重ねない
+const HOME_SETTLE = 2;
+const HOME_WAIT = 3;
+let homeWanted = null; // { key, since }
+let homeMovedAt = -HOME_WAIT;
 const keepHome = computed(() => {
   const home = homeWorkspace();
-  const place = homePlace(visibleWorkspaces(), home, flatEntries().filter((e) => e.kind === "ws"));
+  const ws = visibleWorkspaces();
+  const place = orderOverride ? null : homePlace(ws, home, flatEntries().filter((e) => e.kind === "ws"));
   const t = now();
-  if (!place || t - homeMovedAt < 3) return 0;
+  if (!place) {
+    homeWanted = null;
+    return 0;
+  }
+  const key = JSON.stringify(place);
+  if (homeWanted?.key !== key) homeWanted = { key, since: t };
+  if (t - homeWanted.since < HOME_SETTLE || t - homeMovedAt < HOME_WAIT) return 0;
   homeMovedAt = t;
   if ((home.group ?? null) !== place.group) {
     if (place.group) cmux("workspace.group.add", { group_id: place.group, workspace_id: home.id });

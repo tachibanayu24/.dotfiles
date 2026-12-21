@@ -8,10 +8,12 @@ const w = { id, agents: [{ kind: "claude", status: "idle" }, { kind: "codex", st
 const anchor = { id: "anchor" };
 let epoch = 100;
 let focused;
+let listed = [w, anchor];
+const sent = [];
 const ctx = vm.createContext({
-  data: { workspaces: () => [w, anchor], clock: () => ({ epoch }) },
+  data: { workspaces: () => listed, groups: () => [], clock: () => ({ epoch }) },
   computed: (read) => read, signal: (v) => [() => v, () => {}], sidebar: () => {},
-  cmux: (verb, params) => { focused = [verb, params.surface_id, params.workspace_id]; },
+  cmux: (verb, params) => { focused = [verb, params.surface_id, params.workspace_id]; sent.push([verb, params]); },
 });
 vm.runInContext(fs.readFileSync("cmux/sidebars/fleet.js", "utf8"), ctx);
 const { fleet, lead, focusWaiting, history } = vm.runInContext("({fleet, lead, focusWaiting, history})", ctx);
@@ -107,3 +109,35 @@ assert.equal(homePlace([...ws3, home], home, rows10.slice(0, 3)), null);
 // ピン留めされていれば触らない。無ければ何もしない
 assert.equal(homePlace([home, ...ws10], { ...home, pinned: true }, rows10), null);
 assert.equal(homePlace(ws10, null, rows10), null);
+
+// 並びの見張り。置く先が落ち着いてから 1 回だけ動かし、ドラッグの直後（並びを先に描いているあいだ）は動かさない
+const { keepHome, homeWorkspace, setOrderOverride } = vm.runInContext("({keepHome, homeWorkspace, setOrderOverride})", ctx);
+const center = { id: "m-home", title: "COMMAND CENTER" };
+const plainRows = Array.from({ length: 10 }, (_, i) => ({ id: "r" + i }));
+listed = [center, ...plainRows];
+const moves = () => sent.filter(([verb]) => verb === "workspace.reorder_many").map(([, p]) => JSON.parse(p.workspace_ids));
+sent.length = 0;
+epoch = 3000; keepHome();
+epoch = 3001; keepHome();
+assert.equal(moves().length, 0); // まだ落ち着いていない
+epoch = 3002; keepHome();
+assert.deepEqual(moves(), [[...plainRows.slice(0, 9).map((x) => x.id), "m-home", "r9"]]);
+epoch = 3003; keepHome();
+assert.equal(moves().length, 1); // 本体の反映を待つあいだは重ねない
+listed = [...plainRows.slice(0, 9), center, plainRows[9]];
+epoch = 3010; keepHome();
+assert.equal(moves().length, 1); // そこにいれば動かさない
+// ドラッグの直後。描いている並びが本体と違うあいだは、何秒たっても動かさない
+setOrderOverride(["r9", ...plainRows.slice(0, 9).map((x) => x.id), "m-home"]);
+for (epoch = 3020; epoch < 3030; epoch += 1) keepHome();
+assert.equal(moves().length, 1);
+// 本体が追いついたら、落ち着くのを待ってから動かす
+listed = [plainRows[9], ...plainRows.slice(0, 9), center];
+for (epoch = 3030; epoch < 3034; epoch += 1) keepHome();
+assert.deepEqual(moves()[1], ["r9", ...plainRows.slice(0, 8).map((x) => x.id), "m-home", "r8"]);
+// 同じ題のものが 2 つあっても、対象は並びによらず同じ
+const twin = { id: "a-home", title: "COMMAND CENTER" };
+listed = [center, twin];
+assert.equal(homeWorkspace().id, "a-home");
+listed = [twin, center];
+assert.equal(homeWorkspace().id, "a-home");
