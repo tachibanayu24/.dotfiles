@@ -141,3 +141,12 @@ listed = [center, twin];
 assert.equal(homeWorkspace().id, "a-home");
 listed = [twin, center];
 assert.equal(homeWorkspace().id, "a-home");
+// 先に描いた並びは、あとからワークスペースが増えても、本体が追いつけば解除される
+const { visibleWorkspaces } = vm.runInContext("({visibleWorkspaces})", ctx);
+listed = [{ id: "x1" }, { id: "x2" }];
+setOrderOverride(["x2", "x1"]);
+assert.deepEqual(plain(visibleWorkspaces().map((x) => x.id)), ["x2", "x1"]);
+listed = [{ id: "x2" }, { id: "x1" }, { id: "x3" }];
+visibleWorkspaces();
+listed = [{ id: "x3" }, { id: "x2" }, { id: "x1" }];
+assert.deepEqual(plain(visibleWorkspaces().map((x) => x.id)), ["x3", "x2", "x1"]);

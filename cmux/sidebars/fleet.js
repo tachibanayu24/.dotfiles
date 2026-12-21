@@ -586,7 +586,10 @@ function visibleWorkspaces() {
   }
   ws = ws.filter((w) => !closedOverride.has(w.id));
   if (orderOverride) {
-    const actual = ws.map((w) => w.id).join(",");
+    // 先に描いた並びに無いワークスペース（あとから増えたもの）は、比べる対象から外す。
+    // 含めると一致する日が来ず、先に描いた並びが残り続ける
+    const known = new Set(orderOverride);
+    const actual = ws.map((w) => w.id).filter((id) => known.has(id)).join(",");
     const wanted = orderOverride.filter((id) => ws.some((w) => w.id === id)).join(",");
     if (actual === wanted) {
       orderOverride = null; // caught up
