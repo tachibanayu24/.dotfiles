@@ -411,6 +411,12 @@ cmux() {
   /usr/bin/python3 "$HOME/.config/cmux/sidebar-feed.py" </dev/null &>/dev/null &!
 }
 
+# 全セッションを見渡す HOME の画面（Cmd+0）のサーバーを起こす。入っているマシンだけ。
+# これも cmux に問い合わせるので、ここで起こす。もう動いていれば、すぐ終わる
+[[ -n "$CMUX_WORKSPACE_ID" && -x "$HOME/.local/bin/agent-home" ]] && {
+  "$HOME/.local/bin/agent-home" </dev/null &>/dev/null &!
+}
+
 # ------------------------------
 # エージェントが動かすシェル
 # ------------------------------
