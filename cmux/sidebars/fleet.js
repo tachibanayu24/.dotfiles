@@ -710,8 +710,7 @@ const memberRowsOf = (id) => {
 // stray member sitting early in the tabs order can never yank the whole
 // group upward. Pinned groups and pinned ungrouped workspaces float to a
 // cluster at the top.
-const flatEntries = computed(() => {
-  const ws = visibleWorkspaces();
+const buildEntries = (ws) => {
   const groups = new Map((data.groups() ?? []).map((g) => [g.id, g]));
   const editing = editingId();
   const wsEntry = (w, groupId) => ({
@@ -758,19 +757,67 @@ const flatEntries = computed(() => {
     }
   }
   return [...pinned, ...rest];
+};
+
+// COMMAND CENTER（Cmd+0 で開く、全セッションの一覧の画面。factory の board/home.py）のワークスペース。
+// 一覧には並べず、一覧の上に「0」の行として出す。cmux の設定のアクションが、この名前で作る
+const HOME_TITLE = "COMMAND CENTER";
+const isHome = (w) => !!w && w.title === HOME_TITLE;
+const homeWorkspace = computed(() => (data.workspaces() ?? []).find(isHome) ?? null);
+
+const allEntries = computed(() => buildEntries(visibleWorkspaces()));
+const flatEntries = computed(() => {
+  const home = homeWorkspace()?.id;
+  return home ? allEntries().filter((e) => e.wsId !== home) : allEntries();
 });
 
 // Cmd+数字で飛べる行の番号。本体と同じ数え方にしてある: 見えている通常の行に上から 1〜8、
 // 最後の行は常に 9。グループの見出しと、畳んだグループの中の行は数えない。
 // 本体は番号を渡してくれないので、ここで数え直している（manaflow-ai/cmux#41741）
+// HOME も本体では 1 行として数えられるので、数えるときは含め、出すときに外す
 const shortcutDigits = computed(() => {
-  const ids = flatEntries().filter((e) => e.kind === "ws").map((e) => e.wsId);
+  const ids = allEntries().filter((e) => e.kind === "ws").map((e) => e.wsId);
   const out = new Map();
   ids.forEach((id, i) => {
     if (i < 8) out.set(id, i + 1);
     else if (i === ids.length - 1) out.set(id, 9);
   });
+  out.delete(homeWorkspace()?.id);
   return out;
+});
+
+// HOME が番号を取ると、ほかの行の番号が 1 つずれる。本体が番号を振らない場所（9 行目以降で、最後ではない行）へ
+// HOME を動かして、ほかの行が 1〜8 と 9 をそのまま使えるようにする。置くのは最後の行の直前で、最後の行が
+// グループの中なら同じグループに入れる（HOME は一覧に出さないので、どのグループにいても見た目は変わらない）。
+// 行が 9 に満たないあいだは、グループの外の最後に置く（HOME が Cmd+9 でも開くだけで、ほかの行の番号はずれない）。
+// rows は、一覧に出ている行（HOME を除く）。返すのは、置く先のグループと並び（いまのままでよければ null）
+function homePlace(ws, home, rows) {
+  if (!home || home.pinned) return null;
+  const ids = ws.map((w) => w.id);
+  const others = ids.filter((id) => id !== home.id);
+  const last = rows.length >= 9 ? rows[rows.length - 1] : null;
+  const group = last?.groupId ?? null;
+  const at = last ? others.indexOf(last.wsId) : others.length;
+  if (at < 0) return null;
+  const order = [...others.slice(0, at), home.id, ...others.slice(at)];
+  if ((home.group ?? null) === group && order.join(",") === ids.join(",")) return null;
+  return { group, order };
+}
+
+// 並びが変わったら動かし直す。本体の反映（1 秒ほど）を待つあいだに、同じ指示を重ねない
+let homeMovedAt = -10;
+const keepHome = computed(() => {
+  const home = homeWorkspace();
+  const place = homePlace(visibleWorkspaces(), home, flatEntries().filter((e) => e.kind === "ws"));
+  const t = now();
+  if (!place || t - homeMovedAt < 3) return 0;
+  homeMovedAt = t;
+  if ((home.group ?? null) !== place.group) {
+    if (place.group) cmux("workspace.group.add", { group_id: place.group, workspace_id: home.id });
+    else cmux("workspace.group.remove", { workspace_id: home.id });
+  }
+  cmux("workspace.reorder_many", { workspace_ids: JSON.stringify(place.order) });
+  return t;
 });
 
 // --- drop resolution ---------------------------------------------------------
@@ -978,6 +1025,8 @@ const rowLoadColor = (value, limits, w) =>
 const LEAD = 8; // 行の左端の、状態の点の幅
 const WATERMARK = 46; // 行の地に敷く番号の大きさ
 const WATERMARK_DROP = 2; // 番号を中央から下げる量
+const HOME_ROW = 26; // HOME の行の高さ
+const HOME_MARK = 30; // HOME の行に敷く 0 の大きさ
 const digitOf = (w) => String(shortcutDigits().get(w?.id) ?? "");
 
 // 番号の無い行（9 個目以降で、最後ではない行）には、番号の代わりに動物の絵文字を敷く。
@@ -1262,10 +1311,36 @@ function groupEditRow(groupId) {
     .fixed();
 }
 
+// HOME の行。ほかの行と同じ箱で、番号の場所に 0 を敷く
+function homeRow(w) {
+  return ZStack({ alignment: "trailing" }, [
+    HStack({ spacing: 0 }, [
+      Spacer({ minLength: 0 }),
+      Text("0").font(HOME_MARK).weight("black").italic().lineLimit(1).fixedSize().color(TEXT).opacity(0.14),
+    ]).frame({ maxWidth: "infinity", height: HOME_ROW }).paddingHorizontal(8),
+    HStack({ spacing: 6 }, [
+      Image("square.grid.2x2.fill").font(10).color(SUBTEXT),
+      Text(HOME_TITLE).font(12).weight("bold").color(TEXT).lineLimit(1).fixedSize(),
+      // 並びの見張りを、この行が描かれているあいだだけ動かす
+      Text(() => (keepHome(), "")).font(1),
+      Spacer({ minLength: 0 }),
+    ]).frame({ maxWidth: "infinity" }),
+  ])
+    .paddingHorizontal(8)
+    .cornerRadius(4)
+    .background(() => rowFill(w(), isSelected(w()), false))
+    .hoverBackground(() => rowFill(w(), isSelected(w()), true))
+    .borderColor(() => rowBorder(w(), isSelected(w())))
+    .borderWidth(1)
+    .frame({ maxWidth: "infinity" })
+    .onTap(() => selectWorkspace(w()?.id));
+}
+
 // --- root ------------------------------------------------------------------------
 sidebar(() =>
   VStack({ spacing: 4 }, [
   header(),
+  ForEach({ items: () => (homeWorkspace() ? [homeWorkspace().id] : []), key: (id) => id }, () => homeRow(homeWorkspace)),
   Reorderable(
     {
       items: flatEntries,

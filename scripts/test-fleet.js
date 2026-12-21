@@ -87,3 +87,23 @@ assert.deepEqual([...portsOf({ ports: [51782, 3210] })], [51782, 3210]);
 const { tabCount } = vm.runInContext("({tabCount})", ctx);
 assert.equal(tabCount({ tabs: [{}, {}, {}] }), 3);
 assert.equal(tabCount({}), 0);
+
+// COMMAND CENTER の置き場所。cmux が番号を振らない位置（9 行目以降で、最後ではない行）に置く
+const { homePlace } = vm.runInContext("({homePlace})", ctx);
+const plain = (v) => JSON.parse(JSON.stringify(v)); // vm の中で作られた値を、こちらの値として比べる
+const ws10 = Array.from({ length: 10 }, (_, i) => ({ id: "w" + i, group: i >= 7 ? "g" : null }));
+const rows10 = ws10.map((x) => ({ kind: "ws", wsId: x.id, groupId: x.group }));
+const home = { id: "home", group: null };
+// 最後の行の直前へ、最後の行と同じグループに入れて置く
+assert.deepEqual(plain(homePlace([home, ...ws10], home, rows10)),
+  { group: "g", order: [...ws10.slice(0, 9).map((x) => x.id), "home", "w9"] });
+// もうそこにいれば、動かさない
+const placed = { id: "home", group: "g" };
+assert.equal(homePlace([...ws10.slice(0, 9), placed, ws10[9]], placed, rows10), null);
+// 行が 9 に満たないあいだは、グループの外の最後
+const ws3 = ws10.slice(0, 3);
+assert.deepEqual(plain(homePlace([placed, ...ws3], placed, rows10.slice(0, 3))), { group: null, order: ["w0", "w1", "w2", "home"] });
+assert.equal(homePlace([...ws3, home], home, rows10.slice(0, 3)), null);
+// ピン留めされていれば触らない。無ければ何もしない
+assert.equal(homePlace([home, ...ws10], { ...home, pinned: true }, rows10), null);
+assert.equal(homePlace(ws10, null, rows10), null);

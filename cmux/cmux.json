@@ -7,13 +7,13 @@
   "actions": {
     "home": {
       "type": "workspace",
-      "title": "HOME",
+      "title": "COMMAND CENTER",
       "restart": "ignore",
       "shortcut": "cmd+0",
       "workspace": {
-        "name": "HOME",
+        "name": "COMMAND CENTER",
         "cwd": "~",
-        "layout": { "pane": { "surfaces": [ { "type": "browser", "name": "HOME", "url": "http://127.0.0.1:4810/" } ] } }
+        "layout": { "pane": { "surfaces": [ { "type": "browser", "name": "COMMAND CENTER", "url": "http://127.0.0.1:4810/" } ] } }
       }
     }
   },
