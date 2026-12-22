@@ -32,6 +32,10 @@ const DENY = [
   "rm -rf ${S}/",
   "rm -f $T/$f.output",
   "S=$(mktemp -d); rm -rf $S/*",
+  'L=(${(f)"$(git ls-files .)"}); echo $L',
+  'cd a; L=(${(f)"$(git ls-files . | grep -v x)"})\necho $L > /private/tmp/l.txt',
+  'echo "${(j:,:)L}"',
+  "for f in ${(@f)X}; do echo $f; done",
 ];
 
 const PASS = [
@@ -56,6 +60,11 @@ const PASS = [
   "rm -f '$S/*.png'",
   'rm -f "$S/x.png"',
   "rm -f x 2>/dev/null && cd a",
+  "echo '${(f)X}'",
+  "echo \\${(f)X}",
+  "cat <<'EOF'\n${(f)X}\nEOF",
+  "git commit -m 'use ${(f)X}'",
+  'echo "${X:-(a)}" ${#X} ${X}',
   "echo 'unterminated",
   "",
 ];

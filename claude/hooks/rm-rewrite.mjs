@@ -1,5 +1,6 @@
-// Claude Code の PreToolUse フック。消す場所を実行前に確定できない rm を拒否し、Claude に書き直させる。
-// こうした rm は本体が yolo モードでも本人に確認を出すが、長いコマンドの中では読まれずに承認される。
+// Claude Code の PreToolUse フック。本体が yolo モードでも本人に確認を出す書き方を拒否し、Claude に書き直させる。
+// 対象は、消す場所を実行前に確定できない rm と、zsh 固有の ${(フラグ)…} 展開。
+// こうした rm の確認は、長いコマンドの中では読まれずに承認される。
 // 安全装置ではない。解釈できないコマンドは何もせずに通し、本体の確認に任せる。
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -151,7 +152,12 @@ function followsKnownDirectory([first, ...rest], cwd) {
 
 function inspect(command, cwd) {
   const assigned = new Map();
-  const commands = parse(command).map((words) => split(words, assigned));
+  const parsed = parse(command);
+  for (const word of parsed.flat()) {
+    const m = /\$\{\([^)]*\)/.exec(active(word));
+    if (m) return { why: "zshFlags", target: `${m[0]}…}` };
+  }
+  const commands = parsed.map((words) => split(words, assigned));
   const moves = commands.filter(({ name }) => ["cd", "pushd", "popd"].includes(name)).length;
   for (const [n, { name, args }] of commands.entries()) {
     if (!/^(?:.*\/)?(?:rm|rmdir)$/.test(name)) continue;
@@ -165,8 +171,9 @@ function inspect(command, cwd) {
 }
 
 const REASONS = {
-  cd: "同じコマンドに cd があり、相対パスがどこを指すか実行前に確定できません。対象のディレクトリを確かめ、変数を使わない絶対パスで rm を書き直してください。",
-  variable: "変数が空だと / の直下を消す形です。変数を使わない絶対パスで書くか、\"${VAR:?}\"/* のように空なら止まる形に書き直してください。",
+  zshFlags: "zsh 固有の展開フラグは、本体が解釈を確定できず本人に確認を出します。フラグを使わない書き方（行ごとに渡すなら | xargs や while IFS= read -r）に書き直してください。",
+  cd: "rm の対象です。同じコマンドに cd があり、相対パスがどこを指すか実行前に確定できません。対象のディレクトリを確かめ、変数を使わない絶対パスで rm を書き直してください。",
+  variable: "rm の対象です。変数が空だと / の直下を消す形です。変数を使わない絶対パスで書くか、\"${VAR:?}\"/* のように空なら止まる形に書き直してください。",
 };
 
 try {
@@ -177,7 +184,7 @@ try {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
         permissionDecision: "deny",
-        permissionDecisionReason: `rm の対象 '${found.target}' を書き直してください（コマンドは実行していません）。${REASONS[found.why]}`,
+        permissionDecisionReason: `'${found.target}' を書き直してください（コマンドは実行していません）。${REASONS[found.why]}`,
       },
     }));
   }
