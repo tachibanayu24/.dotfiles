@@ -2,6 +2,7 @@
 // こうした rm は本体が yolo モードでも本人に確認を出すが、長いコマンドの中では読まれずに承認される。
 // 安全装置ではない。解釈できないコマンドは何もせずに通し、本体の確認に任せる。
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 const PREFIXES = new Set(["then", "do", "else", "elif", "if", "while", "until", "!", "{", "time", "command", "builtin", "exec", "sudo", "env"]);
 const SUBST = "\u0000"; // コマンド置換の結果が入る場所
@@ -140,19 +141,21 @@ function unsafeTarget(target, movesDirectory, assigned) {
   return null;
 }
 
-// cd /絶対パス && rm … の形。行き先が決まるので、本体も確認を出さない
-function followsKnownDirectory([first, second]) {
-  return first.name === "cd" && first.op === "" && first.args.length === 1 &&
-    /^\/[^$*?[\u0000]*$/.test(active(first.args[0])) && second.op.replaceAll("\n", "") === "&&";
+// cd /絶対パス && … && rm の形。行き先が作業ディレクトリの中なら、本体も確認を出さない
+function followsKnownDirectory([first, ...rest], cwd) {
+  return Boolean(cwd) && first.name === "cd" && first.op === "" && first.args.length === 1 &&
+    /^\/[^$*?[\u0000]*$/.test(active(first.args[0])) &&
+    `${resolve(text(first.args[0]))}/`.startsWith(`${resolve(cwd)}/`) &&
+    rest.every(({ op }) => op.replaceAll("\n", "") === "&&");
 }
 
-function inspect(command) {
+function inspect(command, cwd) {
   const assigned = new Map();
   const commands = parse(command).map((words) => split(words, assigned));
   const moves = commands.filter(({ name }) => ["cd", "pushd", "popd"].includes(name)).length;
   for (const [n, { name, args }] of commands.entries()) {
     if (!/^(?:.*\/)?(?:rm|rmdir)$/.test(name)) continue;
-    const movesDirectory = moves > 0 && !(moves === 1 && n === 1 && followsKnownDirectory(commands));
+    const movesDirectory = moves > 0 && !(moves === 1 && followsKnownDirectory(commands.slice(0, n + 1), cwd));
     for (const arg of args) {
       const why = unsafeTarget(active(arg), movesDirectory, assigned);
       if (why) return { why, target: text(arg).replaceAll(SUBST, "$(…)") };
@@ -167,8 +170,8 @@ const REASONS = {
 };
 
 try {
-  const { tool_input: input } = JSON.parse(readFileSync(0, "utf8"));
-  const found = input?.command ? inspect(input.command) : null;
+  const { tool_input: input, cwd } = JSON.parse(readFileSync(0, "utf8"));
+  const found = input?.command ? inspect(input.command, cwd) : null;
   if (found) {
     console.log(JSON.stringify({
       hookSpecificOutput: {
