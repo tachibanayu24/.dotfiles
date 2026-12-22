@@ -115,16 +115,19 @@ function parse(src) {
 
 const text = (word) => word.map((x) => x.c).join("");
 
-// 先頭の代入とキーワードを除き、コマンド名と引数に分ける。代入は assigned に集める
+// 先頭の代入とキーワードを除き、コマンド名と引数に分ける。代入は assigned に集める。
+// 本体が値を追うのは、コマンドより前に並んだ代入だけなので、何かを実行した後の代入は集めない
 function split(words, assigned) {
   let n = 0;
   for (; n < words.length; n += 1) {
     const t = text(words[n]);
     const m = /^([A-Za-z_]\w*)=(.*)$/s.exec(t);
-    if (m) assigned.set(m[1], m[2]);
+    if (m) { if (!assigned.closed) assigned.set(m[1], m[2]); }
     else if (!PREFIXES.has(t)) break;
   }
-  return { op: words.op, name: n < words.length ? text(words[n]) : "", args: words.slice(n + 1) };
+  const name = n < words.length ? text(words[n]) : "";
+  if (name) assigned.closed = true;
+  return { op: words.op, name, args: words.slice(n + 1) };
 }
 
 // 引用符の中の * や $ を、展開されない文字として伏せた文字列
@@ -173,7 +176,7 @@ function inspect(command, cwd) {
 const REASONS = {
   zshFlags: "zsh 固有の展開フラグは、本体が解釈を確定できず本人に確認を出します。フラグを使わない書き方（行ごとに渡すなら | xargs や while IFS= read -r）に書き直してください。",
   cd: "rm の対象です。同じコマンドに cd があり、相対パスがどこを指すか実行前に確定できません。対象のディレクトリを確かめ、変数を使わない絶対パスで rm を書き直してください。",
-  variable: "rm の対象です。変数が空だと / の直下を消す形です。変数を使わない絶対パスで書くか、\"${VAR:?}\"/* のように空なら止まる形に書き直してください。",
+  variable: "rm の対象です。変数が空だと / の直下を消す形です（コマンドを実行した後に代入した変数は、本体が値を追いません）。変数を使わない絶対パスで書くか、\"${VAR:?}\"/* のように空なら止まる形に書き直してください。",
 };
 
 try {
