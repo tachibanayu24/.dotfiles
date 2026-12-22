@@ -292,6 +292,7 @@ echo ""
 echo "=== Claude Code の設定 ==="
 link "$DOTPATH/claude/settings.json" "$HOME/.claude/settings.json"
 link "$DOTPATH/claude/statusline.sh" "$HOME/.claude/statusline.sh"
+link "$DOTPATH/claude/hooks/rm-rewrite.mjs" "$HOME/.claude/hooks/rm-rewrite.mjs"
 # 自作のスキル。ほかの手段で入れたスキルと並ぶので、ディレクトリごとに張る
 for skill in "$DOTPATH"/claude/skills/*/; do
     [ -d "$skill" ] || continue

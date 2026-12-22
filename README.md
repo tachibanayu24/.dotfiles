@@ -55,7 +55,7 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 | `nvim/` | Neovim の設定（kickstart.nvim が土台） |
 | `ghostty/`、`cmux/`、`karabiner/`、`vscode/` | 各アプリの設定 |
 | `agents/AGENTS.md` | どのリポジトリでもエージェントに守らせる指示の原本 |
-| `claude/` | Claude Code の設定（`settings.json`）、ステータスライン、自作のスキル（`skills/`） |
+| `claude/` | Claude Code の設定（`settings.json`）、ステータスライン、フック（`hooks/`）、自作のスキル（`skills/`） |
 | `scripts/test.sh` | 一時ディレクトリを HOME にして `install.sh` を検査する |
 | `AGENTS.md`、`CLAUDE.md` | このリポジトリを編集するエージェントへの注意 |
 
@@ -81,7 +81,9 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 
 Claude Code は、`/config` やモデルの切り替え、プラグインの有効化のときにこのファイルを自分で書き換える。リポジトリに差分が出たら、引き継ぎたい変更だけをコミットする。公開されるので、このマシンだけのパスや非公開のリポジトリの名前が入っていないかを確かめる。保存のときにリンクが実ファイルに置き換わっていないかは `./install.sh --check` で分かる。
 
-フックは [cc-notifier](https://github.com/tachibanayu24/cc-notifier) のスクリプトを呼ぶ。手番の終わりと確認待ちを Android へ通知し、ウィジェットにセッションの状態を出すためのもの。新しいマシンでは、cc-notifier を clone して `~/.claude/hooks/cc-notifier-hook.mjs` から `hooks/cc-notifier-hook.mjs` へ、`~/.local/bin/cc-notify` から `hooks/cc-notify.mjs` へリンクを張り、送り先と共有シークレットを `~/.config/cc-notifier/env` に書く（このリポジトリには入れない）。`cc-notify` は、LLM が本人を呼ぶためのコマンドで、呼ぶ基準は `agents/AGENTS.md` にある。そのファイルが無いマシンでは、フックは何も送らない。
+`claude/hooks/rm-rewrite.mjs` は、消す場所を実行前に確定できない `rm`（`cd` と同じコマンドにある相対パスの `dir/*`、空かもしれない変数の直下の `$VAR/*`）を拒否し、Claude に絶対パスで書き直させる。Claude Code はこの形に yolo モードでも確認を出すので、それを本人に回さないためのもの。
+
+ほかのフックは [cc-notifier](https://github.com/tachibanayu24/cc-notifier) のスクリプトを呼ぶ。手番の終わりと確認待ちを Android へ通知し、ウィジェットにセッションの状態を出すためのもの。新しいマシンでは、cc-notifier を clone して `~/.claude/hooks/cc-notifier-hook.mjs` から `hooks/cc-notifier-hook.mjs` へ、`~/.local/bin/cc-notify` から `hooks/cc-notify.mjs` へリンクを張り、送り先と共有シークレットを `~/.config/cc-notifier/env` に書く（このリポジトリには入れない）。`cc-notify` は、LLM が本人を呼ぶためのコマンドで、呼ぶ基準は `agents/AGENTS.md` にある。そのファイルが無いマシンでは、フックは何も送らない。
 
 `claude/skills/` には自作のスキルを置く。`install.sh` が、スキルごとに `~/.claude/skills/` からリンクする。`local-cleanup` は手元のマシンの掃除で、Docker、Git のブランチと worktree と stash、パッケージマネージャーのキャッシュ、長く触っていないリポジトリの生成物を調べ、選んだものだけを消す。調べる処理と消す処理は `scripts/cleanup.py` にあり、単独でも動く（`cleanup.py scan` は何も消さない）。
 
