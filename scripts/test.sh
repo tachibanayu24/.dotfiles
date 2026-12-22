@@ -56,6 +56,11 @@ plutil -convert json -o /dev/null cmux/dock.json || die "cmux/dock.json が JSON
 # 公開されるので、このマシンだけのパスを入れない
 if grep -n "/Users/" claude/settings.json agents/AGENTS.md; then die "決め打ちのパスが入っている"; fi
 
+echo "== rm を書き直させるフック =="
+if command -v node >/dev/null 2>&1; then
+    node scripts/test-rm-rewrite.mjs
+fi
+
 echo "== 掃除のスキル =="
 /usr/bin/python3 scripts/test-local-cleanup.py 2> "$TMP/cleanup.log" || { cat "$TMP/cleanup.log" >&2; die "掃除のスキルのテストが落ちた"; }
 # 公開されるので、このマシンだけのパスを入れない
@@ -280,6 +285,7 @@ for mode in desktop headless; do
     assert_link "$home/.claude/CLAUDE.md" "$ROOT/agents/AGENTS.md"
     assert_link "$home/.claude/statusline.sh" "$ROOT/claude/statusline.sh"
     assert_link "$home/.claude/settings.json" "$ROOT/claude/settings.json"
+    assert_link "$home/.claude/hooks/rm-rewrite.mjs" "$ROOT/claude/hooks/rm-rewrite.mjs"
     assert_link "$home/.claude/skills/local-cleanup" "$ROOT/claude/skills/local-cleanup"
     grep -rqx "previous zshrc" "$home/.dotfiles-backup" || die "既存の .zshrc が退避されていない: $mode"
     grep -rqx "previous claude" "$home/.dotfiles-backup" || die "既存の CLAUDE.md が退避されていない: $mode"

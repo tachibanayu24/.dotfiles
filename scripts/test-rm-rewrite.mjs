@@ -1,0 +1,73 @@
+// claude/hooks/rm-rewrite.mjs の検査。フックとして起動し、拒否するかどうかを見る
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const HOOK = fileURLToPath(new URL("../claude/hooks/rm-rewrite.mjs", import.meta.url));
+
+const DENY = [
+  "cd a && rm -f b/*",
+  'D=a; cd "$D" && rm -f b/*',
+  "(cd a && ls); rm -f a/b/*",
+  "rm -f a/b/*; cd a",
+  "cd a\nrm -rf 'my dir'/*",
+  "cd a && rm -rf ./b/*/",
+  "pushd a; rm b/*; popd",
+  "cd a && if true; then rm -f b/*; fi",
+  "cd a && X=1 command rm -f -- b/*",
+  "cd a && \\rm -f b/*",
+  'cd a && echo "$(rm -f b/*)"',
+  "cd a && cat <<'EOF' > x\nhello\nEOF\nrm -f b/*",
+  "rm -f $S/*.png",
+  'rm -rf "$S"/*',
+  "rm -rf ${S}/",
+  "rm -f $T/$f.output",
+  "S=$(mktemp -d); rm -rf $S/*",
+];
+
+const PASS = [
+  "cd a && rm -f b/1.log",
+  "cd a && rm -f *.log",
+  "cd a && rm -f b/*.log",
+  "cd a && rm -rf b",
+  "cd a && rm -f /private/tmp/x/b/*",
+  "rm -f a/b/*",
+  "cd a && ls b/*",
+  "cd a && git commit -m 'rm -f b/*'",
+  "cd a && rm -f 'b/*'",
+  "cd a # rm -f b/*",
+  "cd a && cat <<'EOF' > x\nrm -f b/*\nEOF",
+  "cd a && cat <<-EOF\n\trm -f b/*\n\tEOF",
+  "echo cd; rm -f b/*",
+  'rm -rf "${S:?}"/*',
+  "S=/private/tmp/x; rm -f $S/*.png",
+  "rm -f '$S/*.png'",
+  'rm -f "$S/x.png"',
+  "rm -f x 2>/dev/null && cd a",
+  "echo 'unterminated",
+  "",
+];
+
+const run = (input) => spawnSync(process.execPath, [HOOK], { input, encoding: "utf8" });
+let failed = 0;
+const check = (ok, name, r) => {
+  if (ok) return;
+  failed += 1;
+  console.error(`NG ${name}\n   exit=${r.status} out=${r.stdout} err=${r.stderr}`);
+};
+
+for (const [commands, denied] of [[DENY, true], [PASS, false]]) {
+  for (const command of commands) {
+    const r = run(JSON.stringify({ tool_name: "Bash", tool_input: { command } }));
+    const out = r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : null;
+    const ok = denied ? out?.permissionDecision === "deny" && out.permissionDecisionReason : r.stdout === "";
+    check(r.status === 0 && ok, `${denied ? "拒否するはず" : "通すはず"}: ${JSON.stringify(command)}`, r);
+  }
+}
+// 読めない入力では何もせず、本体の確認に任せる
+for (const input of ["", "not json", "{}"]) {
+  const r = run(input);
+  check(r.status === 0 && r.stdout === "", `壊れた入力: ${JSON.stringify(input)}`, r);
+}
+
+if (failed) process.exit(1);
+console.log(`rm の書き直し: ${DENY.length + PASS.length + 3} 件`);
