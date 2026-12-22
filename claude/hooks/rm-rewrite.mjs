@@ -6,16 +6,26 @@ import { readFileSync } from "node:fs";
 const PREFIXES = new Set(["then", "do", "else", "elif", "if", "while", "until", "!", "{", "time", "command", "builtin", "exec", "sudo", "env"]);
 const SUBST = "\u0000"; // コマンド置換の結果が入る場所
 
-// シェルの文字列を単純コマンドの並びにする。単語は { c: 文字, q: "" | "'" | '"' } の配列
+// シェルの文字列を単純コマンドの並びにする。単語は { c: 文字, q: "" | "'" | '"' } の配列。
+// コマンドの op は、直前のコマンドとのつなぎ（"&&"、";" など。先頭は空）
 function parse(src) {
   const commands = [];
   let words = [];
   let word = null;
   let heredocs = [];
+  let op = "";
   let i = 0;
   const add = (c, q) => (word ??= []).push({ c, q });
   const endWord = () => { if (word) words.push(word); word = null; };
-  const endCommand = () => { endWord(); if (words.length) commands.push(words); words = []; };
+  const endCommand = (separator) => {
+    endWord();
+    if (words.length) {
+      commands.push(Object.assign(words, { op }));
+      words = [];
+      op = "";
+    }
+    op += separator;
+  };
   const substitution = (q) => {
     const backtick = src[i] === "`";
     const start = i + (backtick ? 1 : 2);
@@ -75,7 +85,7 @@ function parse(src) {
       heredocs.push({ tabs: m[1] === "-", end: m[2] ?? m[3] ?? m[4] });
       i += m[0].length;
     } else if (c === "\n") {
-      endCommand();
+      endCommand("\n");
       i += 1;
       for (const { tabs, end } of heredocs) {
         while (i < src.length) {
@@ -87,7 +97,7 @@ function parse(src) {
       }
       heredocs = [];
     } else if (";&|()".includes(c)) {
-      endCommand();
+      endCommand(c);
       i += 1;
     } else if (/\s/.test(c)) {
       endWord();
@@ -97,7 +107,7 @@ function parse(src) {
       i += 1;
     }
   }
-  endCommand();
+  endCommand("");
   return commands;
 }
 
@@ -112,7 +122,7 @@ function split(words, assigned) {
     if (m) assigned.set(m[1], m[2]);
     else if (!PREFIXES.has(t)) break;
   }
-  return { name: n < words.length ? text(words[n]) : "", args: words.slice(n + 1) };
+  return { op: words.op, name: n < words.length ? text(words[n]) : "", args: words.slice(n + 1) };
 }
 
 // 引用符の中の * や $ を、展開されない文字として伏せた文字列
@@ -130,12 +140,19 @@ function unsafeTarget(target, movesDirectory, assigned) {
   return null;
 }
 
+// cd /絶対パス && rm … の形。行き先が決まるので、本体も確認を出さない
+function followsKnownDirectory([first, second]) {
+  return first.name === "cd" && first.op === "" && first.args.length === 1 &&
+    /^\/[^$*?[\u0000]*$/.test(active(first.args[0])) && second.op.replaceAll("\n", "") === "&&";
+}
+
 function inspect(command) {
   const assigned = new Map();
   const commands = parse(command).map((words) => split(words, assigned));
-  const movesDirectory = commands.some(({ name }) => ["cd", "pushd", "popd"].includes(name));
-  for (const { name, args } of commands) {
+  const moves = commands.filter(({ name }) => ["cd", "pushd", "popd"].includes(name)).length;
+  for (const [n, { name, args }] of commands.entries()) {
     if (!/^(?:.*\/)?(?:rm|rmdir)$/.test(name)) continue;
+    const movesDirectory = moves > 0 && !(moves === 1 && n === 1 && followsKnownDirectory(commands));
     for (const arg of args) {
       const why = unsafeTarget(active(arg), movesDirectory, assigned);
       if (why) return { why, target: text(arg).replaceAll(SUBST, "$(…)") };

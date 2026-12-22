@@ -81,7 +81,7 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 
 Claude Code は、`/config` やモデルの切り替え、プラグインの有効化のときにこのファイルを自分で書き換える。リポジトリに差分が出たら、引き継ぎたい変更だけをコミットする。公開されるので、このマシンだけのパスや非公開のリポジトリの名前が入っていないかを確かめる。保存のときにリンクが実ファイルに置き換わっていないかは `./install.sh --check` で分かる。
 
-`claude/hooks/rm-rewrite.mjs` は、消す場所を実行前に確定できない `rm`（`cd` と同じコマンドにある `dir/*`、空かもしれない変数の直下の `$VAR/*`）を拒否し、Claude に絶対パスで書き直させる。Claude Code はこの形に yolo モードでも確認を出すので、それを本人に回さないためのもの。
+`claude/hooks/rm-rewrite.mjs` は、消す場所を実行前に確定できない `rm`（`cd` と同じコマンドにある相対パスの `dir/*`、空かもしれない変数の直下の `$VAR/*`）を拒否し、Claude に絶対パスで書き直させる。Claude Code はこの形に yolo モードでも確認を出すので、それを本人に回さないためのもの。
 
 ほかのフックは [cc-notifier](https://github.com/tachibanayu24/cc-notifier) のスクリプトを呼ぶ。手番の終わりと確認待ちを Android へ通知し、ウィジェットにセッションの状態を出すためのもの。新しいマシンでは、cc-notifier を clone して `~/.claude/hooks/cc-notifier-hook.mjs` から `hooks/cc-notifier-hook.mjs` へ、`~/.local/bin/cc-notify` から `hooks/cc-notify.mjs` へリンクを張り、送り先と共有シークレットを `~/.config/cc-notifier/env` に書く（このリポジトリには入れない）。`cc-notify` は、LLM が本人を呼ぶためのコマンドで、呼ぶ基準は `agents/AGENTS.md` にある。そのファイルが無いマシンでは、フックは何も送らない。
 
