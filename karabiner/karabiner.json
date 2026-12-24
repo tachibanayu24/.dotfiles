@@ -39,6 +39,65 @@
                                 "type": "basic"
                             }
                         ]
+                    },
+                    {
+                        "description": "cmux で Option+1〜9 を Control+1〜9 として送り、タブを切り替える",
+                        "manipulators": [
+                            {
+                                "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.cmuxterm\\.app$"] }],
+                                "from": { "key_code": "1", "modifiers": { "mandatory": ["option"] } },
+                                "to": [{ "key_code": "1", "modifiers": ["left_control"] }],
+                                "type": "basic"
+                            },
+                            {
+                                "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.cmuxterm\\.app$"] }],
+                                "from": { "key_code": "2", "modifiers": { "mandatory": ["option"] } },
+                                "to": [{ "key_code": "2", "modifiers": ["left_control"] }],
+                                "type": "basic"
+                            },
+                            {
+                                "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.cmuxterm\\.app$"] }],
+                                "from": { "key_code": "3", "modifiers": { "mandatory": ["option"] } },
+                                "to": [{ "key_code": "3", "modifiers": ["left_control"] }],
+                                "type": "basic"
+                            },
+                            {
+                                "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.cmuxterm\\.app$"] }],
+                                "from": { "key_code": "4", "modifiers": { "mandatory": ["option"] } },
+                                "to": [{ "key_code": "4", "modifiers": ["left_control"] }],
+                                "type": "basic"
+                            },
+                            {
+                                "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.cmuxterm\\.app$"] }],
+                                "from": { "key_code": "5", "modifiers": { "mandatory": ["option"] } },
+                                "to": [{ "key_code": "5", "modifiers": ["left_control"] }],
+                                "type": "basic"
+                            },
+                            {
+                                "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.cmuxterm\\.app$"] }],
+                                "from": { "key_code": "6", "modifiers": { "mandatory": ["option"] } },
+                                "to": [{ "key_code": "6", "modifiers": ["left_control"] }],
+                                "type": "basic"
+                            },
+                            {
+                                "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.cmuxterm\\.app$"] }],
+                                "from": { "key_code": "7", "modifiers": { "mandatory": ["option"] } },
+                                "to": [{ "key_code": "7", "modifiers": ["left_control"] }],
+                                "type": "basic"
+                            },
+                            {
+                                "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.cmuxterm\\.app$"] }],
+                                "from": { "key_code": "8", "modifiers": { "mandatory": ["option"] } },
+                                "to": [{ "key_code": "8", "modifiers": ["left_control"] }],
+                                "type": "basic"
+                            },
+                            {
+                                "conditions": [{ "type": "frontmost_application_if", "bundle_identifiers": ["^com\\.cmuxterm\\.app$"] }],
+                                "from": { "key_code": "9", "modifiers": { "mandatory": ["option"] } },
+                                "to": [{ "key_code": "9", "modifiers": ["left_control"] }],
+                                "type": "basic"
+                            }
+                        ]
                     }
                 ]
             },
