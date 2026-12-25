@@ -13,7 +13,7 @@ import time
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parent.parent / "claude/skills/local-cleanup/scripts/cleanup.py"
+SCRIPT = Path(__file__).resolve().parent.parent / "agents/skills/local-cleanup/scripts/cleanup.py"
 OLD = "2020-01-01T00:00:00"
 OLD_EPOCH = 1577836800
 

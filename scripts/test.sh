@@ -49,12 +49,13 @@ for f in .zshrc scripts/*.zsh; do
     zsh -n "$f"
 done
 
-echo "== Claude Code の設定 =="
+echo "== エージェントの設定 =="
 plutil -convert json -o /dev/null claude/settings.json || die "claude/settings.json が JSON として読めない"
+plutil -convert json -o /dev/null codex/hooks.json || die "codex/hooks.json が JSON として読めない"
 plutil -convert json -o /dev/null cmux/dock.json || die "cmux/dock.json が JSON として読めない"
 /usr/bin/python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' cmux/sidebar-feed.py || die "cmux/sidebar-feed.py が Python として読めない"
 # 公開されるので、このマシンだけのパスを入れない
-if grep -n "/Users/" claude/settings.json agents/AGENTS.md; then die "決め打ちのパスが入っている"; fi
+if grep -n "/Users/" claude/settings.json codex/hooks.json agents/AGENTS.md; then die "決め打ちのパスが入っている"; fi
 
 echo "== rm を書き直させるフック =="
 if command -v node >/dev/null 2>&1; then
@@ -64,7 +65,7 @@ fi
 echo "== 掃除のスキル =="
 /usr/bin/python3 scripts/test-local-cleanup.py 2> "$TMP/cleanup.log" || { cat "$TMP/cleanup.log" >&2; die "掃除のスキルのテストが落ちた"; }
 # 公開されるので、このマシンだけのパスを入れない
-if grep -rn "/Users/" claude/skills; then die "決め打ちのパスが入っている"; fi
+if grep -rn "/Users/" agents/skills; then die "決め打ちのパスが入っている"; fi
 
 echo "== ドックの端末 =="
 /bin/sh -n cmux/dock-control
@@ -286,7 +287,10 @@ for mode in desktop headless; do
     assert_link "$home/.claude/statusline.sh" "$ROOT/claude/statusline.sh"
     assert_link "$home/.claude/settings.json" "$ROOT/claude/settings.json"
     assert_link "$home/.claude/hooks/rm-rewrite.mjs" "$ROOT/claude/hooks/rm-rewrite.mjs"
-    assert_link "$home/.claude/skills/local-cleanup" "$ROOT/claude/skills/local-cleanup"
+    assert_link "$home/.codex/hooks.json" "$ROOT/codex/hooks.json"
+    assert_link "$home/.claude/skills/local-cleanup" "$ROOT/agents/skills/local-cleanup"
+    assert_link "$home/.agents/skills/local-cleanup" "$ROOT/agents/skills/local-cleanup"
+    [ "$(cat "$home/.codex/config.toml")" = 'project_doc_fallback_filenames = ["CLAUDE.md"]' ] || die "Codex の設定が入っていない: $mode"
     grep -rqx "previous zshrc" "$home/.dotfiles-backup" || die "既存の .zshrc が退避されていない: $mode"
     grep -rqx "previous claude" "$home/.dotfiles-backup" || die "既存の CLAUDE.md が退避されていない: $mode"
 
@@ -382,6 +386,29 @@ grep -q "リンクが無い: $home/.gitconfig" "$TMP/check.log" || die "無く�
 install "$home" --headless > /dev/null
 grep -rqx "added by a tool" "$home/.dotfiles-backup" || die "実ファイルに書かれた内容が退避されていない"
 install "$home" --headless --check > /dev/null
+echo "ok"
+
+echo "== Codex の設定は、無い項目だけを足す =="
+home="$TMP/codex"
+config="$home/.codex/config.toml"
+mkdir -p "$home/.codex"
+# 表の中にある同じ名前の項目は、全体の設定ではない
+printf 'model = "x"\n\n[other]\nproject_doc_fallback_filenames = ["A.md"]\n' > "$config"
+chmod 600 "$config"
+cp "$config" "$TMP/codex-before.toml"
+for flag in --check --dry-run; do
+    HOME="$home" PATH="$SAFE_PATH" /bin/bash "$ROOT/install.sh" --no-brew --headless "$flag" > "$TMP/codex.log" 2>&1 || true
+    cmp -s "$config" "$TMP/codex-before.toml" || die "$flag で Codex の設定を書き換えた"
+    [ "$flag" != --check ] || grep -q "Codex の設定に項目が無い" "$TMP/codex.log" || die "--check が、足りない Codex の設定を報告していない"
+done
+install "$home" --headless > /dev/null
+[ "$(head -1 "$config")" = 'project_doc_fallback_filenames = ["CLAUDE.md"]' ] || die "Codex の設定を足していない"
+tail -n +2 "$config" | cmp -s - "$TMP/codex-before.toml" || die "Codex のほかの設定が変わった"
+[ "$(stat -f %Lp "$config")" = 600 ] || die "Codex の設定の権限が変わった"
+# 手で決めた値は変えない
+echo 'project_doc_fallback_filenames = ["TEAM.md"]' > "$config"
+install "$home" --headless > /dev/null
+[ "$(cat "$config")" = 'project_doc_fallback_filenames = ["TEAM.md"]' ] || die "手で決めた Codex の設定を書き換えた"
 echo "ok"
 
 echo "== 既にあるリンクの保全 =="

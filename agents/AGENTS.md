@@ -99,9 +99,9 @@
 - 「スクショ」は `~/Pictures/Screenshots`、「最新のスクショ」はその中で更新日時が最新のファイルを指す
 - ブラウザの使い分け
     - cmux のペインのブラウザ（`cmux browser`）は、`localhost` などの手元のサーバーを開くときだけ使う
-    - それ以外のサイト（ログインが要るもの、外部のページ）は Claude in Chrome で開く
+    - それ以外のサイト（ログインが要るもの、外部のページ）は、本人の Chrome で開く（Claude Code は Claude in Chrome、Codex は Chrome プラグイン）
     - cmux のブラウザに、ほかのブラウザのログイン状態を取り込まない（`cmux browser import` を使わない）
-- Claude in Chrome で操作を始める前に、つながっている Chrome のプロファイルが話題に合っているかを確かめる
+- 本人の Chrome で操作を始める前に、つながっている Chrome のプロファイルが話題に合っているかを確かめる
     - 仕事の話題は仕事の Google アカウント、それ以外は個人の Google アカウントのプロファイルを使う
     - `https://myaccount.google.com/` を開き、ログインしているアカウントで見分ける
     - 合っていなければ操作せず、ブラウザを切り替える（複数つながっていれば `list_connected_browsers` で選び直し、選べなければ本人に聞く）

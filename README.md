@@ -29,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 | | 通常 | `--headless` |
 |---|---|---|
 | zsh、Git、Neovim の設定 | 入る | 入る |
-| エージェントへの指示（`agents/AGENTS.md`）と Claude Code の設定 | 入る | 入る |
+| エージェントへの指示（`agents/AGENTS.md`）と、Claude Code と Codex の設定 | 入る | 入る |
 | CLI（`Brewfile`） | 入る | 入る |
 | フォント、GUI アプリ、iOS のビルド環境（`Brewfile.desktop`） | 入る | 入らない |
 | Ghostty、cmux、Karabiner-Elements、VSCode の設定と拡張 | 入る | 入らない |
@@ -54,8 +54,9 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 | `Brewfile`、`Brewfile.desktop` | Homebrew で入れるもの |
 | `nvim/` | Neovim の設定（kickstart.nvim が土台） |
 | `ghostty/`、`cmux/`、`karabiner/`、`vscode/` | 各アプリの設定 |
-| `agents/AGENTS.md` | どのリポジトリでもエージェントに守らせる指示の原本 |
-| `claude/` | Claude Code の設定（`settings.json`）、ステータスライン、フック（`hooks/`）、自作のスキル（`skills/`） |
+| `agents/` | どのエージェントにも共通のもの。守らせる指示の原本（`AGENTS.md`）と、自作のスキル（`skills/`） |
+| `claude/` | Claude Code の設定（`settings.json`）、ステータスライン、フック（`hooks/`） |
+| `codex/` | Codex のフック（`hooks.json`） |
 | `scripts/test.sh` | 一時ディレクトリを HOME にして `install.sh` を検査する |
 | `AGENTS.md`、`CLAUDE.md` | このリポジトリを編集するエージェントへの注意 |
 
@@ -85,7 +86,19 @@ Claude Code は、`/config` やモデルの切り替え、プラグインの有�
 
 ほかのフックは [cc-notifier](https://github.com/tachibanayu24/cc-notifier) のスクリプトを呼ぶ。手番の終わりと確認待ちを Android へ通知し、ウィジェットにセッションの状態を出すためのもの。新しいマシンでは、cc-notifier を clone して `~/.claude/hooks/cc-notifier-hook.mjs` から `hooks/cc-notifier-hook.mjs` へ、`~/.local/bin/cc-notify` から `hooks/cc-notify.mjs` へリンクを張り、送り先と共有シークレットを `~/.config/cc-notifier/env` に書く（このリポジトリには入れない）。`cc-notify` は、LLM が本人を呼ぶためのコマンドで、呼ぶ基準は `agents/AGENTS.md` にある。そのファイルが無いマシンでは、フックは何も送らない。
 
-`claude/skills/` には自作のスキルを置く。`install.sh` が、スキルごとに `~/.claude/skills/` からリンクする。`local-cleanup` は手元のマシンの掃除で、Docker、Git のブランチと worktree と stash、パッケージマネージャーのキャッシュ、長く触っていないリポジトリの生成物を調べ、選んだものだけを消す。調べる処理と消す処理は `scripts/cleanup.py` にあり、単独でも動く（`cleanup.py scan` は何も消さない）。
+## Codex の設定
+
+`codex/hooks.json` を `~/.codex/hooks.json` からリンクする。Claude Code と同じ cc-notifier のスクリプトを、`codex` を付けて呼ぶ。Codex は信頼していないフックを動かさないので、cmux の外で使うマシンでは、Codex の中で `/hooks` を開いて 1 回信頼する（cmux は、中で起動した Codex のフックを確認なしで動かす）。
+
+`~/.codex/config.toml` はリンクしない。Codex 自身が書き換え、このマシンだけのパスや接続先も入るため。`install.sh` が、無ければ次の 1 行だけを足す。`AGENTS.md` の無いリポジトリで、代わりに `CLAUDE.md` を読ませるためのもの。
+
+```toml
+project_doc_fallback_filenames = ["CLAUDE.md"]
+```
+
+## 自作のスキル
+
+`agents/skills/` に置く。`install.sh` が、スキルごとに `~/.claude/skills/`（Claude Code）と `~/.agents/skills/`（Codex）からリンクする。`local-cleanup` は手元のマシンの掃除で、Docker、Git のブランチと worktree と stash、パッケージマネージャーのキャッシュ、長く触っていないリポジトリの生成物を調べ、選んだものだけを消す。調べる処理と消す処理は `scripts/cleanup.py` にあり、単独でも動く（`cleanup.py scan` は何も消さない）。
 
 ## 端末
 

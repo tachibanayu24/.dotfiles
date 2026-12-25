@@ -8,14 +8,14 @@ description: 手元のマシンの掃除（Docker、Git のブランチと workt
 調べる、選んでもらう、消す、の順に進める。消すのは `scripts/cleanup.py` だけで、本人が番号で選んだ項目に限る。
 
 ```sh
-python3 ~/.claude/skills/local-cleanup/scripts/cleanup.py scan
-python3 ~/.claude/skills/local-cleanup/scripts/cleanup.py apply a1 a2
-python3 ~/.claude/skills/local-cleanup/scripts/cleanup.py apply --confirmed c3
+python3 ~/.agents/skills/local-cleanup/scripts/cleanup.py scan
+python3 ~/.agents/skills/local-cleanup/scripts/cleanup.py apply a1 a2
+python3 ~/.agents/skills/local-cleanup/scripts/cleanup.py apply --confirmed c3
 ```
 
 ## 手順
 
-1. 本人が `/local-cleanup` と打って始めたのでなければ、掃除を始めてよいかを先に確認する。調べるだけなら何も消えないことも伝える
+1. 本人が `/local-cleanup`（Codex では `$local-cleanup`）と打って始めたのでなければ、掃除を始めてよいかを先に確認する。調べるだけなら何も消えないことも伝える
 2. `scan` を流す。数分かかるので、タイムアウトを 10 分にする。調べる場所を本人が指定したら `--root` で渡す（既定は `~/Workspace`）
 3. 出力を本人に見せる。番号、サイズ、対象はそのまま載せ、件数が多い種類は上位と合計にまとめてよい。「調べなかったもの」も省かない
 4. 消す番号を本人に選んでもらう。`a`（そのまま消せる）は「a 全部」のようなまとめた指定でよい。`c`（確認が要る）は、何が失われるかを項目ごとに伝えたうえで、本人が番号を挙げたものだけを対象にする
