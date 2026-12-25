@@ -252,6 +252,38 @@ os.replace(tmp, path)
     echo "+ Docker Desktop のメモリ: ${want} MiB（次に起動したときから効く）"
 }
 
+# Codex の設定のうち、どのマシンでもそろえるもの。config.toml は Codex 自身が書き換え、このマシンだけのパスや
+# 接続先も入るので、リンクせずに、無い項目だけを足す（手で決めた値は変えない）
+CODEX_DOC_FALLBACK='project_doc_fallback_filenames = ["CLAUDE.md"]'
+set_codex_config() {
+    local config="$HOME/.codex/config.toml"
+    # 最初の表（[...]）より前にある行だけが、全体の設定になる
+    if [ -f "$config" ] && sed '/^[[:space:]]*\[/,$d' "$config" | grep -q '^[[:space:]]*project_doc_fallback_filenames[[:space:]]*='; then
+        echo "✓ Codex が AGENTS.md の代わりに読むファイル"
+        return 0
+    fi
+    if [ "$CHECK" -eq 1 ]; then
+        fail "Codex の設定に項目が無い: project_doc_fallback_filenames（${config}）"
+        return 0
+    fi
+    run /usr/bin/python3 -c '
+import os, sys, tempfile
+path, line = os.path.realpath(sys.argv[1]), sys.argv[2]
+os.makedirs(os.path.dirname(path), exist_ok=True)
+old, mode = "", 0o600
+if os.path.exists(path):
+    mode = os.stat(path).st_mode & 0o777
+    with open(path, encoding="utf-8") as f:
+        old = f.read()
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".config.toml.")
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    f.write(line + "\n" + old)
+os.chmod(tmp, mode)
+os.replace(tmp, path)
+' "$config" "$CODEX_DOC_FALLBACK" || { fail "Codex の設定を書けなかった: $config"; return 0; }
+    echo "+ Codex の設定: $CODEX_DOC_FALLBACK"
+}
+
 echo ""
 echo "=== パッケージ ==="
 if [ "$RUN_BREW" -eq 1 ]; then
@@ -293,10 +325,19 @@ echo "=== Claude Code の設定 ==="
 link "$DOTPATH/claude/settings.json" "$HOME/.claude/settings.json"
 link "$DOTPATH/claude/statusline.sh" "$HOME/.claude/statusline.sh"
 link "$DOTPATH/claude/hooks/rm-rewrite.mjs" "$HOME/.claude/hooks/rm-rewrite.mjs"
-# 自作のスキル。ほかの手段で入れたスキルと並ぶので、ディレクトリごとに張る
-for skill in "$DOTPATH"/claude/skills/*/; do
+
+echo ""
+echo "=== Codex の設定 ==="
+link "$DOTPATH/codex/hooks.json" "$HOME/.codex/hooks.json"
+set_codex_config
+
+echo ""
+echo "=== 自作のスキル ==="
+# ほかの手段で入れたスキルと並ぶので、ディレクトリごとに張る。~/.agents/skills は Codex が読む
+for skill in "$DOTPATH"/agents/skills/*/; do
     [ -d "$skill" ] || continue
     link "${skill%/}" "$HOME/.claude/skills/$(basename "$skill")"
+    link "${skill%/}" "$HOME/.agents/skills/$(basename "$skill")"
 done
 
 if [ "$HEADLESS" -eq 0 ]; then
