@@ -388,6 +388,37 @@ grep -rqx "added by a tool" "$home/.dotfiles-backup" || die "実ファイルに�
 install "$home" --headless --check > /dev/null
 echo "ok"
 
+echo "== cmux が記録した承認を消さない =="
+home="$TMP/fresh-desktop"
+config="$home/.config/cmux/cmux.json"
+approve() { # cmux と同じように、リンクを、承認を書き足した実ファイルに置き換える
+    /usr/bin/python3 - "$ROOT/cmux" "$config" "$1" <<'PY'
+import json, os, runpy, sys
+settings = runpy.run_path(sys.argv[1] + "/merge-config.py")["load"](sys.argv[1] + "/cmux.json")
+settings["terminal"]["resumeCommands"] = [{"id": "approved"}]
+settings["terminal"].update(json.loads(sys.argv[3]))
+os.remove(sys.argv[2])
+json.dump(settings, open(sys.argv[2], "w"))
+PY
+}
+approved() { grep -q '"approved"' "$config" && [ ! -L "$config" ]; }
+approve '{}'
+cp "$config" "$TMP/cmux-before.json"
+install "$home" --check > /dev/null || die "承認だけの違いを、食い違いとして報告した"
+install "$home" > /dev/null
+cmp -s "$config" "$TMP/cmux-before.json" || die "承認だけが違う cmux.json を書き換えた"
+approve '{"stale": true}'
+if HOME="$home" PATH="$SAFE_PATH" /bin/bash "$ROOT/install.sh" --check > "$TMP/cmux.log" 2>&1; then
+    die "リポジトリと違う cmux.json を、--check が見逃した"
+fi
+approved && grep -q '"stale"' "$config" || die "--check が cmux.json を書き換えた"
+install "$home" > /dev/null
+approved || die "cmux の承認が消えた"
+! grep -q '"stale"' "$config" || die "cmux.json がリポジトリの設定にそろっていない"
+grep -rq '"stale"' "$home/.dotfiles-backup" || die "元の cmux.json が退避されていない"
+install "$home" --check > /dev/null || die "そろえた直後の cmux.json を、食い違いとして報告した"
+echo "ok"
+
 echo "== Codex の設定は、無い項目だけを足す =="
 home="$TMP/codex"
 config="$home/.codex/config.toml"

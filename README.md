@@ -104,7 +104,7 @@ project_doc_fallback_filenames = ["CLAUDE.md"]
 
 ふだん使う端末は [cmux](https://cmux.com/)。エージェントを並べて見るための端末で、フォント、配色、透過、キーは `ghostty/config` をそのまま読む。見た目を変えるときは `ghostty/config` を直す。
 
-`cmux/cmux.json` には cmux だけの設定を、`cmux/dock.json` には右側に常駐させる端末を書く。ドックには `claude agents`（バックグラウンドで動いているセッションの一覧）を置いてある。`agent-board` というコマンドが入っているマシンでは、代わりにそれを開く。その下には、`agent-usage`（契約ごとの利用枠）が入っていればそれを、無ければ素の端末を置く。利用枠の数字は、Claude Code のステータスライン（`claude/statusline.sh`）が `~/.cache/agent-usage/` に書く。ドックの定義が効くのは初めて開くときだけで、その後は前回の配置が復元される。復元されるのは配置だけなので、`cmux/dock-control` が、開くたびに自分をそのペインの再開コマンドとして cmux に登録する。cmux が再起動のあとにそれを自動で流すには、マシンごとに 1 回、ドックのペインを右クリックして `Resume Commands` → `Edit`（そのまま保存）→ `Review Approval…` → `Auto-Restore` を選ぶ。ボードはマウスを受け取るので、先に `q` で終わらせてから右クリックする。
+`cmux/cmux.json` には cmux だけの設定を（cmux が再開コマンドの承認を書き足すと実ファイルに変わるので、`install.sh` は承認を残して、ほかの設定だけをそろえる）、`cmux/dock.json` には右側に常駐させる端末を書く。ドックには `claude agents`（バックグラウンドで動いているセッションの一覧）を置いてある。`agent-board` というコマンドが入っているマシンでは、代わりにそれを開く。その下には、`agent-usage`（契約ごとの利用枠）が入っていればそれを、無ければ素の端末を置く。利用枠の数字は、Claude Code のステータスライン（`claude/statusline.sh`）が `~/.cache/agent-usage/` に書く。ドックの定義が効くのは初めて開くときだけで、その後は前回の配置が復元される。復元されるのは配置だけなので、`cmux/dock-control` が、開くたびに自分をそのペインの再開コマンドとして cmux に登録する。cmux が再起動のあとにそれを自動で流すには、マシンごとに 1 回、ドックのペインを右クリックして `Resume Commands` → `Edit`（そのまま保存）→ `Review Approval…` → `Auto-Restore` を選ぶ。ボードはマウスを受け取るので、先に `q` で終わらせてから右クリックする。
 
 `cmux/cmux.json` のアクションで、`Cmd+0` を COMMAND CENTER のワークスペースに割り当てている（無ければ作り、あればそこへ移る）。COMMAND CENTER は、動いているセッションをタイルで見渡して、そこから指示を送る画面で、`agent-home` というコマンド（サーバー）が出す。入っているマシンでは、cmux の中で開いたシェル（`.zshrc`）がこれを起こす。サイドバーでは一覧に並べず、一覧の上に「0」の行として出す。ほかの行の番号（Cmd+1〜9）がずれないように、サイドバーが COMMAND CENTER を、cmux が番号を振らない位置（最後の行の直前）へ動かす。
 

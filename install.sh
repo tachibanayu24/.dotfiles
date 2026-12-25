@@ -208,6 +208,37 @@ link() {
     fi
 }
 
+# cmux は、再開コマンドの承認（マシンごとのもの）を書くときに、リンクを実ファイルに置き換える。
+# リンクに戻すと承認が消えるので、承認があるあいだは実ファイルのまま、ほかの設定だけをリポジトリに合わせる
+link_cmux_config() {
+    local src="$DOTPATH/cmux/cmux.json" dst="$HOME/.config/cmux/cmux.json" merge="$DOTPATH/cmux/merge-config.py" state bak
+    if [ -L "$dst" ] || [ ! -f "$dst" ] || [ "$src" -ef "$dst" ]; then
+        link "$src" "$dst"
+        return 0
+    fi
+    state="$(/usr/bin/python3 "$merge" state "$src" "$dst")" || {
+        fail "cmux の設定を読めなかった: $dst"
+        return 0
+    }
+    case "$state" in
+        link) link "$src" "$dst" ;;
+        same) echo "✓ ${dst}（cmux が記録した承認があるので、リンクにしない）" ;;
+        merge)
+            if [ "$CHECK" -eq 1 ]; then
+                fail "リポジトリの設定と違う: $dst"
+                return 0
+            fi
+            ensure_backup_dir
+            bak="$BACKUP_DIR/${dst#"$HOME"/}"
+            echo "→ 退避: $dst → $bak"
+            run mkdir -p "$(dirname "$bak")"
+            run cp -p "$dst" "$bak" || { fail "退避できなかった: $dst"; return 0; }
+            run /usr/bin/python3 "$merge" write "$src" "$dst" || { fail "cmux の設定を書けなかった: $dst"; return 0; }
+            echo "+ ${dst}（cmux が記録した承認を引き継いだ）"
+            ;;
+    esac
+}
+
 # Docker Desktop の VM に渡すメモリ（MiB）。実メモリの半分で、上限は 16 GiB
 docker_memory_mib() {
     local mib=$(($(sysctl -n hw.memsize) / 1024 / 1024 / 2))
@@ -345,7 +376,7 @@ if [ "$HEADLESS" -eq 0 ]; then
     echo "=== 画面のあるマシン向け ==="
     link "$DOTPATH/ghostty" "$HOME/.config/ghostty"
     # cmux は端末の見た目とキーを ghostty/config から読む。ここで張るのは cmux だけの設定
-    link "$DOTPATH/cmux/cmux.json" "$HOME/.config/cmux/cmux.json"
+    link_cmux_config
     link "$DOTPATH/cmux/dock.json" "$HOME/.config/cmux/dock.json"
     # ドックの端末を開く部品。dock.json が呼ぶ
     link "$DOTPATH/cmux/dock-control" "$HOME/.config/cmux/dock-control"
