@@ -496,6 +496,12 @@ fi
   /usr/bin/python3 "$HOME/.config/remote/mirror.py" </dev/null &>/dev/null &!
 }
 
+# 接続先のエージェントが show で頼んだファイルを、cmux のブラウザで開く常駐を起こす。
+# cmux は自分の中で起動したプロセスからの操作しか受けないので、cmux の端末から起こす。もう動いていれば、すぐ終わる
+[[ -n "$REMOTE_DEV_HOST" && -n "$CMUX_WORKSPACE_ID" && -z "$SSH_CONNECTION" && -x "$HOME/.local/bin/show" ]] && {
+  "$HOME/.local/bin/show" --listen </dev/null &>/dev/null &!
+}
+
 # ------------------------------
 # cmux の SSH の先
 # ------------------------------
