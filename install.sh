@@ -355,6 +355,8 @@ echo ""
 echo "=== エージェントが使うコマンド ==="
 # ファイルを本人の画面で開く。別のマシンで動いているときは、本人の cmux に出す
 link "$DOTPATH/remote/show" "$HOME/.local/bin/show"
+# 動いているセッションを書き留める。再起動のあとに開き直すため（Claude Code のフックが呼ぶ）
+link "$DOTPATH/remote/agent-sessions" "$HOME/.local/bin/agent-sessions"
 
 echo "=== Claude Code の設定 ==="
 link "$DOTPATH/claude/settings.json" "$HOME/.claude/settings.json"

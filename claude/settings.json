@@ -71,6 +71,16 @@
             "type": "command"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -x ~/.local/bin/agent-sessions ] || ~/.local/bin/agent-sessions --record",
+            "timeout": 5,
+            "async": true
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -155,6 +165,16 @@
             "type": "command"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -x ~/.local/bin/agent-sessions ] || ~/.local/bin/agent-sessions --record",
+            "timeout": 5,
+            "async": true
+          }
+        ]
       }
     ],
     "SessionEnd": [
@@ -174,6 +194,16 @@
             "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'claude' 'SessionEnd' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
             "timeout": 5,
             "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -x ~/.local/bin/agent-sessions ] || ~/.local/bin/agent-sessions --record",
+            "timeout": 5,
+            "async": true
           }
         ]
       }
