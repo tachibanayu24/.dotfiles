@@ -5,13 +5,18 @@
 「Downloads のこれ」と言ったときに向こうで読めるように、決めたフォルダを一方向に写す。
 
 - 接続先は REMOTE_DEV_HOST（~/.ssh/config の Host の名前）。無ければ何もしない
-- 向こうは写しで、こちらに無いファイルは消す。向こうで書いたものは残らない
+- 一方向で、こちらのファイルは読むだけ。向こうで作られたファイルには触らない（向こうのエージェントが落としたものが残る）
+- こちらで消したファイルは、こちらから送ったものに限って向こうでも消す。送ったものは SENT に覚えておく
+- 同じ名前のファイルが両方にあれば、こちらのもので上書きする
 - フォルダの直下が変わったらすぐ写し、奥の変更を拾うために FULL_SECONDS おきに全部を写す
 - 1 つだけ動く。もう動いていれば、すぐ終わる
 """
 
 import fcntl
+import fnmatch
+import json
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -26,6 +31,7 @@ INTERVAL = 3
 FULL_SECONDS = 300
 TIMEOUT = 3600  # 最初の 1 回は全部を送る
 LOCK = os.path.join(HOME, ".cache", "remote-mirror.lock")
+SENT = os.path.join(HOME, ".cache", "remote-mirror")  # フォルダごとの、送ったものの一覧
 SSH = ("ssh -o BatchMode=yes -o ConnectTimeout=5 -o ControlMaster=auto "
        "-o ControlPath=~/.cache/remote-mirror-%C.sock -o ControlPersist=60")
 
@@ -39,17 +45,78 @@ def signature(path):
         return None
 
 
-def mirror(host, folder):
-    """1 つのフォルダを写す。通ったら True。"""
-    command = ["rsync", "-a", "--delete", "-e", SSH]
-    for pattern in EXCLUDES:
-        command += ["--exclude", pattern]
-    command += [os.path.join(HOME, folder) + "/", f"{host}:{folder}/"]
+def listing(path):
+    """フォルダの中のファイルとフォルダ。フォルダからの場所で返す。写さないものは入れない。"""
+    found = set()
+    for base, folders, files in os.walk(path):
+        for name in folders + files:
+            if not any(fnmatch.fnmatch(name, pattern) for pattern in EXCLUDES):
+                found.add(os.path.relpath(os.path.join(base, name), path))
+    return found
+
+
+def sent_file(folder):
+    return os.path.join(SENT, folder.replace("/", "-") + ".json")
+
+
+def recall(folder):
+    """前に送ったものの一覧。覚えが無ければ空。"""
     try:
-        return subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=TIMEOUT).returncode == 0
+        with open(sent_file(folder)) as source:
+            return set(json.load(source))
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def remember(folder, names):
+    os.makedirs(SENT, exist_ok=True)
+    scratch = sent_file(folder) + ".new"
+    with open(scratch, "w") as out:
+        json.dump(sorted(names), out, ensure_ascii=False)
+    os.replace(scratch, sent_file(folder))
+
+
+def remove_far(host, folder, names):
+    """向こうの folder から、names だけを消す。フォルダは、空になっていれば消す。通ったら True。"""
+    # 深いものを先に並べる。ファイルは消え、中身の残っているフォルダは消えずに残る
+    ordered = sorted(names, key=lambda name: (-name.count("/"), name))
+    script = ("import os,sys\n"
+              "os.chdir(os.path.join(os.path.expanduser('~'), sys.argv[1]))\n"
+              "for n in sys.stdin.buffer.read().split(b'\\0'):\n"
+              "    n = os.fsdecode(n)\n"
+              "    if not n or n.startswith('/') or '..' in n.split('/'):\n"
+              "        continue\n"
+              "    try:\n"
+              "        os.rmdir(n) if os.path.isdir(n) and not os.path.islink(n) else os.remove(n)\n"
+              "    except OSError:\n"
+              "        pass\n")
+    command = SSH.split() + [host, "/usr/bin/python3", "-c", shlex.quote(script), shlex.quote(folder)]
+    try:
+        return subprocess.run(command, input="\0".join(ordered).encode(), stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=120).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def mirror(host, folder):
+    """1 つのフォルダを写す。通ったら True。"""
+    source = os.path.join(HOME, folder)
+    now = listing(source)
+    command = ["rsync", "-a", "-e", SSH]
+    for pattern in EXCLUDES:
+        command += ["--exclude", pattern]
+    command += [source + "/", f"{host}:{folder}/"]
+    try:
+        if subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, timeout=TIMEOUT).returncode != 0:
+            return False
+    except (OSError, subprocess.SubprocessError):
+        return False
+    gone = recall(folder) - now
+    if gone and not remove_far(host, folder, gone):
+        return False
+    remember(folder, now)
+    return True
 
 
 def step(state, host, now, folders=FOLDERS):
