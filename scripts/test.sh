@@ -380,7 +380,14 @@ echo "@@end" >> "$RSYNC_LOG"
 [ -e "$RSYNC_FAIL" ] && exit 12
 exit 0
 RSYNC
-chmod +x "$STUB/rsync"
+cat > "$STUB/ssh" <<'SSH'
+#!/bin/sh
+printf '%s\n' "$@" > "$RSYNC_LOG.ssh"
+cat > "$RSYNC_LOG.removed"
+[ -e "$RSYNC_FAIL" ] && exit 255
+exit 0
+SSH
+chmod +x "$STUB/rsync" "$STUB/ssh"
 /usr/bin/python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' remote/mirror.py || die "remote/mirror.py が Python として読めない"
 mkdir -p "$TMP/mhome/Pictures/Screenshots" "$TMP/mhome/Downloads"
 HOME="$TMP/mhome" PATH="$STUB:$SAFE_PATH" RSYNC_LOG="$TMP/rsync.log" RSYNC_FAIL="$TMP/rsync.fail" /usr/bin/python3 - <<'PY'
@@ -406,7 +413,7 @@ calls = [clean(c) for c in runs()]
 assert len(calls) == 2, f"最初は 2 つのフォルダを写す: {calls}"
 shots = calls[0]
 assert shots[-2:] == [str(home / "Pictures/Screenshots") + "/", "box:Pictures/Screenshots/"], shots
-assert "--delete" in shots and "-a" in shots, "向こうを同じ中身にそろえる"
+assert "-a" in shots and "--delete" not in shots, "向こうで作られたファイルを消さない"
 assert "*.crdownload" in shots, "ダウンロードの途中のファイルを写さない"
 assert any("BatchMode=yes" in a for a in shots), "パスワードを聞かれる接続先で止まらない"
 assert calls[1][-1] == "box:Downloads/", calls[1]
@@ -438,9 +445,34 @@ log.unlink()
 m["step"](state, "box", now=1319)
 assert runs() == [], "通ったあとは、変わるまで写さない"
 
+# こちらで消したファイルは、送ったものだけを向こうでも消す
+removed = Path(os.environ["RSYNC_LOG"] + ".removed")
+state = {}
+(home / "Downloads/sub").mkdir()
+(home / "Downloads/sub/deep file.txt").write_text("x")
+(home / "Downloads/keep.txt").write_text("x")
+m["step"](state, "box", now=9000)
+assert not removed.exists(), "消えたファイルが無いのに、向こうで消そうとした"
+(home / "Downloads/sub/deep file.txt").unlink()
+(home / "Downloads/sub").rmdir()
+(home / "Downloads/new.txt").unlink()
+m["step"](state, "box", now=9003)
+gone = sorted(n for n in removed.read_text().split("\0") if n)
+assert gone == ["new.txt", "sub", "sub/deep file.txt"], f"こちらで消したものだけを消す: {gone}"
+ssh_args = Path(os.environ["RSYNC_LOG"] + ".ssh").read_text()
+assert "box" in ssh_args and "Downloads" in ssh_args, ssh_args
+removed.unlink()
+m["step"](state, "box", now=9006)
+assert not removed.exists(), "一度消したものを、もう一度消そうとした"
+# 覚えは常駐をまたいで残る
+(home / "Downloads/keep.txt").unlink()
+m["step"]({}, "box", now=9009)
+assert [n for n in removed.read_text().split("\0") if n] == ["keep.txt"], "起こし直すと、送ったものを忘れる"
+
 # 無いフォルダは飛ばす
 import shutil
 shutil.rmtree(home / "Downloads")
+log.unlink()
 m["step"]({}, "box", now=1)
 assert all(clean(c)[-1] != "box:Downloads/" for c in runs()), "無いフォルダを写そうとした"
 print("ok")
