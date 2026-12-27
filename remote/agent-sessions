@@ -1,0 +1,115 @@
+#!/usr/bin/python3
+"""動いているエージェントのセッションを書き留め、マシンが再起動したあとに、失われたものを挙げる。
+
+使い方: agent-sessions --record   （Claude Code のフックが呼ぶ。標準入力にフックの JSON）
+        agent-sessions --lost     （前の起動のあいだに動いていて、いまは動いていないセッションを、1 行に 1 つ出す）
+
+マシンが再起動すると、端末とセッションのプロセスは消えるが、会話の履歴は残る。どの場所で、どのセッションが
+動いていたかを覚えておけば、まとめて開き直せる（手元のマシンの rrestore が読む）。
+
+- 動いているセッションは、Claude Code が ~/.claude/sessions/<プロセス番号>.json に書いている（端末で開いた対話のセッションだけを拾う）
+- 書き留めは、起動ごとに 1 つのファイル（STATE/<起動した時刻>.json）。再起動のあとの最初のフックで上書きされない
+- --lost の出力はタブ区切りで、場所、セッション ID、名前
+"""
+
+import glob
+import json
+import os
+import subprocess
+import sys
+
+HOME = os.path.expanduser("~")
+LIVE = os.path.join(HOME, ".claude", "sessions")
+STATE = os.path.join(HOME, ".local", "state", "agent-sessions")
+KEEP = 5  # 残しておく起動の数
+
+
+def boot():
+    """このマシンが起動した時刻（秒）。再起動のたびに変わる。"""
+    try:
+        out = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True, timeout=5).stdout
+        return int(out.split("sec = ")[1].split(",")[0])
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return 0
+
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)
+    except (OSError, ValueError, TypeError):
+        return False
+    return True
+
+
+def live(ended=None):
+    """いま動いている対話のセッション。ended は、いま終わろうとしているセッションの ID。"""
+    found = []
+    for path in sorted(glob.glob(os.path.join(LIVE, "*.json"))):
+        try:
+            with open(path) as source:
+                one = json.load(source)
+            # 端末で開いた対話のセッションだけを拾う。Remote Control が起こしたもの（entrypoint が sdk-cli）は、
+            # 常駐のサーバーが自分で起こし直すので拾わない
+            if one.get("kind") != "interactive" or one.get("entrypoint", "cli") != "cli":
+                continue
+            if not alive(one.get("pid")) or one["sessionId"] == ended:
+                continue
+            found.append({"agent": "claude", "id": one["sessionId"], "cwd": one["cwd"], "name": one.get("name") or ""})
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return found
+
+
+def record(event):
+    """いま動いているセッションを、この起動のファイルに書く。"""
+    ended = event.get("session_id") if event.get("hook_event_name") == "SessionEnd" else None
+    os.makedirs(STATE, exist_ok=True)
+    target = os.path.join(STATE, f"{boot()}.json")
+    scratch = f"{target}.{os.getpid()}"
+    with open(scratch, "w") as out:
+        json.dump(live(ended), out, ensure_ascii=False)
+    os.replace(scratch, target)
+    for old in sorted(glob.glob(os.path.join(STATE, "*.json")), key=boot_of)[:-KEEP]:
+        os.remove(old)
+
+
+def boot_of(path):
+    try:
+        return int(os.path.basename(path).split(".")[0])
+    except ValueError:
+        return 0
+
+
+def lost():
+    """いちばん新しい「前の起動」の書き留めにあって、いまは動いていないセッション。"""
+    now = boot()
+    earlier = [path for path in glob.glob(os.path.join(STATE, "*.json")) if boot_of(path) != now]
+    if not earlier:
+        return []
+    try:
+        with open(max(earlier, key=boot_of)) as source:
+            before = json.load(source)
+    except (OSError, ValueError):
+        return []
+    running = {one["id"] for one in live()}
+    return [one for one in before if one.get("id") not in running]
+
+
+def main(arguments):
+    if arguments == ["--record"]:
+        try:
+            event = json.load(sys.stdin) if not sys.stdin.isatty() else {}
+        except ValueError:
+            event = {}
+        record(event if isinstance(event, dict) else {})
+        return 0
+    if arguments == ["--lost"]:
+        for one in lost():
+            print("\t".join(str(one.get(key, "")).replace("\t", " ").replace("\n", " ") for key in ("cwd", "id", "name")))
+        return 0
+    print(__doc__.strip().split("\n")[2], file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

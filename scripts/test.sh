@@ -262,6 +262,78 @@ local.unlink()
 assert "agents" not in collect("absent"), "未導入でも一覧を載せている"
 PY
 
+echo "== 動いているセッションの書き留め =="
+cat > "$STUB/sysctl" <<'SYSCTL'
+#!/bin/sh
+[ "$2" = kern.boottime ] && [ -n "$BOOT_FILE" ] || exec /usr/sbin/sysctl "$@"
+echo "{ sec = $(cat "$BOOT_FILE"), usec = 1 } Mon Dec 28 00:00:00 2026"
+SYSCTL
+chmod +x "$STUB/sysctl"
+mkdir -p "$TMP/ashome/.claude/sessions"
+echo 100 > "$TMP/boot"
+HOME="$TMP/ashome" PATH="$STUB:$SAFE_PATH" BOOT_FILE="$TMP/boot" /usr/bin/python3 - <<'PY'
+import json
+import os
+import subprocess
+from pathlib import Path
+
+home = Path(os.environ["HOME"])
+live = home / ".claude/sessions"
+boot = Path(os.environ["BOOT_FILE"])
+tool = os.path.abspath("remote/agent-sessions")
+me = os.getpid()
+
+def session(pid, sid, cwd, kind="interactive", name=""):
+    (live / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": sid, "cwd": cwd, "kind": kind, "name": name}))
+
+def record(event=None):
+    done = subprocess.run([tool, "--record"], input=json.dumps(event or {}), text=True, capture_output=True)
+    assert done.returncode == 0, done.stderr
+
+def lost():
+    done = subprocess.run([tool, "--lost"], text=True, capture_output=True)
+    assert done.returncode == 0, done.stderr
+    return [line.split("\t") for line in done.stdout.splitlines()]
+
+session(me, "aaaa-1", "/work/app", name="直す\t件")
+session(me + 0, "aaaa-1", "/work/app", name="直す\t件")
+(live / "2.json").write_text(json.dumps({"pid": me, "sessionId": "bbbb-2", "cwd": "/work/lib", "kind": "interactive"}))
+(live / "3.json").write_text(json.dumps({"pid": me, "sessionId": "cccc-3", "cwd": "/work/bg", "kind": "print"}))
+(live / "4.json").write_text(json.dumps({"pid": 999999999, "sessionId": "dddd-4", "cwd": "/work/dead", "kind": "interactive"}))
+(live / "5.json").write_text("not json")
+(live / "6.json").write_text(json.dumps({"pid": me, "sessionId": "ffff-6", "cwd": "/work", "kind": "interactive", "entrypoint": "sdk-cli"}))
+record()
+saved = json.loads((home / ".local/state/agent-sessions/100.json").read_text())
+assert sorted(one["id"] for one in saved) == ["aaaa-1", "bbbb-2"], f"動いている対話のセッションだけを書き留める: {saved}"
+assert lost() == [], "再起動していないのに、失われたセッションがある"
+
+# 終わろうとしているセッションは、書き留めから外す
+record({"hook_event_name": "SessionEnd", "session_id": "bbbb-2"})
+saved = json.loads((home / ".local/state/agent-sessions/100.json").read_text())
+assert [one["id"] for one in saved] == ["aaaa-1"], saved
+record({"hook_event_name": "Stop", "session_id": "bbbb-2"})
+
+# 再起動した。プロセスは消え、Claude Code の書いたファイルも当てにしない
+for path in live.glob("*.json"):
+    path.unlink()
+boot.write_text("200")
+assert sorted(lost()) == [["/work/app", "aaaa-1", "直す 件"], ["/work/lib", "bbbb-2", ""]], f"前の起動で動いていたセッションを挙げる: {lost()}"
+# 再起動のあとの最初のフックで、前の書き留めを失わない
+(live / "9.json").write_text(json.dumps({"pid": me, "sessionId": "eeee-9", "cwd": "/work/new", "kind": "interactive"}))
+record()
+assert sorted(one[1] for one in lost()) == ["aaaa-1", "bbbb-2"], "再起動のあとのフックで、前の書き留めが消えた"
+# 開き直したものは、もう挙げない
+(live / "10.json").write_text(json.dumps({"pid": me, "sessionId": "aaaa-1", "cwd": "/work/app", "kind": "interactive"}))
+assert [one[1] for one in lost()] == ["bbbb-2"], "開き直したセッションを、もう一度挙げた"
+# 古い起動の書き留めは、数を限って残す
+for old in range(1, 9):
+    (home / f".local/state/agent-sessions/{old}.json").write_text("[]")
+record()
+kept = sorted(int(p.stem) for p in (home / ".local/state/agent-sessions").glob("*.json"))
+assert kept == [6, 7, 8, 100, 200], kept
+print("ok")
+PY
+
 echo "== ファイルを本人の画面で開く =="
 cat > "$STUB/cmux" <<'CMUX'
 #!/bin/sh
@@ -640,6 +712,7 @@ for mode in desktop headless; do
     assert_link "$home/.claude/skills/local-cleanup" "$ROOT/agents/skills/local-cleanup"
     assert_link "$home/.agents/skills/local-cleanup" "$ROOT/agents/skills/local-cleanup"
     assert_link "$home/.local/bin/show" "$ROOT/remote/show"
+    assert_link "$home/.local/bin/agent-sessions" "$ROOT/remote/agent-sessions"
     [ "$(cat "$home/.codex/config.toml")" = 'project_doc_fallback_filenames = ["CLAUDE.md"]' ] || die "Codex の設定が入っていない: $mode"
     grep -rqx "previous zshrc" "$home/.dotfiles-backup" || die "既存の .zshrc が退避されていない: $mode"
     grep -rqx "previous claude" "$home/.dotfiles-backup" || die "既存の CLAUDE.md が退避されていない: $mode"

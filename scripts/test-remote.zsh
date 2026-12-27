@@ -10,10 +10,17 @@ tmp=$(mktemp -d) || exit 1; trap 'rm -rf $tmp' EXIT
 mkdir -p $tmp/bin $tmp/home/Workspace/me/my\ app
 for c in cmux open; do
   print -r -- '#!/bin/sh
-printf "%s\n" "$@" > "'$tmp'/'$c'.args"' > $tmp/bin/$c
+printf "%s\n" "$@" > "'$tmp'/'$c'.args"
+printf "%s\n" "$@" >> "'$tmp'/'$c'.all"
+[ "$1" = ssh ] && echo "OK workspace:7 surface:8"
+exit 0' > $tmp/bin/$c
 done
 print -r -- '#!/bin/sh
-[ "$1" = -G ] || exit 2
+# rrestore が、接続先の書き留めを読む
+if [ "$1" != -G ]; then
+  [ -f "'$tmp'/lost" ] || exit 255
+  cat "'$tmp'/lost"; exit 0
+fi
 printf "user %s\nhostname %s.example\nport 22\n" "u-$2" "$2"' > $tmp/bin/ssh
 chmod +x $tmp/bin/*
 PATH=$tmp/bin:/usr/bin:/bin
@@ -52,6 +59,41 @@ rscreen
 check "画面共有の接続先を分けられる" "$(args open)" "vnc://u-box-admin@box-admin.example"
 rscreen other
 check "画面共有の接続先を引数で渡せる" "$(args open)" "vnc://u-other@other.example"
+
+# 接続先が再起動したあとに、動いていたセッションを開き直す
+unset REMOTE_SCREEN_HOST
+rm -f $tmp/cmux.all
+rrestore > /dev/null 2>&1 && { print "FAIL: 接続先から一覧を取れないのに rrestore が成功した"; fail=1 }
+printf '%s\t%s\t%s\n' "/far/Work/my app" "11111111-aaaa-4bbb-8ccc-222222222222" "直す件" "/far/Work/lib" "33333333-aaaa-4bbb-8ccc-444444444444" "" "/far/evil" 'x; rm -rf /' "bad" > $tmp/lost
+check "-n は一覧だけを出す" "$(rrestore -n)" "my app  直す件
+lib  33333333-aaaa-4bbb-8ccc-444444444444"
+check "-n は cmux を呼ばない" "$(cat $tmp/cmux.all 2> /dev/null)" ""
+rrestore > /dev/null
+check "セッションごとに、その場所のワークスペースで再開する" "$(cat $tmp/cmux.all)" "ssh
+box
+--name
+my app
+--no-focus
+--command
+cd /far/Work/my\ app && zsh -lic claude\ --resume\ 11111111-aaaa-4bbb-8ccc-222222222222; exec zsh -li
+rename-workspace
+--workspace
+workspace:7
+my app
+ssh
+box
+--name
+lib
+--no-focus
+--command
+cd /far/Work/lib && zsh -lic claude\ --resume\ 33333333-aaaa-4bbb-8ccc-444444444444; exec zsh -li
+rename-workspace
+--workspace
+workspace:7
+lib"
+: > $tmp/lost
+check "開き直すものが無いとき" "$(rrestore)" "開き直すセッションは無い"
+rm -f $tmp/cmux.args
 
 # cmux ssh でつながれた側では、cmux の shim を PATH の先頭に戻す
 shims=$(awk '/^# >>> cmux-shims/,/^# <<< cmux-shims/' $src)

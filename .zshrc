@@ -443,6 +443,36 @@ rdev() {
   command cmux ssh "$REMOTE_DEV_HOST" --name "${dir:t}" --command "cd ~/${(q)rel} && exec zsh -li"
 }
 
+# rrestore [-n]: 接続先が再起動したあとに、そのとき動いていた Claude Code のセッションを、まとめて開き直す。
+# 接続先の agent-sessions が書き留めていた場所とセッション ID を読み、1 つずつ rdev と同じ形のワークスペースで再開する。
+# -n は、開かずに一覧だけを出す。もう動いているセッションは出てこないので、何度流してもよい
+rrestore() {
+  _remote_dev_host || return 1
+  local listing cwd id name opened count=0
+  listing=$(command ssh -o BatchMode=yes -o ConnectTimeout=5 "$REMOTE_DEV_HOST" '~/.local/bin/agent-sessions --lost') || {
+    print -u2 "接続先から一覧を取れない: $REMOTE_DEV_HOST"; return 1
+  }
+  while IFS=$'\t' read -r cwd id name; do
+    [[ -n "$cwd" && "$id" =~ '^[0-9a-f-]+$' ]] || continue
+    count=$((count + 1))
+    print -r -- "${cwd:t}  ${name:-$id}"
+    [[ "$1" == -n ]] && continue
+    # claude は、ログインシェルを通して起こす（初期コマンドの PATH には、claude も cmux の shim も無い）。
+    # 再起動の直後は、cmux の最初の接続が失敗して空のワークスペースが残ることがある。失敗したら 1 回やり直す
+    opened=$(_remote_resume "$cwd" "$id") || { sleep 3; opened=$(_remote_resume "$cwd" "$id") } || {
+      print -u2 "  開けなかった: ${cwd:t}"; continue
+    }
+    # --name が効かず、連番の名前になることがある（cmux 0.65.2）。開いたあとに付け直す
+    [[ "$opened" =~ 'workspace:[0-9]+' ]] && command cmux rename-workspace --workspace "$MATCH" "${cwd:t}" > /dev/null 2>&1
+  done <<< "$listing"
+  (( count )) || print "開き直すセッションは無い"
+}
+
+_remote_resume() {
+  command cmux ssh "$REMOTE_DEV_HOST" --name "${1:t}" --no-focus \
+    --command "cd ${(q)1} && zsh -lic ${(q):-claude --resume $2}; exec zsh -li" 2> /dev/null
+}
+
 # rscreen [Host]: 接続先の画面共有を開く。既定は REMOTE_SCREEN_HOST（画面にログインするユーザーが違うとき）、無ければ REMOTE_DEV_HOST
 rscreen() {
   local host=${1:-${REMOTE_SCREEN_HOST:-$REMOTE_DEV_HOST}} target
