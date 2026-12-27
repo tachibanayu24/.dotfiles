@@ -45,6 +45,7 @@ assert_link() { # リンク 期待するリンク先
 echo "== 構文 =="
 /bin/bash -n install.sh
 /bin/bash -n scripts/test.sh
+/bin/bash -n macos/defaults.sh
 for f in .zshrc scripts/*.zsh; do
     zsh -n "$f"
 done
@@ -551,6 +552,101 @@ fi
 
 # 標準入力からでも --help が出る
 HOME="$TMP/pipe" PATH="$SAFE_PATH" /bin/bash -s -- --help < install.sh | grep -q -- "--headless" || die "標準入力からの --help が壊れている"
+echo "ok"
+
+echo "== macOS の設定 =="
+/bin/bash -n macos/defaults.sh
+# 本物の設定を変えないよう、defaults と killall を偽物にする。偽の defaults は値をファイルに持ち、本物と同じ書式で返す
+md="$TMP/macos-defaults"
+mkdir -p "$md/bin" "$md/db" "$md/home"
+cat > "$md/bin/defaults" <<'DEFAULTS'
+#!/usr/bin/python3
+import os, plistlib, sys
+db = os.environ["FAKE_DEFAULTS_DB"]
+args = sys.argv[1:]
+host = ""
+if args[0] == "-currentHost":
+    host = "currentHost:"; args = args[1:]
+cmd, domain = args[0], args[1]
+path = os.path.join(db, host + domain + ".plist")
+data = plistlib.load(open(path, "rb")) if os.path.exists(path) else {}
+def show(v):
+    if isinstance(v, bool): return "1" if v else "0"
+    if isinstance(v, float): return ("%g" % v)
+    if isinstance(v, list): return "(\n" + ",\n".join('    "%s"' % x for x in v) + "\n)"
+    return str(v)
+def number(t, v): return int(v) if t == "-int" else float(v)
+if cmd == "read":
+    if args[2] not in data: sys.exit("The domain/default pair of (%s, %s) does not exist" % (domain, args[2]))
+    print(show(data[args[2]]))
+elif cmd == "export":
+    sys.stdout.buffer.write(plistlib.dumps(data))
+elif cmd == "write":
+    key, kind, rest = args[2], args[3], args[4:]
+    open(os.path.join(db, ".writes"), "a").write(host + domain + " " + key + (" " + rest[0] if kind == "-dict-add" else "") + "\n")
+    if kind == "-bool": data[key] = rest[0] == "true"
+    elif kind in ("-int", "-float"): data[key] = number(kind, rest[0])
+    elif kind == "-string": data[key] = rest[0]
+    elif kind == "-array": data[key] = list(rest)
+    elif kind == "-dict-add": data.setdefault(key, {})[rest[0]] = plistlib.loads(("<plist version='1.0'>" + rest[1] + "</plist>").encode())
+    else: sys.exit("偽の defaults が知らない型: " + kind)
+    plistlib.dump(data, open(path, "wb"))
+else:
+    sys.exit("偽の defaults が知らない使い方: " + cmd)
+DEFAULTS
+printf '#!/bin/sh\necho "$@" >> "%s/killall.log"\n' "$md" > "$md/bin/killall"
+chmod +x "$md/bin/defaults" "$md/bin/killall"
+fake_value() { # ドメイン キー... → 偽の defaults が持っている値
+    /usr/bin/python3 -c 'import plistlib, sys
+v = plistlib.load(open(sys.argv[1] + "/" + sys.argv[2] + ".plist", "rb"))
+for k in sys.argv[3:]: v = v[k]
+print(v)' "$md/db" "$@"
+}
+fake_set() { PATH="$md/bin:$SAFE_PATH" FAKE_DEFAULTS_DB="$md/db" defaults write "$@"; rm -f "$md/db/.writes"; }
+# 新しいマシンと同じく、ショートカットは既定のまま（どれも入）から始める
+fake_set com.apple.symbolichotkeys AppleSymbolicHotKeys -dict-add 27 '<dict><key>enabled</key><true/></dict>'
+fake_set com.apple.symbolichotkeys AppleSymbolicHotKeys -dict-add 64 '<dict><key>enabled</key><true/></dict>'
+macos_defaults() { HOME="$md/home" PATH="$md/bin:$SAFE_PATH" FAKE_DEFAULTS_DB="$md/db" /bin/bash "$ROOT/macos/defaults.sh" "$@"; }
+
+# --check は何も変えずに、違っている設定を並べて 1 で終わる
+if macos_defaults --check > "$md/check.log" 2>&1; then die "設定が違うのに --check が 0 で終わった"; fi
+grep -q "differs com.apple.dock orientation" "$md/check.log" || { cat "$md/check.log"; die "--check が違いを並べていない"; }
+[ ! -e "$md/db/.writes" ] || die "--check が設定を書いた"
+[ ! -e "$md/home/Pictures" ] || die "--check がディレクトリを作った"
+
+# 流すと入り、変えたアプリだけを起動し直す
+macos_defaults > "$md/apply.log" 2>&1 || { cat "$md/apply.log"; die "macos/defaults.sh が失敗した"; }
+[ "$(fake_value com.apple.dock orientation)" = "left" ] || die "Dock の位置が入っていない"
+[ "$(fake_value NSGlobalDomain KeyRepeat)" = "2" ] || die "キーリピートが入っていない"
+[ "$(fake_value com.apple.dock autohide)" = "True" ] || die "真偽値が入っていない"
+[ "$(fake_value NSGlobalDomain AppleLanguages)" = "['en-JP', 'ja-JP']" ] || die "配列が入っていない"
+[ "$(fake_value currentHost:com.apple.Spotlight MenuItemHidden)" = "True" ] || die "-currentHost の設定が入っていない"
+# Spotlight を呼ぶキー（64）を切る。ほかのキーの割り当ては残す
+[ "$(fake_value com.apple.symbolichotkeys AppleSymbolicHotKeys 64 enabled)" = "False" ] || die "Spotlight のショートカットを切っていない"
+[ "$(fake_value com.apple.symbolichotkeys AppleSymbolicHotKeys 27 enabled)" = "True" ] || die "関係のないショートカットを変えた"
+[ -d "$md/home/Pictures/Screenshots" ] || die "スクリーンショットの保存先を作っていない"
+grep -qx "Dock" "$md/killall.log" || die "Dock を起動し直していない"
+grep -q "ログインし直す" "$md/apply.log" || die "ログインし直しが要ることを伝えていない"
+macos_defaults --check > /dev/null 2>&1 || die "入れた直後の --check が 0 で終わらない"
+
+# 2 回目は何も書かず、何も起動し直さない
+rm "$md/db/.writes" "$md/killall.log"
+macos_defaults > "$md/again.log" 2>&1 || die "2 回目の実行が失敗した"
+[ ! -e "$md/db/.writes" ] || { cat "$md/db/.writes"; die "2 回目の実行で設定を書いた"; }
+[ ! -e "$md/killall.log" ] || die "2 回目の実行でアプリを起動し直した"
+
+# 1 つだけ違うときは、それだけを直し、関係するアプリだけを起動し直す
+fake_set com.apple.dock orientation -string bottom
+macos_defaults > /dev/null 2>&1 || die "直す実行が失敗した"
+[ "$(cat "$md/db/.writes")" = "com.apple.dock orientation" ] || die "違っていない設定まで書いた"
+[ "$(cat "$md/killall.log")" = "Dock" ] || die "関係のないアプリを起動し直した"
+
+# 標準入力からでも流せる（リポジトリを持たないユーザーに SSH 越しで入れる）
+fake_set com.apple.dock orientation -string bottom
+HOME="$md/home" PATH="$md/bin:$SAFE_PATH" FAKE_DEFAULTS_DB="$md/db" /bin/bash -s < macos/defaults.sh > /dev/null 2>&1 || die "標準入力からの実行が失敗した"
+[ "$(fake_value com.apple.dock orientation)" = "left" ] || die "標準入力からの実行で設定が入らない"
+HOME="$md/home" PATH="$md/bin:$SAFE_PATH" FAKE_DEFAULTS_DB="$md/db" /bin/bash -s -- --help < macos/defaults.sh | grep -q -- "--check" || die "標準入力からの --help が壊れている"
+if macos_defaults --nope > /dev/null 2>&1; then die "知らない引数で 0 で終わった"; fi
 echo "ok"
 
 echo "すべて通った"

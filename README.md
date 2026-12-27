@@ -54,11 +54,27 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 | `Brewfile`、`Brewfile.desktop` | Homebrew で入れるもの |
 | `nvim/` | Neovim の設定（kickstart.nvim が土台） |
 | `ghostty/`、`cmux/`、`karabiner/`、`vscode/` | 各アプリの設定 |
+| `macos/defaults.sh` | macOS の操作まわりの設定（下の「macOS の設定」） |
 | `agents/` | どのエージェントにも共通のもの。守らせる指示の原本（`AGENTS.md`）と、自作のスキル（`skills/`） |
 | `claude/` | Claude Code の設定（`settings.json`）、ステータスライン、フック（`hooks/`） |
 | `codex/` | Codex のフック（`hooks.json`） |
 | `scripts/test.sh` | 一時ディレクトリを HOME にして `install.sh` を検査する |
 | `AGENTS.md`、`CLAUDE.md` | このリポジトリを編集するエージェントへの注意 |
+
+## macOS の設定
+
+キーボード、トラックパッド、Dock、Finder、メニューバー、ショートカットは `macos/defaults.sh` でそろえる。`install.sh` からは呼ばない（画面で変えた値も、書いてある値へ戻すため）。新しい Mac では、`install.sh` のあとに 1 回流す。
+
+```bash
+./macos/defaults.sh          # 入れる
+./macos/defaults.sh --check  # 何も変えずに、違っている設定を並べる（あれば終了コード 1）
+```
+
+- 入れる値は、スクリプトに 1 行ずつ書いてある。画面で変えた設定を残したいときは、スクリプトの値も直す
+- Dock、Finder、メニューバーはその場で変わる。言語、キーボード、トラックパッド、ショートカットは、ログインし直すと効く
+- リポジトリを持たないユーザーには、`ssh <ユーザー>@<マシン> bash -s < macos/defaults.sh` で流せる
+- Spotlight と入力ソースの切り替えのショートカットを切る。代わりに Raycast（Control+Space）と Karabiner-Elements（Command 単体で英数とかな）を使うので、どちらも入っていないマシンでは、入れてから流す
+- 入らないもの: Raycast の設定（Raycast の Export と Import で移す）、修飾キーの入れ替え、ジェスチャの個別の設定（既定のまま使っている）
 
 ## エージェントへの指示
 
