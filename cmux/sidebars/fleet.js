@@ -513,10 +513,23 @@ function dockerSection(docker) {
   ]).frame({ maxWidth: "infinity" });
 }
 
+// マシンの区画の見出し。アイコン、名前、線、右端の要素。グループの見出しと同じ調子にする
+function machineHeading(icon, name, color, trailing = []) {
+  return HStack({ spacing: 5 }, [
+    Image(icon).font(8).color(color),
+    Text(name).font(9).monospaced().weight("bold").lineLimit(1).truncation("tail").color(color),
+    Rectangle({ height: 1 }).fill(GHOST).frame({ maxWidth: "infinity" }),
+    ...trailing,
+  ]);
+}
+
 function sysPanel() {
   const net = () => sysData()?.net ?? null;
   const github = () => sysData()?.github;
   return VStack({ spacing: 4, alignment: "leading" }, [
+    // 別のマシンの区画が下に並ぶときだけ、このマシンにも見出しを付けて見分ける
+    ForEach({ items: () => (sysData()?.remote && sysData()?.name ? ["name"] : []), key: (k) => k }, () =>
+      machineHeading("laptopcomputer", () => String(sysData()?.name ?? ""), SUBTEXT)),
     HStack({ spacing: 10 }, [
       // + は給電中
       meter("BAT", (d) => (d.bat ? { pct: d.bat.pct, suffix: d.bat.ac ? "+" : "" } : null), chargeColor),
@@ -543,12 +556,7 @@ function remotePanel(remote) {
   const far = (key) => (d) => (d.remote?.up ? d.remote[key] ?? null : null);
   const net = () => (up() ? remote().net ?? null : null);
   return VStack({ spacing: 4, alignment: "leading" }, [
-    // 見出し。グループの見出しと同じ調子にする
-    HStack({ spacing: 5 }, [
-      Image("server.rack").font(8).color(() => (up() ? REMOTE_COLOR : LOAD_HIGH)),
-      Text(() => String(remote()?.name ?? "")).font(9).monospaced().weight("bold").lineLimit(1).truncation("tail")
-        .color(() => (up() ? REMOTE_COLOR : FAINT)),
-      Rectangle({ height: 1 }).fill(GHOST).frame({ maxWidth: "infinity" }),
+    machineHeading("server.rack", () => String(remote()?.name ?? ""), () => (up() ? REMOTE_COLOR : LOAD_HIGH), [
       // 動いているエージェントの数 / 全部の数と、コンテナの数。つながらないときは、それだけを伝える
       ForEach({ items: () => (up() ? [] : ["down"]), key: (k) => k }, () => sysValue("OFFLINE", LOAD_HIGH)),
       ForEach({ items: () => (up() && remote().agents ? ["run"] : []), key: (k) => k }, () => HStack({ spacing: 4 }, [
@@ -560,12 +568,13 @@ function remotePanel(remote) {
         sysValue(() => String(remote()?.docker?.n ?? 0), () => (remote()?.docker?.n ? DOCKER_BLUE : FAINT)),
       ])),
     ]).paddingTop(6),
-    HStack({ spacing: 10 }, [
-      meter("CPU", far("cpu"), loadColor),
-      meter("MEM", far("mem"), loadColor),
-    ]),
+    // 並びは手元の計器とそろえる。バッテリーの場所にディスク
     HStack({ spacing: 10 }, [
       meter("DSK", far("disk"), loadColor),
+      meter("CPU", far("cpu"), loadColor),
+    ]),
+    HStack({ spacing: 10 }, [
+      meter("MEM", far("mem"), loadColor),
       HStack({ spacing: 4 }, [
         sysLabel("NET"),
         Spacer({ minLength: 0 }),
