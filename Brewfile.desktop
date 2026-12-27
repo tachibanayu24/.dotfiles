@@ -18,6 +18,7 @@ cask "chatgpt"
 cask "claude"
 cask "raycast"
 cask "karabiner-elements"
+cask "google-japanese-ime"  # 日本語入力
 cask "the-unarchiver"
 cask "itsycal"
 cask "zoom"
