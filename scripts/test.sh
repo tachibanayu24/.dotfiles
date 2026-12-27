@@ -262,6 +262,116 @@ local.unlink()
 assert "agents" not in collect("absent"), "未導入でも一覧を載せている"
 PY
 
+echo "== ファイルを本人の画面で開く =="
+cat > "$STUB/cmux" <<'CMUX'
+#!/bin/sh
+if [ "$1 $2" = "workspace list" ]; then
+    echo '{"workspaces":[{"ref":"workspace:1","current_directory":"/far/app"},{"ref":"workspace:2","current_directory":"/far/app","remote":{"destination":"box"}},{"ref":"workspace:3","current_directory":"/far/app/pkg","remote":{"destination":"box"}},{"ref":"workspace:4","current_directory":"/far/app","remote":{"destination":"other"}}]}'
+    exit 0
+fi
+printf '%s\n' "$@" >> "$SHOW_LOG"
+CMUX
+cat > "$STUB/ssh" <<'SSH'
+#!/bin/sh
+printf '%s\n' "$@" > "$SHOW_LOG.ssh"
+cat "$SHOW_FEED"
+SSH
+cat > "$STUB/open" <<'OPEN'
+#!/bin/sh
+printf '%s\n' "$@" > "$SHOW_LOG"
+OPEN
+chmod +x "$STUB/cmux" "$STUB/ssh" "$STUB/open"
+mkdir -p "$TMP/show dir"
+printf 'abcdef' > "$TMP/show dir/my file.txt"
+HOME="$TMP/showhome" PATH="$STUB:$SAFE_PATH" SHOW_LOG="$TMP/show.log" SHOW_FEED="$TMP/show.feed" SHOW_DIR="$TMP/show dir" /usr/bin/python3 - <<'PY'
+import json
+import os
+import runpy
+import subprocess
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+show = runpy.run_path("remote/show")
+folder = os.environ["SHOW_DIR"]
+log = Path(os.environ["SHOW_LOG"])
+
+server, port = show["serve"](folder, "secret")
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+def get(url, span=None):
+    request = urllib.request.Request(url, headers={"Range": span} if span else {})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as r:
+            return r.status, r.read(), r.headers.get("Content-Range")
+    except urllib.error.HTTPError as e:
+        return e.code, b"", None
+
+url = show["url_for"](port, "secret", "my file.txt")
+assert url.endswith("/secret/my%20file.txt"), url
+assert get(url)[:2] == (200, b"abcdef"), "ファイルを返さない"
+assert get(url, "bytes=1-3") == (206, b"bcd", "bytes 1-3/6"), f"部分取得に応えない: {get(url, 'bytes=1-3')}"
+assert get(url, "bytes=4-") == (206, b"ef", "bytes 4-5/6")
+assert get(url, "bytes=-2") == (206, b"ef", "bytes 4-5/6")
+assert get(url, "bytes=9-")[0] == 416
+assert get(url.replace("secret", "guess"))[0] == 404, "合言葉が違っても返した"
+assert get(f"http://localhost:{port}/my%20file.txt")[0] == 404, "合言葉が無くても返した"
+assert get(show["url_for"](port, "secret"))[0] == 200, "ディレクトリの一覧を返さない"
+server.shutdown()
+
+# だれも読まなければ終わる
+server, port = show["serve"](folder, "secret", idle=0.2)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+import time
+time.sleep(1.5)
+try:
+    urllib.request.urlopen(show["url_for"](port, "secret"), timeout=1)
+    raise SystemExit("読まれていないサーバーが残っている")
+except OSError:
+    pass
+
+# 手元では open に渡す
+env = {k: v for k, v in os.environ.items() if k != "SSH_CONNECTION"}
+target = os.path.join(folder, "my file.txt")
+assert subprocess.run(["remote/show", target], env=env).returncode == 0
+assert log.read_text().strip() == target, "手元で open に渡さない"
+assert subprocess.run(["remote/show", "/nonexistent/x"], env=env, capture_output=True).returncode == 1
+
+# 別のマシンでは、ファイルを HTTP で出し、開いてほしい URL を書く
+log.unlink()
+far = dict(env, SSH_CONNECTION="1 2 3 4")
+done = subprocess.run([os.path.abspath("remote/show"), target], env=far, capture_output=True, text=True, cwd=folder)
+assert done.returncode == 0, done.stderr
+assert not log.exists(), "別のマシンで open を呼んだ"
+requests = Path(os.environ["HOME"]) / show["REQUESTS"]
+request = json.loads(requests.read_text().strip())
+assert request["cwd"] == os.path.realpath(folder), request
+assert request["url"].startswith("http://localhost:") and request["url"].endswith("/my%20file.txt"), request
+assert get(request["url"], "bytes=1-3")[1] == b"bcd", "書いた URL からファイルを読めない"
+Path(folder, "secret.env").write_text("KEY=1")
+base = request["url"].rsplit("/", 1)[0]
+assert get(base + "/secret.env")[0] == 404, "見せたファイルの隣のファイルを返した"
+assert get(base + "/")[0] == 404, "ファイルを見せただけで、ディレクトリの一覧を返した"
+
+# 手元の常駐は、接続先が書いた URL を、その接続先のワークスペースのブラウザで開く
+pick = show["workspace_for"]
+spaces = json.loads(subprocess.run(["cmux", "workspace", "list", "--json"], capture_output=True, text=True).stdout)["workspaces"]
+assert pick(spaces, "box", "/far/app/pkg/src") == "workspace:3", "いちばん近い場所のワークスペースを選ばない"
+assert pick(spaces, "box", "/far/app") == "workspace:2"
+assert pick(spaces, "box", "/elsewhere") in ("workspace:2", "workspace:3"), "場所が合わなくても、接続先のワークスペースで開く"
+assert pick(spaces, "nobody", "/far/app") is None, "つないでいない接続先のものを、ほかのワークスペースで開いた"
+Path(os.environ["SHOW_FEED"]).write_text(
+    json.dumps({"url": "http://localhost:5000/tok-en_1/a%20b.png", "cwd": "/far/app/pkg"}) + "\n"
+    + "not json\n"
+    + json.dumps({"url": "https://example.com/", "cwd": "/far/app"}) + "\n")
+show["listen"]("box", once=True)
+assert log.read_text().split("\n")[:-1] == ["browser", "open", "http://localhost:5000/tok-en_1/a%20b.png", "--workspace", "workspace:3"], log.read_text()
+ssh = Path(str(log) + ".ssh").read_text()
+assert "box" in ssh and "tail -n 0 -F .cache/show/requests" in ssh, ssh
+print("ok")
+PY
+
 echo "== 別のマシンへ、フォルダを写し続ける =="
 cat > "$STUB/rsync" <<'RSYNC'
 #!/bin/sh
@@ -478,6 +588,7 @@ for mode in desktop headless; do
     assert_link "$home/.codex/hooks.json" "$ROOT/codex/hooks.json"
     assert_link "$home/.claude/skills/local-cleanup" "$ROOT/agents/skills/local-cleanup"
     assert_link "$home/.agents/skills/local-cleanup" "$ROOT/agents/skills/local-cleanup"
+    assert_link "$home/.local/bin/show" "$ROOT/remote/show"
     [ "$(cat "$home/.codex/config.toml")" = 'project_doc_fallback_filenames = ["CLAUDE.md"]' ] || die "Codex の設定が入っていない: $mode"
     grep -rqx "previous zshrc" "$home/.dotfiles-backup" || die "既存の .zshrc が退避されていない: $mode"
     grep -rqx "previous claude" "$home/.dotfiles-backup" || die "既存の CLAUDE.md が退避されていない: $mode"

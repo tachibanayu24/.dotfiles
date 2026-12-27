@@ -352,6 +352,10 @@ link "$DOTPATH/agents/AGENTS.md" "$HOME/.codex/AGENTS.md"
 link "$DOTPATH/agents/AGENTS.md" "$HOME/.gemini/GEMINI.md"
 
 echo ""
+echo "=== エージェントが使うコマンド ==="
+# ファイルを本人の画面で開く。別のマシンで動いているときは、本人の cmux に出す
+link "$DOTPATH/remote/show" "$HOME/.local/bin/show"
+
 echo "=== Claude Code の設定 ==="
 link "$DOTPATH/claude/settings.json" "$HOME/.claude/settings.json"
 link "$DOTPATH/claude/statusline.sh" "$HOME/.claude/statusline.sh"
