@@ -97,6 +97,12 @@ assert.equal(remoteOf(far).target, "box");
 assert.equal(remoteOf({ id }), null);
 assert.equal(remoteOf({ id, remote: { target: null } }), null);
 assert.equal(branchOf(far), "feat/x");
+// 別のマシンのワークスペースは、選んでいなくても縁をネオンの青にして目立たせる。切れているときは赤
+const { rowBorder, REMOTE_NEON } = vm.runInContext("({rowBorder, REMOTE_NEON})", ctx);
+assert.equal(rowBorder(far, false), REMOTE_NEON);
+assert.equal(rowBorder(far, true), REMOTE_NEON);
+assert.equal(rowBorder({ id, remote: { target: "box", connected: false } }, false), LOAD_HIGH);
+assert.equal(rowBorder({ id }, false), null);
 assert.equal(dirtyOf(far), true);
 assert.equal(offTrunk(far), true);
 // 手元のワークスペースには、接続先の値を使わない。cmux が渡す値があれば、そちらを使う
