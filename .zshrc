@@ -430,17 +430,49 @@ _remote_dev_host() {
 # ワークスペースを閉じても、このマシンを閉じても、接続先のプロセスは残る
 rdev() {
   _remote_dev_host || return 1
-  local dir=${${1:-$PWD}:A} home=${HOME:A} rel
-  if [[ $dir == $home ]]; then
-    rel=""
-  elif [[ $dir == $home/* ]]; then
-    rel=${dir#$home/}
+  local dir=${${1:-$PWD}:A} there
+  there=$(_remote_place $dir) || return 1
+  # 初期コマンドは端末のプロセスそのものになり、終わると端末ごと閉じる。最後にログインシェルへ入れ替える
+  command cmux ssh "$REMOTE_DEV_HOST" --name "${dir:t}" --command "cd $there && exec zsh -li"
+}
+
+# rcc [claude の引数]: 接続先の、今いるのと同じ場所をワークスペースで開き、そこで Claude Code を起こす。
+# rcc --continue は直近のセッションの続き、rcc --resume は選んで再開、引数なしは新しいセッション
+rcc() {
+  _remote_dev_host || return 1
+  local dir=${PWD:A} there opened
+  there=$(_remote_place $dir) || return 1
+  opened=$(command cmux ssh "$REMOTE_DEV_HOST" --name "${dir:t}" --command "cd $there && exec zsh -li" < /dev/null 2> /dev/null) \
+    && [[ "$opened" =~ 'workspace:[0-9]+' ]] || { print -u2 "開けなかった: ${dir:t}"; return 1 }
+  _remote_type $MATCH "claude${@:+ ${(j: :)${(q)@}}}" || { print -u2 "シェルが出てこない: ${dir:t}"; return 1 }
+}
+
+# 手元の場所 $1 を、接続先での書き方（~/…）にする。ホームの下でなければ失敗する
+_remote_place() {
+  local home=${HOME:A}
+  if [[ $1 == $home ]]; then
+    print -r -- "~/"
+  elif [[ $1 == $home/* ]]; then
+    print -r -- "~/${(q)1#$home/}"
   else
-    print -u2 "ホームの下ではない: $dir"
+    print -u2 "ホームの下ではない: $1"
     return 1
   fi
-  # 初期コマンドは端末のプロセスそのものになり、終わると端末ごと閉じる。最後にログインシェルへ入れ替える
-  command cmux ssh "$REMOTE_DEV_HOST" --name "${dir:t}" --command "cd ~/${(q)rel} && exec zsh -li"
+}
+
+# ワークスペース $1 のシェルに、コマンド $2 を打ち込む。
+# 初期コマンドとして起こした claude は、終了すると端末ごと止められ、ワークスペースが閉じる（後ろにシェルを続けても残らない）。
+# シェルから起こしたものは、終了してもシェルに戻る
+_remote_type() {
+  local i
+  # プロンプトが出る前に打ち込むと、つなぐ途中の処理に食われる
+  for i in {1..${REMOTE_READY_SECONDS:-20}}; do
+    [[ -n "${$(command cmux read-screen --workspace $1 < /dev/null 2> /dev/null)//[[:space:]]/}" ]] && break
+    (( i == ${REMOTE_READY_SECONDS:-20} )) && return 1
+    sleep 1
+  done
+  command cmux send --workspace $1 "$2" < /dev/null > /dev/null 2>&1 || return 1
+  command cmux send-key --workspace $1 enter < /dev/null > /dev/null 2>&1
 }
 
 # rrestore [-n]: 接続先が再起動したあとに、そのとき動いていた Claude Code のセッションを、まとめて開き直す。
@@ -467,23 +499,13 @@ rrestore() {
   (( count )) || print "開き直すセッションは無い"
 }
 
-# 接続先の場所 $1 をワークスペースで開き、そのシェルに claude --resume $2 を打ち込む。
-# 初期コマンドとして起こした claude は、終了すると端末ごと止められ、ワークスペースが閉じる（後ろにシェルを続けても残らない）。
-# シェルから起こしたものは、終了してもシェルに戻る
+# 接続先の場所 $1 をワークスペースで開き、そのシェルに claude --resume $2 を打ち込む
 _remote_resume() {
-  local opened ws i
+  local opened
   opened=$(command cmux ssh "$REMOTE_DEV_HOST" --name "${1:t}" --no-focus \
     --command "cd ${(q)1} && exec zsh -li" < /dev/null 2> /dev/null) || return 1
   [[ "$opened" =~ 'workspace:[0-9]+' ]] || return 1
-  ws=$MATCH
-  # プロンプトが出る前に打ち込むと、つなぐ途中の処理に食われる
-  for i in {1..${REMOTE_READY_SECONDS:-20}}; do
-    [[ -n "${$(command cmux read-screen --workspace $ws < /dev/null 2> /dev/null)//[[:space:]]/}" ]] && break
-    (( i == ${REMOTE_READY_SECONDS:-20} )) && return 1
-    sleep 1
-  done
-  command cmux send --workspace $ws "claude --resume $2" < /dev/null > /dev/null 2>&1 || return 1
-  command cmux send-key --workspace $ws enter < /dev/null > /dev/null 2>&1 || return 1
+  _remote_type $MATCH "claude --resume $2" || return 1
   print -r -- "$opened"
 }
 

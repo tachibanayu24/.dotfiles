@@ -54,6 +54,38 @@ check "空白のある場所" "$(args cmux | tail -1)" 'cd ~/Workspace/me/my\ ap
 rdev /usr/bin 2> /dev/null && { print "FAIL: ホームの外で rdev が成功した"; fail=1 }
 check "ホームの外では cmux を呼ばない" "$(args cmux)" ""
 
+# rcc は、同じ場所を開いて、シェルから Claude Code を起こす
+rm -f $tmp/cmux.all
+cd "$HOME/Workspace/me/my app"
+rcc --resume
+check "rcc --resume" "$(cat $tmp/cmux.all)" "ssh
+box
+--name
+my app
+--command
+cd ~/Workspace/me/my\ app && exec zsh -li
+read-screen
+--workspace
+workspace:7
+send
+--workspace
+workspace:7
+claude --resume
+send-key
+--workspace
+workspace:7
+enter"
+rm -f $tmp/cmux.all; rcc --continue; check "rcc --continue" "$(grep -x 'claude.*' $tmp/cmux.all)" "claude --continue"
+rm -f $tmp/cmux.all; rcc; check "rcc だけなら新しいセッション" "$(grep -x 'claude.*' $tmp/cmux.all)" "claude"
+rm -f $tmp/cmux.all; rcc --resume "a b; rm x"; check "引数は 1 つずつ渡る" "$(grep -x 'claude.*' $tmp/cmux.all)" "claude --resume a\ b\;\ rm\ x"
+rm -f $tmp/cmux.all; touch $tmp/blank
+REMOTE_READY_SECONDS=1 rcc 2> /dev/null && { print "FAIL: シェルが出てこないのに rcc が成功した"; fail=1 }
+grep -qx send $tmp/cmux.all && { print "FAIL: プロンプトが出ていないのに打ち込んだ"; fail=1 }
+rm -f $tmp/blank $tmp/cmux.all $tmp/cmux.args
+cd /usr/bin; rcc 2> /dev/null && { print "FAIL: ホームの外で rcc が成功した"; fail=1 }
+check "ホームの外では cmux を呼ばない" "$(args cmux)" ""
+cd $HOME/Workspace/me
+
 rscreen
 check "画面共有は、SSH の設定からユーザーとホストを引く" "$(args open)" "vnc://u-box@box.example"
 REMOTE_SCREEN_HOST=box-admin
