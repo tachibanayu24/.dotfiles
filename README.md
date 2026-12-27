@@ -54,6 +54,7 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 | `Brewfile`、`Brewfile.desktop` | Homebrew で入れるもの |
 | `nvim/` | Neovim の設定（kickstart.nvim が土台） |
 | `ghostty/`、`cmux/`、`karabiner/`、`vscode/` | 各アプリの設定 |
+| `cmux/sync-hooks.py` | cmux がエージェントに入れるフックを、`claude/` と `codex/` の設定に取り込む（下の「cmux の SSH の先で、状態と通知を出す」） |
 | `macos/defaults.sh` | macOS の操作まわりの設定（下の「macOS の設定」） |
 | `agents/` | どのエージェントにも共通のもの。守らせる指示の原本（`AGENTS.md`）と、自作のスキル（`skills/`） |
 | `claude/` | Claude Code の設定（`settings.json`）、ステータスライン、フック（`hooks/`） |
@@ -105,6 +106,14 @@ Claude Code は、`/config` やモデルの切り替え、プラグインの有�
 ## Codex の設定
 
 `codex/hooks.json` を `~/.codex/hooks.json` からリンクする。Claude Code と同じ cc-notifier のスクリプトを、`codex` を付けて呼ぶ。Codex は信頼していないフックを動かさないので、cmux の外で使うマシンでは、Codex の中で `/hooks` を開いて 1 回信頼する（cmux は、中で起動した Codex のフックを確認なしで動かす）。
+
+## cmux の SSH の先で、状態と通知を出す
+
+`cmux ssh <接続先>` でつないだ先のセッションは、エージェントのフックから状態（実行中、確認待ち、待機）と通知を cmux に届ける。cmux は接続のたびにそのフックを入れようとするが、設定がシンボリックリンクだと「リンクは置き換えない」と拒否して、何も出なくなる。このリポジトリは設定をリンクで配るので、cmux のフックを `claude/settings.json` と `codex/hooks.json` に取り込んである（コマンドの末尾に `#cmux-tui-journal-hook` が付いているもの）。
+
+- cmux の端末の中で起動したエージェントでだけ働き、それ以外では何もしない
+- cmux を更新したら `cmux/sync-hooks.py --check` を流し、差分があれば `cmux/sync-hooks.py` で取り込み直す（空のホームに cmux のフックを入れさせて、cmux の分だけを入れ替える）
+- Codex はフックが変わると信頼し直しを求める。取り込んだあとは、cmux の外で Codex を使うマシンで `/hooks` を開く
 
 `~/.codex/config.toml` はリンクしない。Codex 自身が書き換え、このマシンだけのパスや接続先も入るため。`install.sh` が、無ければ次の 1 行だけを足す。`AGENTS.md` の無いリポジトリで、代わりに `CLAUDE.md` を読ませるためのもの。
 

@@ -9,6 +9,15 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'codex' 'SessionStart' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -18,6 +27,15 @@
             "type": "command",
             "command": "[ ! -e ~/.claude/hooks/cc-notifier-hook.mjs ] || node ~/.claude/hooks/cc-notifier-hook.mjs codex",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'codex' 'UserPromptSubmit' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
+            "timeout": 5,
+            "type": "command"
           }
         ]
       }
@@ -31,6 +49,15 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'codex' 'PermissionRequest' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -42,6 +69,15 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'codex' 'PostToolUse' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
       }
     ],
     "Stop": [
@@ -51,6 +87,15 @@
             "type": "command",
             "command": "[ ! -e ~/.claude/hooks/cc-notifier-hook.mjs ] || node ~/.claude/hooks/cc-notifier-hook.mjs codex",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'codex' 'Stop' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
+            "timeout": 5,
+            "type": "command"
           }
         ]
       }
@@ -73,6 +118,70 @@
             "type": "command",
             "command": "[ ! -e ~/.claude/hooks/cc-notifier-hook.mjs ] || node ~/.claude/hooks/cc-notifier-hook.mjs codex",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'codex' 'SessionEnd' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
+            "timeout": 3,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'codex' 'PostCompact' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'codex' 'PreCompact' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'codex' 'PreToolUse' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'codex' 'SubagentStart' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'codex' 'SubagentStop' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
+            "timeout": 5,
+            "type": "command"
           }
         ]
       }

@@ -649,4 +649,64 @@ HOME="$md/home" PATH="$md/bin:$SAFE_PATH" FAKE_DEFAULTS_DB="$md/db" /bin/bash -s
 if macos_defaults --nope > /dev/null 2>&1; then die "知らない引数で 0 で終わった"; fi
 echo "ok"
 
+echo "== cmux のフックの取り込み =="
+# cmux ssh の先で状態と通知を出すフックは、設定がリンクだと cmux が自分では入れない。cmux/sync-hooks.py が取り込む
+ch="$TMP/cmux-hooks"
+mkdir -p "$ch/repo/claude" "$ch/repo/codex" "$ch/bin"
+cat > "$ch/bin/cmux-tui" <<'STUB'
+#!/usr/bin/env python3
+# 偽物: 本物と同じく、HOME の下の設定にフックを書く。FAKE_EVENTS で書くイベントを変える
+import json, os, sys
+assert sys.argv[1:] == ["agent", "hook", "install", "claude", "codex"], sys.argv
+home = os.environ["HOME"]
+def entry(agent, event):
+    return {"hooks": [{"command": "\"${CMUX_TUI_HOOK:-:}\" '%s' '%s';#cmux-tui-journal-hook" % (agent, event), "timeout": 5, "type": "command"}]}
+events = os.environ.get("FAKE_EVENTS", "Stop,Setup").split(",")
+for agent, path in (("claude", ".claude/settings.json"), ("codex", ".codex/hooks.json")):
+    os.makedirs(os.path.dirname(os.path.join(home, path)), exist_ok=True)
+    with open(os.path.join(home, path), "w") as f:
+        json.dump({"hooks": {e: [entry(agent, e)] for e in events}}, f)
+STUB
+chmod +x "$ch/bin/cmux-tui"
+cat > "$ch/repo/claude/settings.json" <<'JSON'
+{
+  "model": "x",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "mine"
+          }
+        ]
+      }
+    ]
+  }
+}
+JSON
+printf '{\n  "hooks": {}\n}\n' > "$ch/repo/codex/hooks.json"
+sync_hooks() { HOME="$ch/home" PATH="$SAFE_PATH" python3 cmux/sync-hooks.py --repo "$ch/repo" --cmux-tui "$ch/bin/cmux-tui" "$@"; }
+hook_commands() { python3 -c 'import json,sys; h=json.load(open(sys.argv[1]))["hooks"]; print(" ".join("%s:%s" % (e, "|".join(x["command"].split(";")[0] for g in h[e] for x in g["hooks"])) for e in sorted(h)))' "$1"; }
+mkdir -p "$ch/home"
+if sync_hooks --check > /dev/null 2>&1; then die "取り込んでいないのに --check が 0 で終わった"; fi
+cp "$ch/repo/claude/settings.json" "$ch/before.json"
+sync_hooks --check > /dev/null 2>&1 || true
+cmp -s "$ch/repo/claude/settings.json" "$ch/before.json" || die "--check が設定を書き換えた"
+sync_hooks > /dev/null || die "取り込みが失敗した"
+[ "$(hook_commands "$ch/repo/claude/settings.json")" = "Setup:\"\${CMUX_TUI_HOOK:-:}\" 'claude' 'Setup' Stop:mine|\"\${CMUX_TUI_HOOK:-:}\" 'claude' 'Stop'" ] || die "Claude Code のフックが期待と違う: $(hook_commands "$ch/repo/claude/settings.json")"
+[ "$(hook_commands "$ch/repo/codex/hooks.json")" = "Setup:\"\${CMUX_TUI_HOOK:-:}\" 'codex' 'Setup' Stop:\"\${CMUX_TUI_HOOK:-:}\" 'codex' 'Stop'" ] || die "Codex のフックが期待と違う"
+grep -q '"model": "x"' "$ch/repo/claude/settings.json" || die "フック以外の設定が消えた"
+sync_hooks --check > /dev/null || die "取り込んだ直後に --check が差分を報告した"
+cp "$ch/repo/claude/settings.json" "$ch/after.json"
+sync_hooks > /dev/null
+cmp -s "$ch/repo/claude/settings.json" "$ch/after.json" || die "2 回目の取り込みで設定が変わった"
+# cmux の更新でイベントが減ったら、古いフックは消える。自分のフックは残る
+FAKE_EVENTS=Setup sync_hooks > /dev/null
+[ "$(hook_commands "$ch/repo/claude/settings.json")" = "Setup:\"\${CMUX_TUI_HOOK:-:}\" 'claude' 'Setup' Stop:mine" ] || die "古い cmux のフックが残ったか、自分のフックが消えた: $(hook_commands "$ch/repo/claude/settings.json")"
+[ "$(hook_commands "$ch/repo/codex/hooks.json")" = "Setup:\"\${CMUX_TUI_HOOK:-:}\" 'codex' 'Setup'" ] || die "空になったイベントが残った"
+[ ! -e "$ch/home/.claude" ] && [ ! -e "$ch/home/.codex" ] && [ ! -e "$ch/home/.local" ] || die "取り込みが HOME の設定に触った"
+if HOME="$ch/home" PATH="$SAFE_PATH" python3 cmux/sync-hooks.py --repo "$ch/repo" --cmux-tui "$ch/nope" > /dev/null 2>&1; then die "cmux-tui が無いのに 0 で終わった"; fi
+echo "ok"
+
 echo "すべて通った"
