@@ -35,7 +35,7 @@ rdev
 check "今いる場所を、接続先の同じ場所で開く" "$(args cmux)" "ssh
 box
 --name
-me
+me @box
 --command
 cd ~/Workspace/me && exec zsh -li"
 

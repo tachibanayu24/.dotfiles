@@ -446,7 +446,8 @@ rdev() {
     return 1
   fi
   # 初期コマンドは端末のプロセスそのものになり、終わると端末ごと閉じる。最後にログインシェルへ入れ替える
-  command cmux ssh "$REMOTE_DEV_HOST" --name "${dir:t}" --command "cd ~/${(q)rel} && exec zsh -li"
+  # cmux ssh のワークスペースにはブランチ名が出ないので、どのマシンで動いているかを名前に入れる
+  command cmux ssh "$REMOTE_DEV_HOST" --name "${dir:t} @$REMOTE_DEV_HOST" --command "cd ~/${(q)rel} && exec zsh -li"
 }
 
 # rscreen [Host]: 接続先の画面共有を開く。既定は REMOTE_SCREEN_HOST（画面にログインするユーザーが違うとき）、無ければ REMOTE_DEV_HOST
