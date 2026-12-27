@@ -50,7 +50,7 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 |---|---|
 | `install.sh` | セットアップの入口 |
 | `.zshrc`、`.zimrc`、`.tachibanayu24.zsh-theme` | zsh（ZIM Framework）の設定とプロンプト |
-| `.gitconfig` | Git の設定とエイリアス |
+| `.gitconfig` | Git の設定とエイリアス。そのマシンだけの設定は `~/.gitconfig.local` に書く（`gh auth login` が `~/.gitconfig` に足した認証ヘルパーは、そちらへ移す） |
 | `Brewfile`、`Brewfile.desktop` | Homebrew で入れるもの |
 | `nvim/` | Neovim の設定（kickstart.nvim が土台） |
 | `ghostty/`、`cmux/`、`karabiner/`、`vscode/` | 各アプリの設定 |
