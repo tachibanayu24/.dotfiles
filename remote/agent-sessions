@@ -65,7 +65,11 @@ def record(event):
     """いま動いているセッションを、この起動のファイルに書く。"""
     # 本人が終えたセッションだけを外す。マシンが止まるときにも SessionEnd は来る（reason は other）ので、
     # それで外すと、再起動のあとに開き直せなくなる（2026-12-28 の再起動で、2 つのうち 1 つが漏れた）
-    closed = event.get("hook_event_name") == "SessionEnd" and event.get("reason") in CLOSED_BY_USER
+    # 止まるときは、セッションが順に終わる。そこで書き直すと、先に終わったものまで消えるので、何も書かない
+    ending = event.get("hook_event_name") == "SessionEnd"
+    closed = ending and event.get("reason") in CLOSED_BY_USER
+    if ending and not closed:
+        return
     ended = event.get("session_id") if closed else None
     os.makedirs(STATE, exist_ok=True)
     target = os.path.join(STATE, f"{boot()}.json")

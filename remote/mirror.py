@@ -6,8 +6,9 @@
 
 - 接続先は REMOTE_DEV_HOST（~/.ssh/config の Host の名前）。無ければ何もしない
 - 一方向で、こちらのファイルは読むだけ。向こうで作られたファイルには触らない（向こうのエージェントが落としたものが残る）
-- こちらで消したファイルは、こちらから送ったものに限って向こうでも消す。送ったものは SENT に覚えておく
-- 同じ名前のファイルが両方にあれば、こちらのもので上書きする
+- こちらで消したファイルは、こちらから送ったままのものに限って向こうでも消す。送ったものは、大きさと時刻を
+  添えて SENT に覚えておく（向こうで同じ名前のまま作り直されたもの、書き換えられたものは消さない）
+- 同じ名前のファイルが両方にあれば、こちらのもので上書きする（向こうで届いたファイルを直接書き換えると失われる）
 - フォルダの直下が変わったらすぐ写し、奥の変更を拾うために FULL_SECONDS おきに全部を写す
 - 1 つだけ動く。もう動いていれば、すぐ終わる
 """
@@ -32,7 +33,8 @@ FULL_SECONDS = 300
 TIMEOUT = 3600  # 最初の 1 回は全部を送る
 LOCK = os.path.join(HOME, ".cache", "remote-mirror.lock")
 SENT = os.path.join(HOME, ".cache", "remote-mirror")  # フォルダごとの、送ったものの一覧
-SSH = ("ssh -o BatchMode=yes -o ConnectTimeout=5 -o ControlMaster=auto "
+# 使い回している接続が切れていたら（スリープ、回線の切り替え）、45 秒で気づいてつなぎ直す
+SSH = ("ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ControlMaster=auto "
        "-o ControlPath=~/.cache/remote-mirror-%C.sock -o ControlPersist=60")
 
 
@@ -46,53 +48,79 @@ def signature(path):
 
 
 def listing(path):
-    """フォルダの中のファイルとフォルダ。フォルダからの場所で返す。写さないものは入れない。"""
-    found = set()
+    """フォルダの中のファイルとフォルダ。フォルダからの場所から、[大きさ, 更新時刻（秒）] を引く表で返す。
+
+    フォルダは [None, None]。写さないものは入れない。
+    """
+    found = {}
     for base, folders, files in os.walk(path):
         for name in folders + files:
-            if not any(fnmatch.fnmatch(name, pattern) for pattern in EXCLUDES):
-                found.add(os.path.relpath(os.path.join(base, name), path))
+            if any(fnmatch.fnmatch(name, pattern) for pattern in EXCLUDES):
+                continue
+            full = os.path.join(base, name)
+            try:
+                info = os.lstat(full)
+            except OSError:
+                continue  # 数えているあいだに消えた
+            plain = name in files and not os.path.islink(full)
+            found[os.path.relpath(full, path)] = [info.st_size, int(info.st_mtime)] if plain else [None, None]
     return found
 
 
-def sent_file(folder):
-    return os.path.join(SENT, folder.replace("/", "-") + ".json")
+def sent_file(host, folder):
+    # 接続先ごとに分ける。接続先を替えたときに、そこへ送っていないものを消さない
+    return os.path.join(SENT, host.replace("/", "-"), folder.replace("/", "-") + ".json")
 
 
-def recall(folder):
-    """前に送ったものの一覧。覚えが無ければ空。"""
+def recall(host, folder):
+    """前に送ったものの表（listing と同じ形）。覚えが無ければ空。"""
     try:
-        with open(sent_file(folder)) as source:
-            return set(json.load(source))
-    except (OSError, ValueError, TypeError):
-        return set()
+        with open(sent_file(host, folder)) as source:
+            found = json.load(source)
+        return found if isinstance(found, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
-def remember(folder, names):
-    os.makedirs(SENT, exist_ok=True)
-    scratch = sent_file(folder) + ".new"
+def remember(host, folder, sent):
+    target = sent_file(host, folder)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    scratch = target + ".new"
     with open(scratch, "w") as out:
-        json.dump(sorted(names), out, ensure_ascii=False)
-    os.replace(scratch, sent_file(folder))
+        json.dump(sent, out, ensure_ascii=False, sort_keys=True)
+    os.replace(scratch, target)
 
 
-def remove_far(host, folder, names):
-    """向こうの folder から、names だけを消す。フォルダは、空になっていれば消す。通ったら True。"""
-    # 深いものを先に並べる。ファイルは消え、中身の残っているフォルダは消えずに残る
-    ordered = sorted(names, key=lambda name: (-name.count("/"), name))
-    script = ("import os,sys\n"
-              "os.chdir(os.path.join(os.path.expanduser('~'), sys.argv[1]))\n"
-              "for n in sys.stdin.buffer.read().split(b'\\0'):\n"
-              "    n = os.fsdecode(n)\n"
-              "    if not n or n.startswith('/') or '..' in n.split('/'):\n"
-              "        continue\n"
-              "    try:\n"
-              "        os.rmdir(n) if os.path.isdir(n) and not os.path.islink(n) else os.remove(n)\n"
-              "    except OSError:\n"
-              "        pass\n")
-    command = SSH.split() + [host, "/usr/bin/python3", "-c", shlex.quote(script), shlex.quote(folder)]
+# 向こうで流す。標準入力の [名前, 大きさ, 更新時刻] のうち、送ったときのままのファイルと、空のフォルダだけを消す。
+# フォルダの外（.. や絶対の場所、リンクをたどった先）には触らない
+REMOVER = """
+import json, os, sys
+root = os.path.realpath(os.path.join(os.path.expanduser('~'), sys.argv[1]))
+os.chdir(root)
+for name, size, mtime in json.load(sys.stdin):
+    if not name or name.startswith('/') or '..' in name.split('/'):
+        continue
+    if os.path.commonpath([root, os.path.realpath(os.path.dirname(os.path.join(root, name)))]) != root:
+        continue
     try:
-        return subprocess.run(command, input="\0".join(ordered).encode(), stdout=subprocess.DEVNULL,
+        info = os.lstat(name)
+        if size is None:
+            if os.path.isdir(name) and not os.path.islink(name):
+                os.rmdir(name)
+        elif os.path.isfile(name) and not os.path.islink(name) and [info.st_size, int(info.st_mtime)] == [size, mtime]:
+            os.remove(name)
+    except OSError:
+        pass
+"""
+
+
+def remove_far(host, folder, gone):
+    """向こうの folder から、gone（listing と同じ形）のうち、送ったときのままのものを消す。通ったら True。"""
+    # 深いものを先に並べる。ファイルは消え、中身の残っているフォルダは消えずに残る
+    ordered = [[name, *gone[name]] for name in sorted(gone, key=lambda name: (-name.count("/"), name))]
+    command = SSH.split() + [host, "/usr/bin/python3", "-c", shlex.quote(REMOVER), shlex.quote(folder)]
+    try:
+        return subprocess.run(command, input=json.dumps(ordered).encode(), stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, timeout=120).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
@@ -112,10 +140,12 @@ def mirror(host, folder):
             return False
     except (OSError, subprocess.SubprocessError):
         return False
-    gone = recall(folder) - now
+    # 大文字と小文字だけを変えた名前は、向こうでは同じファイルを指す。古い名前で消すと、送ったばかりのものが消える
+    kept = {name.casefold() for name in now}
+    gone = {name: mark for name, mark in recall(host, folder).items() if name.casefold() not in kept}
     if gone and not remove_far(host, folder, gone):
         return False
-    remember(folder, now)
+    remember(host, folder, now)
     return True
 
 
@@ -138,7 +168,10 @@ def watch(host, folder):
     """1 つのフォルダを見張り続ける。"""
     state = {}
     while True:
-        step(state, host, time.monotonic(), (folder,))
+        try:
+            step(state, host, time.monotonic(), (folder,))
+        except Exception:  # 1 回の失敗（ディスクが一杯など）で、このフォルダの見張りを終わらせない
+            state.clear()
         time.sleep(INTERVAL)
 
 

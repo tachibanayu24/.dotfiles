@@ -125,7 +125,8 @@ const stuck = (a) => a.kind !== "claude" && a.status === "working"
 function agentsOf(w) {
   const native = list(w?.agents).filter((a) => !stuck(a));
   const board = boardAgents();
-  if (!board || !w) return native;
+  // agent-board が知っているのは、このマシンで動くセッションだけ。別のマシンのワークスペースは cmux の状態を使う
+  if (!board || !w || w.remote?.target) return native;
   return [...(board.get(w.id.toLowerCase()) ?? []), ...native.filter((a) => a.kind !== "claude")];
 }
 

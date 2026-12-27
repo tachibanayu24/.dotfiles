@@ -38,8 +38,11 @@ DOCKER_TOP = 30  # 内訳を渡すプロジェクトの数の上限。説明文�
 REMOTE_INTERVAL = 15  # 別のマシンの状態を取り直す間隔
 REMOTE_MAX_AGE = 60
 REMOTE_TIMEOUT = 30
+PROBE_PATIENCE = 8  # 接続先で docker の応答を待つ長さ。2 回待っても REMOTE_TIMEOUT に収まるようにする
 # パスワードを聞かせず、つながらない相手は早く諦める。取り直すたびにつなぎ直さないよう、接続を使い回す
-SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ControlMaster=auto",
+# 使い回している接続が切れていたら（スリープ、回線の切り替え）、15 秒で気づいてつなぎ直す
+SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
+               "-o", "ControlMaster=auto",
                "-o", "ControlPath=" + os.path.expanduser("~/.cache/cmux-sidebar-feed-%C.sock"), "-o", "ControlPersist=60")
 PROBE_PATH = ("/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/.local/bin"))
 RESOLVE_SECONDS = 60  # 書き先を探し直す間隔
@@ -117,11 +120,13 @@ def disk():
 
 def git_state(directory):
     """ブランチ名（切り離されていればコミットの短い ID）と、コミットしていない変更があるか。作業ツリーでなければ None。"""
-    branch = (sh("git", "-C", directory, "symbolic-ref", "--short", "-q", "HEAD", timeout=5).strip()
-              or sh("git", "-C", directory, "rev-parse", "--short", "HEAD", timeout=5).strip())
+    # 見るだけなので、索引の錠を取らない（そこで作業しているエージェントの git とぶつからないように）
+    git = ("git", "--no-optional-locks", "-C", directory)
+    branch = (sh(*git, "symbolic-ref", "--short", "-q", "HEAD", timeout=5).strip()
+              or sh(*git, "rev-parse", "--short", "HEAD", timeout=5).strip())
     if not branch:
         return None
-    return [branch, bool(sh("git", "-C", directory, "status", "--porcelain", timeout=5).strip())]
+    return [branch, bool(sh(*git, "status", "--porcelain", timeout=5).strip())]
 
 
 def tty_workspaces():
@@ -311,16 +316,16 @@ def docker_disk(now=None):
     return _DOCKER_DISK["value"]
 
 
-def docker_usage(disk=True):
+def docker_usage(disk=True, patience=None):
     """動いているコンテナの数、CPU、メモリ、ディスクと、compose のプロジェクトごとの内訳。Docker に聞けなければ None。
 
     メモリの上限は、コンテナに制限が無ければ VM に割り当てた量になる。内訳はメモリの多い順。
-    ディスクは調べるのに時間がかかるので、disk=False で省ける。
+    ディスクは調べるのに時間がかかるので、disk=False で省ける。patience は、応答を待つ長さの上限（秒）。
     """
     if not shutil.which("docker"):
         return None
     listing = subprocess.run(["docker", "ps", "--format", '{{.ID}}\t{{.Names}}\t{{.Label "com.docker.compose.project"}}'],
-                             capture_output=True, text=True, timeout=20)
+                             capture_output=True, text=True, timeout=min(20, patience or 20))
     if listing.returncode != 0:
         return None  # Docker が起動していない
     projects = {}
@@ -332,7 +337,7 @@ def docker_usage(disk=True):
     if not projects:
         return {"n": 0, "disk": disk}
     stats = subprocess.run(["docker", "stats", "--no-stream", "--format", "{{.ID}}\t{{.CPUPerc}}\t{{.MemUsage}}"],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=min(30, patience or 30))
     if stats.returncode != 0:
         return None
     share, used, cap, groups = 0.0, 0.0, 0.0, {}
@@ -373,7 +378,10 @@ def probe(directories):
     agents = agent_states()
     if agents is not None:
         found["agents"] = {"run": sum(1 for row in agents if row["phase"] == "busy"), "all": len(agents)}
-    containers = docker_usage(disk=False)
+    try:
+        containers = docker_usage(disk=False, patience=PROBE_PATIENCE)
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        containers = None  # Docker が固まっていても、ほかの値は返す
     if containers is not None:
         found["docker"] = {key: containers[key] for key in ("n", "cpu", "mem", "cap") if key in containers}
     states = {directory: git_state(directory) for directory in directories}
@@ -427,7 +435,7 @@ class Feed:
         while True:
             try:
                 value = self.collect()
-            except (OSError, UnicodeError, subprocess.TimeoutExpired):
+            except Exception:  # 想定していない形の応答でスレッドが死ぬと、その値が二度と更新されない
                 value = None
             with self.lock:
                 if value is not None:
@@ -449,9 +457,9 @@ def carrier():
     try:
         groups = json.loads(sh(CMUX, "workspace-group", "list", "--json"))["groups"]
         spaces = json.loads(sh(CMUX, "workspace", "list", "--json"))["workspaces"]
-    except (ValueError, KeyError):
+        notes = {space["ref"]: space.get("description") or "" for space in spaces}
+    except (ValueError, KeyError, TypeError, AttributeError):
         return False, None
-    notes = {space["ref"]: space.get("description") or "" for space in spaces}
     for group in groups:
         ref = group.get("anchor_workspace_ref")
         if ref in notes and (not notes[ref] or notes[ref].startswith(MARK)):
