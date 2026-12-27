@@ -262,6 +262,80 @@ local.unlink()
 assert "agents" not in collect("absent"), "未導入でも一覧を載せている"
 PY
 
+echo "== 別のマシンへ、フォルダを写し続ける =="
+cat > "$STUB/rsync" <<'RSYNC'
+#!/bin/sh
+printf '%s\n' "$@" >> "$RSYNC_LOG"
+echo "@@end" >> "$RSYNC_LOG"
+[ -e "$RSYNC_FAIL" ] && exit 12
+exit 0
+RSYNC
+chmod +x "$STUB/rsync"
+/usr/bin/python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' remote/mirror.py || die "remote/mirror.py が Python として読めない"
+mkdir -p "$TMP/mhome/Pictures/Screenshots" "$TMP/mhome/Downloads"
+HOME="$TMP/mhome" PATH="$STUB:$SAFE_PATH" RSYNC_LOG="$TMP/rsync.log" RSYNC_FAIL="$TMP/rsync.fail" /usr/bin/python3 - <<'PY'
+import os
+import runpy
+from pathlib import Path
+
+m = runpy.run_path("remote/mirror.py")
+home = Path(os.environ["HOME"])
+log = Path(os.environ["RSYNC_LOG"])
+fail = Path(os.environ["RSYNC_FAIL"])
+
+def runs():
+    text = log.read_text() if log.exists() else ""
+    return [block.split("\n") for block in text.split("@@end\n") if block.strip()]
+
+def clean(lines):
+    return [line for line in lines if line]
+
+state = {}
+m["step"](state, "box", now=1000)
+calls = [clean(c) for c in runs()]
+assert len(calls) == 2, f"最初は 2 つのフォルダを写す: {calls}"
+shots = calls[0]
+assert shots[-2:] == [str(home / "Pictures/Screenshots") + "/", "box:Pictures/Screenshots/"], shots
+assert "--delete" in shots and "-a" in shots, "向こうを同じ中身にそろえる"
+assert "*.crdownload" in shots, "ダウンロードの途中のファイルを写さない"
+assert any("BatchMode=yes" in a for a in shots), "パスワードを聞かれる接続先で止まらない"
+assert calls[1][-1] == "box:Downloads/", calls[1]
+
+log.unlink()
+m["step"](state, "box", now=1003)
+assert runs() == [], "変わっていなければ写さない"
+
+(home / "Pictures/Screenshots/a b.png").write_text("x")
+m["step"](state, "box", now=1006)
+calls = [clean(c) for c in runs()]
+assert len(calls) == 1 and calls[0][-1] == "box:Pictures/Screenshots/", f"変わったフォルダだけを写す: {calls}"
+
+log.unlink()
+m["step"](state, "box", now=1006 + m["FULL_SECONDS"])
+assert len(runs()) == 2, "奥のフォルダの変更を拾うために、ときどき全部を写す"
+
+# 失敗したら、次の回にやり直す
+log.unlink()
+fail.write_text("")
+(home / "Downloads/new.txt").write_text("x")
+m["step"](state, "box", now=1310)
+assert len(runs()) == 1
+m["step"](state, "box", now=1313)
+assert len(runs()) == 2, "失敗したフォルダをやり直さない"
+fail.unlink()
+m["step"](state, "box", now=1316)
+log.unlink()
+m["step"](state, "box", now=1319)
+assert runs() == [], "通ったあとは、変わるまで写さない"
+
+# 無いフォルダは飛ばす
+import shutil
+shutil.rmtree(home / "Downloads")
+m["step"]({}, "box", now=1)
+assert all(clean(c)[-1] != "box:Downloads/" for c in runs()), "無いフォルダを写そうとした"
+print("ok")
+PY
+
 echo "== サイドバーの、別のマシンの状態 =="
 cat > "$STUB/ssh" <<'SSH'
 #!/bin/sh
@@ -415,6 +489,7 @@ for mode in desktop headless; do
         assert_link "$home/.config/cmux/dock-control" "$ROOT/cmux/dock-control"
         assert_link "$home/.config/cmux/sidebars/fleet.js" "$ROOT/cmux/sidebars/fleet.js"
         assert_link "$home/.config/cmux/sidebar-feed.py" "$ROOT/cmux/sidebar-feed.py"
+        assert_link "$home/.config/remote/mirror.py" "$ROOT/remote/mirror.py"
         assert_link "$home/.config/karabiner/karabiner.json" "$ROOT/karabiner/karabiner.json"
         # 空白を含むパス
         assert_link "$home/Library/Application Support/Code/User/settings.json" "$ROOT/vscode/settings.json"
