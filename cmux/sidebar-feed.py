@@ -527,6 +527,8 @@ def main():
         threading.Thread(target=remote.run, daemon=True).start()
     cores = int(sh("sysctl", "-n", "hw.ncpu") or 0)
     total = int(sh("sysctl", "-n", "hw.memsize") or 0)
+    # 別のマシンの状態と並べたときに見分けるための、このマシンの名前
+    name = sh("scutil", "--get", "LocalHostName").strip() or None
     target, resolved_at, misses = None, 0.0, 0
     owners, owners_at = None, 0.0
     own_ports, own_ports_at = None, 0.0
@@ -546,7 +548,7 @@ def main():
                 return
         if not target:
             continue  # グループが無いか、どのアンカーにも人が書いた説明文がある
-        payload = {"at": int(at), "bat": battery(), "cpu": cpu(cores), "mem": memory(total),
+        payload = {"at": int(at), "name": name, "bat": battery(), "cpu": cpu(cores), "mem": memory(total),
                    "net": net, "github": github.latest()}
         containers = docker.latest()
         if containers is not None:

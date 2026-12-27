@@ -230,6 +230,8 @@ def sh(*cmd, **kwargs):
         return "ok"
     if cmd[0] == "sysctl":
         return "1"
+    if cmd[0] == "scutil":
+        return "my-mac\n"
     return original_sh(*cmd, **kwargs)
 
 def collect(result):
@@ -247,6 +249,7 @@ assert collect("ok").get("agents") == [
     {"phase":"busy", "workspaceId":"w", "surfaceId":"s", "sinceEpoch":10, "lastActivityAt":12}
 ], "agent-board の結果が説明文に載らない"
 assert collect("ok").get("load") == {"w": [3, 20]}, "ワークスペースごとの負荷が説明文に載らない"
+assert collect("ok").get("name") == "my-mac", "このマシンの名前が説明文に載らない"
 assert collect("ok").get("agentPorts") == [51782], "エージェント自身のポートが説明文に載らない"
 stub = Path(os.environ["PATH"].split(":")[0]) / "agent-board"
 local = Path.home() / ".local/bin/agent-board"
