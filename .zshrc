@@ -489,6 +489,13 @@ fi
   /usr/bin/python3 "$HOME/.config/cmux/sidebar-feed.py" </dev/null &>/dev/null &!
 }
 
+# スクショと Downloads を、別のマシンへ写し続ける常駐を起こす（向こうのエージェントが「最新のスクショ」を読めるように）。
+# 端末から起こすのは、launchd から起こすと Downloads を読む許可を別に求められるため。もう動いていれば、すぐ終わる。
+# SSH の先（向こうのマシン自身）では起こさない
+[[ -n "$REMOTE_DEV_HOST" && -z "$SSH_CONNECTION" && -r "$HOME/.config/remote/mirror.py" ]] && {
+  /usr/bin/python3 "$HOME/.config/remote/mirror.py" </dev/null &>/dev/null &!
+}
+
 # ------------------------------
 # cmux の SSH の先
 # ------------------------------

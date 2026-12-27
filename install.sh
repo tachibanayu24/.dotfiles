@@ -384,6 +384,8 @@ if [ "$HEADLESS" -eq 0 ]; then
     link "$DOTPATH/cmux/sidebars/fleet.js" "$HOME/.config/cmux/sidebars/fleet.js"
     # サイドバーにマシンの状態を渡す常駐。cmux の中で開いたシェルが起こす（.zshrc）
     link "$DOTPATH/cmux/sidebar-feed.py" "$HOME/.config/cmux/sidebar-feed.py"
+    # スクショと Downloads を、別のマシンへ写し続ける常駐。端末のシェルが起こす（.zshrc）
+    link "$DOTPATH/remote/mirror.py" "$HOME/.config/remote/mirror.py"
     link "$DOTPATH/karabiner/karabiner.json" "$HOME/.config/karabiner/karabiner.json"
 
     VSCODE_USER_DIR="$HOME/Library/Application Support/Code/User"
