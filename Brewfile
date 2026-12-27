@@ -9,7 +9,7 @@ brew "eza"              # ls / tree の代替 (--git で git status マーカー
 # brew "rbenv"            # Ruby バージョン管理
 # brew "pyenv"            # Python バージョン管理
 brew "zimfw"            # Zsh フレームワーク
-brew "mise"             # 言語とツールのバージョン管理（.zshrc が有効化する）
+brew "mise"             # 言語とツールのバージョン管理（.zshrc が有効化する）。terraform はここで入れる（Homebrew では、信頼の操作が要る外部の tap にしか無い）
 brew "ripgrep"          # Neovim の検索（telescope）が使う
 brew "curl"
 brew "wget"
@@ -28,10 +28,8 @@ cask "blender"          # 3D の書き出し。画面なしでも blender -b で
 brew "gitleaks"         # コミットに認証情報が混ざっていないかの検査
 brew "direnv"           # ディレクトリごとの環境変数
 brew "deno"             # TypeScript のスクリプトの実行
-tap "hashicorp/tap"
-brew "hashicorp/tap/terraform"  # インフラの定義
 cask "gcloud-cli"       # Google Cloud CLI（cloud-sql-proxy の認証にも使う）
-brew "azure-cli"        # Azure CLI
+cask "azure-cli"        # Azure CLI（Homebrew が formula から cask に移した）
 
 # Useful Tools
 brew "jq"               # JSON processor
