@@ -308,7 +308,11 @@ assert sorted(one["id"] for one in saved) == ["aaaa-1", "bbbb-2"], f"動いて�
 assert lost() == [], "再起動していないのに、失われたセッションがある"
 
 # 終わろうとしているセッションは、書き留めから外す
-record({"hook_event_name": "SessionEnd", "session_id": "bbbb-2"})
+# マシンが止まるときにも SessionEnd は来る（本人が終えたのではない）。そのセッションは、開き直す対象に残す
+record({"hook_event_name": "SessionEnd", "session_id": "bbbb-2", "reason": "other"})
+saved = json.loads((home / ".local/state/agent-sessions/100.json").read_text())
+assert sorted(one["id"] for one in saved) == ["aaaa-1", "bbbb-2"], f"止められたセッションを書き留めから外した: {saved}"
+record({"hook_event_name": "SessionEnd", "session_id": "bbbb-2", "reason": "prompt_input_exit"})
 saved = json.loads((home / ".local/state/agent-sessions/100.json").read_text())
 assert [one["id"] for one in saved] == ["aaaa-1"], saved
 record({"hook_event_name": "Stop", "session_id": "bbbb-2"})

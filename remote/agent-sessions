@@ -22,6 +22,7 @@ HOME = os.path.expanduser("~")
 LIVE = os.path.join(HOME, ".claude", "sessions")
 STATE = os.path.join(HOME, ".local", "state", "agent-sessions")
 KEEP = 5  # 残しておく起動の数
+CLOSED_BY_USER = ("prompt_input_exit", "logout", "clear", "resume")  # SessionEnd の reason のうち、本人が終えたもの
 
 
 def boot():
@@ -62,7 +63,10 @@ def live(ended=None):
 
 def record(event):
     """いま動いているセッションを、この起動のファイルに書く。"""
-    ended = event.get("session_id") if event.get("hook_event_name") == "SessionEnd" else None
+    # 本人が終えたセッションだけを外す。マシンが止まるときにも SessionEnd は来る（reason は other）ので、
+    # それで外すと、再起動のあとに開き直せなくなる（2026-12-28 の再起動で、2 つのうち 1 つが漏れた）
+    closed = event.get("hook_event_name") == "SessionEnd" and event.get("reason") in CLOSED_BY_USER
+    ended = event.get("session_id") if closed else None
     os.makedirs(STATE, exist_ok=True)
     target = os.path.join(STATE, f"{boot()}.json")
     scratch = f"{target}.{os.getpid()}"
