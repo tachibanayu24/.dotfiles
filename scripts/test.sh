@@ -269,7 +269,16 @@ if [ "$1 $2" = "workspace list" ]; then
     echo '{"workspaces":[{"ref":"workspace:1","current_directory":"/far/app"},{"ref":"workspace:2","current_directory":"/far/app","remote":{"destination":"box"}},{"ref":"workspace:3","current_directory":"/far/app/pkg","remote":{"destination":"box"}},{"ref":"workspace:4","current_directory":"/far/app","remote":{"destination":"other"}}]}'
     exit 0
 fi
+if [ "$1" = "tree" ]; then
+    cat "$SHOW_TREE" 2>/dev/null || echo '{}'
+    exit 0
+fi
 printf '%s\n' "$@" >> "$SHOW_LOG"
+# 移動の 1 回目は、やり直しを求めて失敗する（cmux 0.65.2 の動き）
+if [ "$3" = "navigate" ] && [ ! -e "$SHOW_LOG.retried" ]; then
+    : > "$SHOW_LOG.retried"
+    exit 1
+fi
 CMUX
 cat > "$STUB/ssh" <<'SSH'
 #!/bin/sh
@@ -283,7 +292,7 @@ OPEN
 chmod +x "$STUB/cmux" "$STUB/ssh" "$STUB/open"
 mkdir -p "$TMP/show dir"
 printf 'abcdef' > "$TMP/show dir/my file.txt"
-HOME="$TMP/showhome" PATH="$STUB:$SAFE_PATH" SHOW_LOG="$TMP/show.log" SHOW_FEED="$TMP/show.feed" SHOW_DIR="$TMP/show dir" /usr/bin/python3 - <<'PY'
+HOME="$TMP/showhome" PATH="$STUB:$SAFE_PATH" SHOW_TREE="$TMP/show.tree" SHOW_LOG="$TMP/show.log" SHOW_FEED="$TMP/show.feed" SHOW_DIR="$TMP/show dir" /usr/bin/python3 - <<'PY'
 import json
 import os
 import runpy
@@ -367,6 +376,16 @@ Path(os.environ["SHOW_FEED"]).write_text(
     + json.dumps({"url": "https://example.com/", "cwd": "/far/app"}) + "\n")
 show["listen"]("box", once=True)
 assert log.read_text().split("\n")[:-1] == ["browser", "open", "http://localhost:5000/tok-en_1/a%20b.png", "--workspace", "workspace:3"], log.read_text()
+# 前に show で開いたブラウザがあれば、分割を増やさずに、そこへ出す
+Path(os.environ["SHOW_TREE"]).write_text(json.dumps({"windows": [{"workspaces": [{"panes": [{"surfaces": [
+    {"ref": "surface:7", "type": "terminal", "url": None},
+    {"ref": "surface:8", "type": "browser", "url": "http://localhost:3000/"},
+    {"ref": "surface:9", "type": "browser", "url": "http://localhost:4000/old-tok/x.png"},
+]}]}]}]}))
+log.unlink()
+Path(os.environ["SHOW_FEED"]).write_text(json.dumps({"url": "http://localhost:5000/tok/b.png", "cwd": "/far/app"}) + "\n")
+show["listen"]("box", once=True)
+assert log.read_text().split("\n")[:-1] == ["browser", "surface:9", "navigate", "http://localhost:5000/tok/b.png"] * 2, f"やり直しを求められたら、分割を増やさずにやり直す: {log.read_text()}"
 ssh = Path(str(log) + ".ssh").read_text()
 assert "box" in ssh and "tail -n 0 -F .cache/show/requests" in ssh, ssh
 print("ok")

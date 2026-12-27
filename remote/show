@@ -36,6 +36,7 @@ CMUX = "cmux"
 REQUESTS = ".cache/show/requests"
 LOCK = os.path.expanduser("~/.cache/show/listen.lock")
 RETRY_SECONDS = 5
+NAVIGATE_TRIES = 3
 SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3")
 
 
@@ -164,17 +165,45 @@ def workspace_for(spaces, host, cwd):
     return best
 
 
+SHOWN = r"http://localhost:\d+/[\w-]+/\S*"  # show が出す URL の形
+
+
+def shown_surface(tree):
+    """ワークスペースの中で、前に show が開いたブラウザ。無ければ None。"""
+    if isinstance(tree, dict):
+        if tree.get("type") == "browser" and re.fullmatch(SHOWN, tree.get("url") or "") and not tree.get("dock_scope"):
+            return tree.get("ref")
+        tree = list(tree.values())
+    if isinstance(tree, list):
+        for part in tree:
+            found = shown_surface(part)
+            if found:
+                return found
+    return None
+
+
 def open_here(host, line):
     """接続先が書いた 1 行を読み、cmux のブラウザで開く。開いたら True。"""
     try:
         request = json.loads(line)
         url, cwd = request["url"], request.get("cwd") or ""
-        if not re.fullmatch(r"http://localhost:\d+/[\w-]+/\S*", url):
+        if not re.fullmatch(SHOWN, url):
             return False
         listed = subprocess.run([CMUX, "workspace", "list", "--json"], capture_output=True, text=True, timeout=10)
         space = workspace_for(json.loads(listed.stdout)["workspaces"], host, cwd)
         if not space:
             return False
+        # 前に開いたブラウザがあれば、そこへ出す（show のたびに分割を増やさない）
+        try:
+            tree = subprocess.run([CMUX, "tree", "--workspace", space, "--json"], capture_output=True, text=True, timeout=10)
+            surface = shown_surface(json.loads(tree.stdout))
+        except (ValueError, OSError, subprocess.SubprocessError):
+            surface = None
+        # cmux 0.65.2 は、別のポートの URL へ移すとき、1 回目に stale_state（Retry the command）を返す。やり直すと通る
+        for _ in range(NAVIGATE_TRIES if surface else 0):
+            if subprocess.run([CMUX, "browser", surface, "navigate", url], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=20).returncode == 0:
+                return True
         return subprocess.run([CMUX, "browser", "open", url, "--workspace", space],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode == 0
     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
