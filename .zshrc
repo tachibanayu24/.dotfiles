@@ -405,12 +405,6 @@ cmux() {
   fi
 }
 
-# サイドバーにマシンの状態（バッテリー、CPU、メモリ、通信量）を渡す常駐を起こす。
-# cmux は自分の中で起動したプロセスからの接続しか受けないので、ここで起こす。もう動いていれば、すぐ終わる
-[[ -n "$CMUX_WORKSPACE_ID" && -r "$HOME/.config/cmux/sidebar-feed.py" ]] && {
-  /usr/bin/python3 "$HOME/.config/cmux/sidebar-feed.py" </dev/null &>/dev/null &!
-}
-
 # 全セッションを見渡す HOME の画面（Cmd+0）のサーバーを起こす。入っているマシンだけ。
 # これも cmux に問い合わせるので、ここで起こす。もう動いていれば、すぐ終わる
 [[ -n "$CMUX_WORKSPACE_ID" && -x "$HOME/.local/bin/agent-home" ]] && {
@@ -446,8 +440,7 @@ rdev() {
     return 1
   fi
   # 初期コマンドは端末のプロセスそのものになり、終わると端末ごと閉じる。最後にログインシェルへ入れ替える
-  # cmux ssh のワークスペースにはブランチ名が出ないので、どのマシンで動いているかを名前に入れる
-  command cmux ssh "$REMOTE_DEV_HOST" --name "${dir:t} @$REMOTE_DEV_HOST" --command "cd ~/${(q)rel} && exec zsh -li"
+  command cmux ssh "$REMOTE_DEV_HOST" --name "${dir:t}" --command "cd ~/${(q)rel} && exec zsh -li"
 }
 
 # rscreen [Host]: 接続先の画面共有を開く。既定は REMOTE_SCREEN_HOST（画面にログインするユーザーが違うとき）、無ければ REMOTE_DEV_HOST
@@ -488,6 +481,13 @@ fi
 
 # Git で管理しない設定。インストーラーが ~/.zshrc に追記した行で、このマシンだけのものもここへ移す
 [[ -f "$HOME/.zshrc.local" ]] && source "$HOME/.zshrc.local"
+
+# サイドバーにマシンの状態（バッテリー、CPU、メモリ、通信量）を渡す常駐を起こす。
+# cmux は自分の中で起動したプロセスからの接続しか受けないので、ここで起こす。もう動いていれば、すぐ終わる。
+# 別のマシンの状態も集めるので、接続先（REMOTE_DEV_HOST）を決める上の設定を読んだあとに起こす
+[[ -n "$CMUX_WORKSPACE_ID" && -r "$HOME/.config/cmux/sidebar-feed.py" ]] && {
+  /usr/bin/python3 "$HOME/.config/cmux/sidebar-feed.py" </dev/null &>/dev/null &!
+}
 
 # ------------------------------
 # cmux の SSH の先

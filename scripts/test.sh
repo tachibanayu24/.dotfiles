@@ -259,6 +259,115 @@ local.unlink()
 assert "agents" not in collect("absent"), "未導入でも一覧を載せている"
 PY
 
+echo "== サイドバーの、別のマシンの状態 =="
+cat > "$STUB/ssh" <<'SSH'
+#!/bin/sh
+printf '%s\n' "$@" > "$SSH_LOG"
+cat > "$SSH_LOG.stdin"
+case "$SSH_MODE" in
+    ok) echo '{"cpu":{"pct":7},"git":{"/home/u/my app":["feat",true],"/home/u/lib":["main",false]}}' ;;
+    broken) echo 'not json' ;;
+    *) exit 255 ;;
+esac
+SSH
+cat > "$STUB/df" <<'DF'
+#!/bin/sh
+printf 'Filesystem 1024-blocks Used Available Capacity iused ifree %%iused Mounted on\n/dev/disk3s5 1000 120 250 33%% 1 2 0%% /System/Volumes/Data\n'
+DF
+chmod +x "$STUB/ssh" "$STUB/df"
+HOME="$TMP" PATH="$STUB:$SAFE_PATH" SSH_LOG="$TMP/ssh.log" /usr/bin/python3 - <<'PY'
+import json
+import os
+import runpy
+import subprocess
+from pathlib import Path
+from unittest.mock import patch
+
+feed = runpy.run_path("cmux/sidebar-feed.py")
+status = feed["remote_status"]
+g = status.__globals__
+listing = {"workspaces": [
+    {"id": "AA", "current_directory": "/home/u/my app", "remote": {"destination": "box"}},
+    {"id": "BB", "current_directory": "/home/u/lib", "remote": {"destination": "other"}},
+    {"id": "CC", "current_directory": "/home/u/lib", "remote": {"destination": None}},
+    {"id": "DD", "current_directory": "/home/u/gone", "remote": {"destination": "box"}},
+]}
+original_sh = g["sh"]
+
+def sh(*cmd, **kwargs):
+    if cmd[0] == g["CMUX"]:
+        return json.dumps(listing)
+    return original_sh(*cmd, **kwargs)
+
+log = Path(os.environ["SSH_LOG"])
+with patch.dict(g, sh=sh):
+    os.environ["SSH_MODE"] = "ok"
+    # ブランチは、その接続先につないでいるワークスペースの分だけを、ワークスペースの ID（小文字）で渡す
+    assert status("box") == {"name": "box", "up": True, "cpu": {"pct": 7}, "git": {"aa": ["feat", True]}}, status("box")
+    args = log.read_text().splitlines()
+    # 向こうでは、このファイルそのものを標準入力から流す。場所は 1 つずつ引用して渡す
+    assert args[-2:] == ["box", "/usr/bin/python3 - --probe /home/u/gone '/home/u/my app'"], args[-2:]
+    assert "BatchMode=yes" in args, "パスワードを聞かれて止まりうる"
+    assert Path(str(log) + ".stdin").read_text() == Path("cmux/sidebar-feed.py").read_text(), "向こうで流すものが違う"
+    # つながらない、読めない返事のときは、止まっていると伝える（表示から消さない）
+    for mode in ("down", "broken"):
+        os.environ["SSH_MODE"] = mode
+        assert status("box") == {"name": "box", "up": False}, mode
+    with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("ssh", 1)):
+        assert status("box") == {"name": "box", "up": False}, "時間切れ"
+
+# 向こうで集める値
+assert feed["disk"]() == {"pct": 75}, feed["disk"]()
+repo = Path(os.environ["HOME"]) / "probe-repo"
+repo.mkdir()
+subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "feat/x"], check=True)
+assert feed["git_state"](str(repo)) == ["feat/x", False], feed["git_state"](str(repo))
+(repo / "a").write_text("a")
+assert feed["git_state"](str(repo)) == ["feat/x", True], "コミットしていない変更に気づかない"
+assert feed["git_state"](os.environ["HOME"] + "/nowhere") is None
+ticks = iter([("en0", 1000, 500), ("en0", 3000, 1000)])
+agents = [{"phase": "busy"}, {"phase": "idle"}, {"phase": "waiting"}]
+containers = {"n": 2, "cpu": 5, "mem": 300, "cap": 8000, "top": [["a", 2, 300]], "more": 0, "disk": None}
+with patch.dict(g, counters=lambda: next(ticks), cpu=lambda cores: {"pct": 3}, memory=lambda total: {"pct": 40},
+                agent_states=lambda: agents, docker_usage=lambda disk=True: dict(containers)), \
+     patch("time.sleep"), patch("time.time", side_effect=[10.0, 12.0]):
+    found = feed["probe"]([str(repo), "/nowhere"])
+assert found == {"cpu": {"pct": 3}, "mem": {"pct": 40}, "disk": {"pct": 75}, "net": {"down": 8000, "up": 2000},
+                 "agents": {"run": 1, "all": 3}, "docker": {"n": 2, "cpu": 5, "mem": 300, "cap": 8000},
+                 "git": {str(repo): ["feat/x", True]}}, found
+
+# 接続先を決めてあるマシンでだけ、説明文に載せる
+notes = []
+class Now:
+    def __init__(self, collect, *args, **kwargs):
+        self.collect = collect
+    def run(self):
+        pass
+    def latest(self):
+        return self.collect()
+
+def write(*cmd, **kwargs):
+    if cmd[0] == g["CMUX"]:
+        notes.append(json.loads(cmd[-1][len("@sys "):]))
+        return "ok"
+    return "1"
+
+def collect():
+    with patch.dict(g, sh=write, Feed=Now, cmux_pid=lambda: 1, take_lock=lambda host: True, carrier=lambda: (True, "anchor"),
+                    alive=lambda host: not notes, counters=lambda: None, battery=lambda: None, cpu=lambda cores: None,
+                    memory=lambda total: None, tty_workspaces=lambda: None, agent_ports=lambda: None, agent_states=lambda: None,
+                    github_counts=lambda: None, docker_usage=lambda: None, remote_status=lambda host: {"name": host, "up": True}), \
+         patch("threading.Thread.start"), patch("time.sleep"):
+        g["main"]()
+    return notes.pop()
+
+os.environ.pop("REMOTE_DEV_HOST", None)
+assert "remote" not in collect(), "接続先が無いのに載せた"
+os.environ["REMOTE_DEV_HOST"] = "box"
+assert collect().get("remote") == {"name": "box", "up": True}, "接続先の状態が説明文に載らない"
+PY
+rm "$STUB/ssh" "$STUB/df"
+
 if command -v node >/dev/null 2>&1; then
     node scripts/test-fleet.js
 fi
