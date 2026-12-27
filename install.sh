@@ -285,16 +285,27 @@ os.replace(tmp, path)
 
 # Codex の設定のうち、どのマシンでもそろえるもの。config.toml は Codex 自身が書き換え、このマシンだけのパスや
 # 接続先も入るので、リンクせずに、無い項目だけを足す（手で決めた値は変えない）
-CODEX_DOC_FALLBACK='project_doc_fallback_filenames = ["CLAUDE.md"]'
+# モデルと推論の強さは、マシンによって結果が変わらないようにそろえる（無いと、そのマシンの Codex の既定になる）
+CODEX_DEFAULTS=(
+    'project_doc_fallback_filenames = ["CLAUDE.md"]'
+    'model = "gpt-6.3-astra"'
+    'model_reasoning_effort = "medium"'
+)
 set_codex_config() {
-    local config="$HOME/.codex/config.toml"
+    local line
+    for line in "${CODEX_DEFAULTS[@]}"; do
+        set_codex_line "$line"
+    done
+}
+set_codex_line() {
+    local config="$HOME/.codex/config.toml" line="$1" key="${1%% =*}"
     # 最初の表（[...]）より前にある行だけが、全体の設定になる
-    if [ -f "$config" ] && sed '/^[[:space:]]*\[/,$d' "$config" | grep -q '^[[:space:]]*project_doc_fallback_filenames[[:space:]]*='; then
-        echo "✓ Codex が AGENTS.md の代わりに読むファイル"
+    if [ -f "$config" ] && sed '/^[[:space:]]*\[/,$d' "$config" | grep -q "^[[:space:]]*${key}[[:space:]]*="; then
+        echo "✓ Codex の設定: $key"
         return 0
     fi
     if [ "$CHECK" -eq 1 ]; then
-        fail "Codex の設定に項目が無い: project_doc_fallback_filenames（${config}）"
+        fail "Codex の設定に項目が無い: ${key}（${config}）"
         return 0
     fi
     run /usr/bin/python3 -c '
@@ -311,8 +322,8 @@ with os.fdopen(fd, "w", encoding="utf-8") as f:
     f.write(line + "\n" + old)
 os.chmod(tmp, mode)
 os.replace(tmp, path)
-' "$config" "$CODEX_DOC_FALLBACK" || { fail "Codex の設定を書けなかった: $config"; return 0; }
-    echo "+ Codex の設定: $CODEX_DOC_FALLBACK"
+' "$config" "$line" || { fail "Codex の設定を書けなかった: $config"; return 0; }
+    echo "+ Codex の設定: $line"
 }
 
 echo ""
