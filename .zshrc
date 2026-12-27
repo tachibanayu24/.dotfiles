@@ -418,6 +418,57 @@ cmux() {
 }
 
 # ------------------------------
+# 別のマシンで開発する
+# ------------------------------
+
+# >>> remote
+# 開発の処理を別のマシン（常時稼働のサーバー）で動かし、このマシンは cmux で見て指示するだけにするための入口。
+# 接続先は ~/.zshrc.local の REMOTE_DEV_HOST に書く（~/.ssh/config の Host の名前。このリポジトリには書かない）。
+# 2 台は、ホームの下を同じ配置にしておく
+_remote_dev_host() {
+  [[ -n "$REMOTE_DEV_HOST" ]] && return 0
+  print -u2 "REMOTE_DEV_HOST が無い。~/.zshrc.local に、~/.ssh/config の Host の名前を書く"
+  return 1
+}
+
+# rdev [ディレクトリ]: 接続先の同じ場所を、cmux のワークスペースで開く（既定は今いる場所）。
+# そこで起動したエージェントは、手元と同じようにサイドバーに状態が出て、終わると通知が届く。
+# ワークスペースを閉じても、このマシンを閉じても、接続先のプロセスは残る
+rdev() {
+  _remote_dev_host || return 1
+  local dir=${${1:-$PWD}:A} home=${HOME:A} rel
+  if [[ $dir == $home ]]; then
+    rel=""
+  elif [[ $dir == $home/* ]]; then
+    rel=${dir#$home/}
+  else
+    print -u2 "ホームの下ではない: $dir"
+    return 1
+  fi
+  # 初期コマンドは端末のプロセスそのものになり、終わると端末ごと閉じる。最後にログインシェルへ入れ替える
+  command cmux ssh "$REMOTE_DEV_HOST" --name "${dir:t}" --command "cd ~/${(q)rel} && exec zsh -li"
+}
+
+# rscreen [Host]: 接続先の画面共有を開く。既定は REMOTE_SCREEN_HOST（画面にログインするユーザーが違うとき）、無ければ REMOTE_DEV_HOST
+rscreen() {
+  local host=${1:-${REMOTE_SCREEN_HOST:-$REMOTE_DEV_HOST}} target
+  [[ -n "$host" ]] || { _remote_dev_host; return 1 }
+  target=$(ssh -G "$host" | awk '$1 == "user" { u = $2 } $1 == "hostname" { h = $2 } END { print u "@" h }')
+  [[ $target == ?*@?* ]] || { print -u2 "SSH の設定から接続先を引けない: $host"; return 1 }
+  open "vnc://$target"
+}
+# <<< remote
+
+# cmux ssh でつながれた側では、今いる場所を端末に知らせる（cmux のサイドバーに出る）。
+# 手元の端末では、cmux のシェル統合が知らせる
+if [[ -n "$CMUX_TUI_SOCKET" && -o interactive && -t 1 ]]; then
+  _report_cwd() { printf '\e]7;file://%s%s\a' "$HOST" "$PWD" }
+  autoload -Uz add-zsh-hook
+  add-zsh-hook chpwd _report_cwd
+  _report_cwd
+fi
+
+# ------------------------------
 # エージェントが動かすシェル
 # ------------------------------
 
