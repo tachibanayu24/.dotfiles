@@ -153,6 +153,8 @@ const blink = (w) => (isWaiting(w) && now() % 2 === 1 ? 0.4 : 1);
 // 返事待ちの行は、選んでいなくても縁を状態の色にする
 function rowBorder(w, selected) {
   if (isWaiting(w)) return STATE.needs_input.color + (now() % 2 === 1 ? "55" : "cc");
+  // 別のマシンのワークスペースは、選んでいなくても縁で見分ける
+  if (remoteOf(w)) return remoteOf(w).connected === false ? LOAD_HIGH : REMOTE_NEON;
   if (!selected) return null; // 縁を描かない
   return mix(tintOf(w) || NEUTRAL, TEXT, 0.55);
 }
@@ -251,6 +253,7 @@ function rowSpark(w) {
 // 右には、直近 30 分の稼働率と、いまの状態（動いている / 止まっている）が続いている時間を出す。
 const TRUNKS = new Set(["main", "master", "trunk", "develop"]);
 const REMOTE_COLOR = "#7dcfff"; // 別のマシンを表す色
+const REMOTE_NEON = "#00e5ff"; // 別のマシンのワークスペースの縁。ぼかしや影は付けず、色だけで光らせる
 // 別のマシンにつないだワークスペース（cmux ssh）なら、その接続の情報。手元のものは null
 const remoteOf = (w) => (w?.remote?.target ? w.remote : null);
 // cmux は、別のマシンにつないだワークスペースのブランチを渡さない。接続先に聞いた値（cmux/sidebar-feed.py）で補う
