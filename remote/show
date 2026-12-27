@@ -36,6 +36,8 @@ CMUX = "cmux"
 REQUESTS = ".cache/show/requests"
 LOCK = os.path.expanduser("~/.cache/show/listen.lock")
 RETRY_SECONDS = 5
+GUARD_SECONDS = 20  # cmux に届くかを確かめる間隔
+GIVE_UP = 3  # 続けてこの回数届かなければ、常駐を終わる
 NAVIGATE_TRIES = 3
 SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3")
 
@@ -144,8 +146,11 @@ def show_far(path):
     port = int(os.read(read, 16))
     url = url_for(port, token, name)
     requests = os.path.join(os.path.expanduser("~"), REQUESTS)
-    os.makedirs(os.path.dirname(requests), exist_ok=True)
-    with open(requests, "a") as out:
+    # URL には合言葉が入る。このマシンのほかのユーザーに読ませない
+    os.makedirs(os.path.dirname(requests), mode=0o700, exist_ok=True)
+    os.chmod(os.path.dirname(requests), 0o700)
+    with open(os.open(requests, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a") as out:
+        os.fchmod(out.fileno(), 0o600)
         out.write(json.dumps({"url": url, "cwd": os.getcwd()}) + "\n")
     print(f"本人の cmux に開くよう頼んだ: {path}")
     return 0
@@ -157,7 +162,7 @@ def workspace_for(spaces, host, cwd):
     for space in spaces:
         if (space.get("remote") or {}).get("destination") != host:
             continue
-        place = (space.get("current_directory") or "").rstrip("/")
+        place = str(space.get("current_directory") or "").rstrip("/")
         inside = bool(place) and (cwd == place or cwd.startswith(place + "/"))
         score = len(place) if inside else 0
         if score > depth:
@@ -186,8 +191,8 @@ def open_here(host, line):
     """接続先が書いた 1 行を読み、cmux のブラウザで開く。開いたら True。"""
     try:
         request = json.loads(line)
-        url, cwd = request["url"], request.get("cwd") or ""
-        if not re.fullmatch(SHOWN, url):
+        url, cwd = request["url"], str(request.get("cwd") or "")
+        if not isinstance(url, str) or not re.fullmatch(SHOWN, url):
             return False
         listed = subprocess.run([CMUX, "workspace", "list", "--json"], capture_output=True, text=True, timeout=10)
         space = workspace_for(json.loads(listed.stdout)["workspaces"], host, cwd)
@@ -210,19 +215,46 @@ def open_here(host, line):
         return False
 
 
+def reachable():
+    """cmux に操作を受けてもらえるか。cmux は、自分が起こしたプロセスからの操作しか受けない。"""
+    try:
+        return subprocess.run([CMUX, "workspace", "list", "--json"], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def guard(stream, orphaned, misses=GIVE_UP, pause=GUARD_SECONDS):
+    """cmux に続けて届かなくなったら、orphaned を立てて接続を切る。
+
+    cmux を起動し直すと、前の cmux が起こした常駐は操作を受けてもらえなくなる。錠を持ったまま残ると、
+    新しい cmux の常駐が起きられず、show が効かなくなる。
+    """
+    missed = 0
+    while stream.poll() is None:
+        missed = 0 if reachable() else missed + 1
+        if missed >= misses:
+            orphaned.set()
+            stream.terminate()
+            return
+        time.sleep(pause)
+
+
 def listen(host, once=False):
-    """接続先の REQUESTS を読み続ける。切れたらつなぎ直す。"""
-    command = f"mkdir -p {os.path.dirname(REQUESTS)} && touch {REQUESTS} && exec tail -n 0 -F {REQUESTS}"
+    """接続先の REQUESTS を読み続ける。切れたらつなぎ直す。cmux に届かなくなったら終わる。"""
+    command = f"mkdir -p -m 700 {os.path.dirname(REQUESTS)} && touch {REQUESTS} && chmod 600 {REQUESTS} && exec tail -n 0 -F {REQUESTS}"
     while True:
+        orphaned = threading.Event()
         try:
             with subprocess.Popen([*SSH, host, command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, text=True) as stream:
+                threading.Thread(target=guard, args=(stream, orphaned), daemon=True).start()
                 for line in stream.stdout:
                     if line.strip():
                         open_here(host, line)
         except OSError:
             pass
-        if once:
+        if once or orphaned.is_set():
             return
         time.sleep(RETRY_SECONDS)
 

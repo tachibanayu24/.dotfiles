@@ -103,6 +103,15 @@ assert.equal(rowBorder(far, false), REMOTE_NEON);
 assert.equal(rowBorder(far, true), REMOTE_NEON);
 assert.equal(rowBorder({ id, remote: { target: "box", connected: false } }, false), LOAD_HIGH);
 assert.equal(rowBorder({ id }, false), null);
+// 別のマシンで動く Claude は、手元の一覧（agent-board）に出ない。cmux が渡す状態を捨てると、返事待ちに気づけない
+const farWaiting = { id: "FAR00000-0000-4000-8000-000000000001", remote: { target: "box", connected: true },
+  agents: [{ kind: "claude", status: "needs_input" }] };
+const beforeBoard = anchor.description;
+anchor.description = "@sys " + JSON.stringify({ at: 1999, agents: [] });
+assert.equal(lead({ id, agents: [{ kind: "claude", status: "needs_input" }] }), null, "手元の Claude は agent-board の判定を使う");
+assert.equal(lead(farWaiting)?.status, "needs_input", "別のマシンの Claude の返事待ちを捨てた");
+assert.notEqual(rowBorder(farWaiting, false), REMOTE_NEON, "返事待ちが、別のマシンの縁より優先されない");
+anchor.description = beforeBoard;
 assert.equal(dirtyOf(far), true);
 assert.equal(offTrunk(far), true);
 // 手元のワークスペースには、接続先の値を使わない。cmux が渡す値があれば、そちらを使う

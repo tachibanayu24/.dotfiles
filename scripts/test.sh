@@ -312,6 +312,14 @@ assert lost() == [], "再起動していないのに、失われたセッショ�
 record({"hook_event_name": "SessionEnd", "session_id": "bbbb-2", "reason": "other"})
 saved = json.loads((home / ".local/state/agent-sessions/100.json").read_text())
 assert sorted(one["id"] for one in saved) == ["aaaa-1", "bbbb-2"], f"止められたセッションを書き留めから外した: {saved}"
+# マシンが止まるときは、セッションが順に終わる。先に終わったものを、あとから終わるものの書き留めで消さない
+session(999999998, "aaaa-1", "/work/app", name="直す\t件")
+(live / f"{me}.json").unlink()
+record({"hook_event_name": "SessionEnd", "session_id": "bbbb-2", "reason": "other"})
+saved = json.loads((home / ".local/state/agent-sessions/100.json").read_text())
+assert sorted(one["id"] for one in saved) == ["aaaa-1", "bbbb-2"], f"先に止められたセッションが書き留めから漏れた: {saved}"
+(live / "999999998.json").unlink()
+session(me, "aaaa-1", "/work/app", name="直す\t件")
 record({"hook_event_name": "SessionEnd", "session_id": "bbbb-2", "reason": "prompt_input_exit"})
 saved = json.loads((home / ".local/state/agent-sessions/100.json").read_text())
 assert [one["id"] for one in saved] == ["aaaa-1"], saved
@@ -439,6 +447,27 @@ base = request["url"].rsplit("/", 1)[0]
 assert get(base + "/secret.env")[0] == 404, "見せたファイルの隣のファイルを返した"
 assert get(base + "/")[0] == 404, "ファイルを見せただけで、ディレクトリの一覧を返した"
 
+assert (requests.stat().st_mode & 0o777, requests.parent.stat().st_mode & 0o777) == (0o600, 0o700), "合言葉の入ったファイルを、ほかのユーザーが読める"
+
+# cmux を起動し直すと、前の常駐は操作を受けてもらえなくなる。錠を持ったまま残らずに終わる
+import threading
+from unittest.mock import patch
+class Stream:
+    ended = False
+    def poll(self):
+        return 0 if self.ended else None
+    def terminate(self):
+        self.ended = True
+answers = iter([True, False, False, True, False, False, False])
+stream, orphaned = Stream(), threading.Event()
+with patch.dict(show["guard"].__globals__, reachable=lambda: next(answers)):
+    show["guard"](stream, orphaned, misses=3, pause=0)
+assert stream.ended and orphaned.is_set() and next(answers, None) is None, "cmux に届かなくなっても、常駐が残る"
+stream, orphaned = Stream(), threading.Event()
+stream.ended = True
+show["guard"](stream, orphaned, misses=1, pause=0)
+assert not orphaned.is_set(), "接続が切れただけで、常駐を終わらせた"
+
 # 手元の常駐は、接続先が書いた URL を、その接続先のワークスペースのブラウザで開く
 pick = show["workspace_for"]
 spaces = json.loads(subprocess.run(["cmux", "workspace", "list", "--json"], capture_output=True, text=True).stdout)["workspaces"]
@@ -552,8 +581,12 @@ assert not removed.exists(), "消えたファイルが無いのに、向こう�
 (home / "Downloads/sub").rmdir()
 (home / "Downloads/new.txt").unlink()
 m["step"](state, "box", now=9003)
-gone = sorted(n for n in removed.read_text().split("\0") if n)
+import json
+asked = json.loads(removed.read_text())
+gone = sorted(one[0] for one in asked)
 assert gone == ["new.txt", "sub", "sub/deep file.txt"], f"こちらで消したものだけを消す: {gone}"
+assert [one[1:] for one in asked if one[0] == "sub"] == [[None, None]], asked
+assert all(isinstance(one[1], int) and isinstance(one[2], int) for one in asked if one[0] != "sub"), f"送ったときの大きさと時刻を添える: {asked}"
 ssh_args = Path(os.environ["RSYNC_LOG"] + ".ssh").read_text()
 assert "box" in ssh_args and "Downloads" in ssh_args, ssh_args
 removed.unlink()
@@ -562,7 +595,48 @@ assert not removed.exists(), "一度消したものを、もう一度消そう�
 # 覚えは常駐をまたいで残る
 (home / "Downloads/keep.txt").unlink()
 m["step"]({}, "box", now=9009)
-assert [n for n in removed.read_text().split("\0") if n] == ["keep.txt"], "起こし直すと、送ったものを忘れる"
+assert [one[0] for one in json.loads(removed.read_text())] == ["keep.txt"], "起こし直すと、送ったものを忘れる"
+# 大文字と小文字だけを変えた名前は、向こうでは同じファイル。古い名前を消すと、送ったばかりのものが消える
+removed.unlink()
+(home / "Downloads/Case.pdf").write_text("x")
+m["step"]({}, "box", now=9012)
+(home / "Downloads/Case.pdf").rename(home / "Downloads/case.pdf")
+m["step"]({}, "box", now=9015)
+assert not removed.exists(), f"名前の大文字と小文字を変えただけのファイルを消そうとした: {removed.read_text()}"
+# 接続先ごとに覚える。別の接続先に、送っていないものを消させない
+(home / "Downloads/case.pdf").unlink()
+m["step"]({}, "other", now=9018)
+assert not removed.exists(), "別の接続先へ送ったものを、この接続先で消そうとした"
+m["step"]({}, "box", now=9021)
+removed.unlink()
+
+# 向こうで流す削除の実物。送ったときのままのファイルだけを消す
+import shutil, subprocess, tempfile
+far = Path(tempfile.mkdtemp(dir=home))
+box = far / "Downloads"
+(box / "d").mkdir(parents=True)
+(far / "outside").mkdir()
+def put(path, text, mtime):
+    path.write_text(text)
+    os.utime(path, (mtime, mtime))
+put(box / "same.txt", "abc", 1000)
+put(box / "remade.txt", "abcdef", 2000)      # 向こうのエージェントが、同じ名前で作り直した
+put(box / "touched.txt", "abc", 3000)        # 大きさは同じで、書き直された
+put(box / "d/in.txt", "abc", 1000)
+put(far / "outside/victim.txt", "abc", 1000)
+(box / "link").symlink_to(far / "outside")   # 向こうで、フォルダをリンクに置き換えた
+(box / "full").mkdir()
+put(box / "full/theirs.txt", "x", 1)
+ask = [["d/in.txt", 3, 1000], ["same.txt", 3, 1000], ["remade.txt", 3, 1000], ["touched.txt", 3, 1000],
+       ["link/victim.txt", 3, 1000], ["../outside/victim.txt", 3, 1000], [str(far / "outside/victim.txt"), 3, 1000],
+       ["d", None, None], ["full", None, None], ["link", None, None], ["missing", 1, 1]]
+done = subprocess.run(["/usr/bin/python3", "-c", m["REMOVER"], "Downloads"], input=json.dumps(ask).encode(),
+                      env={**os.environ, "HOME": str(far)}, capture_output=True)
+assert done.returncode == 0, done.stderr
+left = sorted(str(p.relative_to(far)) for p in far.rglob("*") if p.relative_to(far).parts[0] != "Library")  # Python の置くキャッシュ
+assert left == ["Downloads", "Downloads/full", "Downloads/full/theirs.txt", "Downloads/link", "Downloads/remade.txt",
+                "Downloads/touched.txt", "outside", "outside/victim.txt"], f"消してよいもの以外を消した、または消し残した: {left}"
+shutil.rmtree(far)
 
 # 無いフォルダは飛ばす
 import shutil
@@ -643,12 +717,40 @@ ticks = iter([("en0", 1000, 500), ("en0", 3000, 1000)])
 agents = [{"phase": "busy"}, {"phase": "idle"}, {"phase": "waiting"}]
 containers = {"n": 2, "cpu": 5, "mem": 300, "cap": 8000, "top": [["a", 2, 300]], "more": 0, "disk": None}
 with patch.dict(g, counters=lambda: next(ticks), cpu=lambda cores: {"pct": 3}, memory=lambda total: {"pct": 40},
-                agent_states=lambda: agents, docker_usage=lambda disk=True: dict(containers)), \
+                agent_states=lambda: agents, docker_usage=lambda disk=True, patience=None: dict(containers)), \
      patch("time.sleep"), patch("time.time", side_effect=[10.0, 12.0]):
     found = feed["probe"]([str(repo), "/nowhere"])
 assert found == {"cpu": {"pct": 3}, "mem": {"pct": 40}, "disk": {"pct": 75}, "net": {"down": 8000, "up": 2000},
                  "agents": {"run": 1, "all": 3}, "docker": {"n": 2, "cpu": 5, "mem": 300, "cap": 8000},
                  "git": {str(repo): ["feat/x", True]}}, found
+
+# 向こうの Docker が固まっていても、ほかの値は返す（ここで落ちると、マシンごと止まっているように見える）
+def hung(disk=True, patience=None):
+    raise subprocess.TimeoutExpired("docker", 1)
+ticks = iter([("en0", 1000, 500), ("en0", 3000, 1000)])
+with patch.dict(g, counters=lambda: next(ticks), cpu=lambda cores: {"pct": 3}, memory=lambda total: {"pct": 40},
+                agent_states=lambda: None, docker_usage=hung), \
+     patch("time.sleep"), patch("time.time", side_effect=[10.0, 12.0]):
+    found = feed["probe"]([])
+assert found["cpu"] == {"pct": 3} and "docker" not in found, found
+# 向こうでは、手元から待つ長さ（REMOTE_TIMEOUT）より短く諦める
+waits = []
+def slow(cmd, **kwargs):
+    waits.append(kwargs.get("timeout"))
+    raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+with patch("shutil.which", return_value="/bin/docker"), patch("subprocess.run", side_effect=slow):
+    try:
+        feed["docker_usage"](disk=False, patience=feed["PROBE_PATIENCE"])
+    except subprocess.TimeoutExpired:
+        pass
+assert waits == [feed["PROBE_PATIENCE"]] and 2 * feed["PROBE_PATIENCE"] + 5 < feed["REMOTE_TIMEOUT"], waits
+# 状態を見るだけの git は、エージェントの git と錠を取り合わない
+seen = []
+with patch.dict(g, sh=lambda *cmd, **kwargs: seen.append(cmd) or "x\n"):
+    feed["git_state"]("/somewhere")
+assert all("--no-optional-locks" in cmd for cmd in seen), seen
+# 切れた接続を使い回し続けない
+assert "ServerAliveInterval=5" in feed["SSH_OPTIONS"], feed["SSH_OPTIONS"]
 
 # 接続先を決めてあるマシンでだけ、説明文に載せる
 notes = []
