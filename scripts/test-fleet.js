@@ -89,6 +89,25 @@ assert.deepEqual([...portsOf({ ports: [51782, 3210] })], [51782, 3210]);
 const { tabCount } = vm.runInContext("({tabCount})", ctx);
 assert.equal(tabCount({ tabs: [{}, {}, {}] }), 3);
 assert.equal(tabCount({}), 0);
+// 別のマシンにつないだワークスペース。接続先の名前を出し、ブランチは cmux が渡さないので、接続先に聞いた値を使う
+const { remoteOf, branchOf, dirtyOf, offTrunk, runText } = vm.runInContext("({remoteOf, branchOf, dirtyOf, offTrunk, runText})", ctx);
+anchor.description = "@sys " + JSON.stringify({ at: 1999, remote: { name: "box", up: true, git: { [id.toLowerCase()]: ["feat/x", true] } } });
+const far = { id, remote: { target: "box", state: "connected", connected: true } };
+assert.equal(remoteOf(far).target, "box");
+assert.equal(remoteOf({ id }), null);
+assert.equal(remoteOf({ id, remote: { target: null } }), null);
+assert.equal(branchOf(far), "feat/x");
+assert.equal(dirtyOf(far), true);
+assert.equal(offTrunk(far), true);
+// 手元のワークスペースには、接続先の値を使わない。cmux が渡す値があれば、そちらを使う
+assert.equal(branchOf({ id }), "");
+assert.equal(dirtyOf({ id }), false);
+assert.equal(branchOf({ ...far, branch: "main", dirty: false }), "main");
+assert.equal(dirtyOf({ ...far, branch: "main", dirty: false }), false);
+assert.equal(branchOf({ id: "unknown", remote: far.remote }), "");
+// 接続先で動いているエージェントの数
+assert.equal(runText({ run: 1, all: 3 }), "1/3");
+assert.equal(runText(undefined), "--");
 
 // COMMAND CENTER の置き場所。cmux が番号を振らない位置（9 行目以降で、最後ではない行）に置く
 const { homePlace } = vm.runInContext("({homePlace})", ctx);

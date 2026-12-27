@@ -5,13 +5,16 @@
 //   - 上に、時計と稼働計。針は、いま動いているエージェントの数を指す。横に、いまの状態が続いている時間、
 //     直近 30 分の稼働率と最高値
 //   - その下に、マシンの状態（バッテリー、CPU、メモリ、通信量）と GitHub の件数。数字は cmux/sidebar-feed.py が渡す
+//   - 別のマシンで開発するときの接続先（REMOTE_DEV_HOST）があれば、その下に区切って、接続先の状態
+//     （動いているエージェントとコンテナの数、CPU、メモリ、ディスク、通信量）。つながらなければ OFFLINE
 //   - 一覧の下に、Docker の使用状況（全体と、compose のプロジェクトごとの内訳）
 //   - 行の塗りはワークスペースの色。選択中は明るくなる
 //   - 状態は題の左の番号（Cmd+数字で飛べる番号）の色だけで出す（緑: 実行中、紫: 手番終了、黄: 返事待ち）。
 //     番号の無い行は色の点にする。
 //     経過時間や使用率などセッションの中身は右のボードが受け持ち、ここには重ねない
 //   - 2 行目は場所の情報。ブランチ（変更があれば印）、プルリクエストの番号、タブの数、ポート、直近 3 分の稼働のグラフ
-//   - 3 行目は負荷。ワークスペースの端末で動いているプロセスの CPU とメモリ。高くなると黄、赤にする
+//   - 3 行目は負荷。ワークスペースの端末で動いているプロセスの CPU とメモリ。高くなると黄、赤にする。
+//     別のマシンにつないだワークスペース（cmux ssh）は、プロセスが手元に無いので、代わりに接続先の名前を出す
 //   - 返事待ちのときだけ、札を出して行の縁ごと明滅させる
 //
 // 動きは 1 秒刻み（サイドバーが使える時計が 1 秒ごと）。回したりはせず、
@@ -247,7 +250,18 @@ function rowSpark(w) {
 // 目盛りは 0 から全エージェント数まで。針より下の目盛りが点き、白い目盛りは直近 30 分の最高値。
 // 右には、直近 30 分の稼働率と、いまの状態（動いている / 止まっている）が続いている時間を出す。
 const TRUNKS = new Set(["main", "master", "trunk", "develop"]);
-const offTrunk = (w) => Boolean(w?.branch) && !TRUNKS.has(String(w.branch));
+const REMOTE_COLOR = "#7dcfff"; // 別のマシンを表す色
+// 別のマシンにつないだワークスペース（cmux ssh）なら、その接続の情報。手元のものは null
+const remoteOf = (w) => (w?.remote?.target ? w.remote : null);
+// cmux は、別のマシンにつないだワークスペースのブランチを渡さない。接続先に聞いた値（cmux/sidebar-feed.py）で補う
+function remoteGit(w) {
+  if (!remoteOf(w)) return null;
+  const pair = sysData()?.remote?.git?.[String(w.id ?? "").toLowerCase()];
+  return Array.isArray(pair) && typeof pair[0] === "string" ? { branch: pair[0], dirty: Boolean(pair[1]) } : null;
+}
+const branchOf = (w) => String(w?.branch || remoteGit(w)?.branch || "");
+const dirtyOf = (w) => Boolean(w?.branch ? w.dirty : remoteGit(w)?.dirty);
+const offTrunk = (w) => Boolean(branchOf(w)) && !TRUNKS.has(branchOf(w));
 const tabCount = (w) => list(w?.tabs).length;
 // 待ち受けているポート。エージェント自身が内部用に開いているポート（Claude Code がセッションごとに 1 つ開く）は、
 // 開発用のサーバーではないので除く。どれがそうかは cmux/sidebar-feed.py が渡す
@@ -522,6 +536,46 @@ function sysPanel() {
   ]).paddingTop(4);
 }
 
+// 別のマシンの状態。手元の計器の下に、名前の見出しで区切って出す。数字は cmux/sidebar-feed.py が SSH 越しに集める
+const runText = (agents) => (num(agents?.run) === null || num(agents?.all) === null ? "--" : agents.run + "/" + agents.all);
+function remotePanel(remote) {
+  const up = () => remote()?.up === true;
+  const far = (key) => (d) => (d.remote?.up ? d.remote[key] ?? null : null);
+  const net = () => (up() ? remote().net ?? null : null);
+  return VStack({ spacing: 4, alignment: "leading" }, [
+    // 見出し。グループの見出しと同じ調子にする
+    HStack({ spacing: 5 }, [
+      Image("server.rack").font(8).color(() => (up() ? REMOTE_COLOR : LOAD_HIGH)),
+      Text(() => String(remote()?.name ?? "")).font(9).monospaced().weight("bold").lineLimit(1).truncation("tail")
+        .color(() => (up() ? REMOTE_COLOR : FAINT)),
+      Rectangle({ height: 1 }).fill(GHOST).frame({ maxWidth: "infinity" }),
+      // 動いているエージェントの数 / 全部の数と、コンテナの数。つながらないときは、それだけを伝える
+      ForEach({ items: () => (up() ? [] : ["down"]), key: (k) => k }, () => sysValue("OFFLINE", LOAD_HIGH)),
+      ForEach({ items: () => (up() && remote().agents ? ["run"] : []), key: (k) => k }, () => HStack({ spacing: 4 }, [
+        sysLabel("RUN"),
+        sysValue(() => runText(remote()?.agents), () => (remote()?.agents?.run ? RUN_COLOR : SUBTEXT)),
+      ])),
+      ForEach({ items: () => (up() && remote().docker ? ["docker"] : []), key: (k) => k }, () => HStack({ spacing: 4 }, [
+        Image("shippingbox").font(8).color(FAINT),
+        sysValue(() => String(remote()?.docker?.n ?? 0), () => (remote()?.docker?.n ? DOCKER_BLUE : FAINT)),
+      ])),
+    ]).paddingTop(6),
+    HStack({ spacing: 10 }, [
+      meter("CPU", far("cpu"), loadColor),
+      meter("MEM", far("mem"), loadColor),
+    ]),
+    HStack({ spacing: 10 }, [
+      meter("DSK", far("disk"), loadColor),
+      HStack({ spacing: 4 }, [
+        sysLabel("NET"),
+        Spacer({ minLength: 0 }),
+        sysValue(() => (net() ? "↓" + rateText(net().down) : "--"), () => (net() ? "#73daca" : FAINT)),
+        sysValue(() => (net() ? "↑" + rateText(net().up) : ""), SUBTEXT),
+      ]).frame({ maxWidth: "infinity" }),
+    ]),
+  ]);
+}
+
 function header() {
   return VStack({ spacing: 5, alignment: "leading" }, [
     HStack({ spacing: 8 }, [
@@ -534,6 +588,7 @@ function header() {
       ]).frame({ maxWidth: "infinity" }),
     ]),
     sysPanel(),
+    ForEach({ items: () => (sysData()?.remote ? [sysData().remote] : []), key: () => "remote" }, remotePanel),
   ])
     .paddingHorizontal(8)
     .paddingBottom(12) // 下の一覧とは、線ではなく余白で区切る
@@ -1038,6 +1093,7 @@ function loadOf(w) {
   if (!Array.isArray(pair) || num(pair[0]) === null || num(pair[1]) === null) return null;
   return { cpu: pair[0], mem: pair[1] };
 }
+const remoteColor = (w) => (remoteOf(w)?.connected === false ? LOAD_HIGH : isSelected(w) ? REMOTE_COLOR : mix(REMOTE_COLOR, BG, 0.3));
 const rowLoadColor = (value, limits, w) =>
   (value >= limits[1] ? LOAD_HIGH : value >= limits[0] ? LOAD_WARN : isSelected(w) ? SUBTEXT : FAINT);
 
@@ -1126,13 +1182,13 @@ function workspaceRow(w, entry) {
           // main から外れたブランチは明るく出す。コミットしていない変更があれば、黄の印を添える
           Image("arrow.triangle.branch")
             .font(8).color(() => branchColor(w()))
-            .opacity(() => (w()?.branch ? 1 : 0)),
-          Text(() => String(w()?.branch || ""))
+            .opacity(() => (branchOf(w()) ? 1 : 0)),
+          Text(() => branchOf(w()))
             .font(9).monospaced()
             .lineLimit(1)
             .truncation("middle")
             .color(() => branchColor(w())),
-          Text(() => (w()?.dirty ? "✱" : ""))
+          Text(() => (dirtyOf(w()) ? "✱" : ""))
             .font(8).weight("bold").lineLimit(1).fixedSize()
             .color("#e0af68"),
           // プルリクエスト。開いている、取り込まれた、閉じた、で色を変える
@@ -1165,14 +1221,25 @@ function workspaceRow(w, entry) {
         ]),
         HStack({ spacing: 4 }, [
           Text("").frame({ width: LEAD }),
-          Text("CPU").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
-          Text(() => (loadOf(w()) ? loadOf(w()).cpu + "%" : "--"))
-            .font(10).monospaced().weight("bold").lineLimit(1).fixedSize()
-            .color(() => (loadOf(w()) ? rowLoadColor(loadOf(w()).cpu, CPU_LIMITS, w()) : GHOST)),
-          Text("MEM").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize().paddingHorizontal(2),
-          Text(() => (loadOf(w()) ? sizeText(loadOf(w()).mem) : "--"))
-            .font(10).monospaced().weight("bold").lineLimit(1).fixedSize()
-            .color(() => (loadOf(w()) ? rowLoadColor(loadOf(w()).mem, MEM_LIMITS, w()) : GHOST)),
+          ForEach({ items: () => (remoteOf(w()) ? [] : ["load"]), key: (k) => k }, () => HStack({ spacing: 4 }, [
+            Text("CPU").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
+            Text(() => (loadOf(w()) ? loadOf(w()).cpu + "%" : "--"))
+              .font(10).monospaced().weight("bold").lineLimit(1).fixedSize()
+              .color(() => (loadOf(w()) ? rowLoadColor(loadOf(w()).cpu, CPU_LIMITS, w()) : GHOST)),
+            Text("MEM").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize().paddingHorizontal(2),
+            Text(() => (loadOf(w()) ? sizeText(loadOf(w()).mem) : "--"))
+              .font(10).monospaced().weight("bold").lineLimit(1).fixedSize()
+              .color(() => (loadOf(w()) ? rowLoadColor(loadOf(w()).mem, MEM_LIMITS, w()) : GHOST)),
+          ])),
+          // 別のマシンにつないだワークスペース。負荷の代わりに、どのマシンで動いているかを出す。切れていれば赤
+          ForEach({ items: () => (remoteOf(w()) ? ["remote"] : []), key: (k) => k }, () => HStack({ spacing: 4 }, [
+            Image("server.rack").font(8).color(() => remoteColor(w())),
+            Text(() => String(remoteOf(w())?.target ?? ""))
+              .font(10).monospaced().weight("bold").lineLimit(1).truncation("tail")
+              .color(() => remoteColor(w())),
+            Text(() => (remoteOf(w())?.connected === false ? String(remoteOf(w()).state || "disconnected") : ""))
+              .font(9).monospaced().lineLimit(1).fixedSize().color(LOAD_HIGH),
+          ])),
           Spacer({ minLength: 0 }),
         ]),
       ]).frame({ maxWidth: "infinity" }),

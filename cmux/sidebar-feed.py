@@ -7,6 +7,9 @@
 
 通信量は、OS が数えている送受信のバイト数の差分から出す。計測のための通信はしない。
 
+別のマシンで開発するときの接続先（REMOTE_DEV_HOST）が決めてあれば、その状態と、そこにつないだワークスペースの
+ブランチも渡す。接続先には何も置かず、このファイルを SSH 越しに接続先の python3 へ流して（--probe）、結果を受け取る。
+
 cmux は、自分の中で起動したプロセスからの接続しか受けない。そのため launchd からは動かせず、cmux の中で開いた
 シェル（.zshrc）が起こす。同時に動くのは 1 つだけで、2 つ目はすぐ終わる。起こした cmux が終わったら自分も終わり、
 起動し直した cmux のシェルが、新しいものを起こす。
@@ -16,8 +19,10 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -30,6 +35,13 @@ DOCKER_INTERVAL = 30
 DOCKER_MAX_AGE = 2 * 60
 DOCKER_DISK_INTERVAL = 5 * 60  # ディスクの使用量は増減がゆっくりなので、間隔を空ける
 DOCKER_TOP = 30  # 内訳を渡すプロジェクトの数の上限。説明文を膨らませすぎないための歯止めで、ふつうは全部渡る
+REMOTE_INTERVAL = 15  # 別のマシンの状態を取り直す間隔
+REMOTE_MAX_AGE = 60
+REMOTE_TIMEOUT = 30
+# パスワードを聞かせず、つながらない相手は早く諦める。取り直すたびにつなぎ直さないよう、接続を使い回す
+SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ControlMaster=auto",
+               "-o", "ControlPath=" + os.path.expanduser("~/.cache/cmux-sidebar-feed-%C.sock"), "-o", "ControlPersist=60")
+PROBE_PATH = ("/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/.local/bin"))
 RESOLVE_SECONDS = 60  # 書き先を探し直す間隔
 GIVE_UP = 6  # cmux に続けてこの回数届かなければ終わる
 TAKEOVER_SECONDS = 15  # 前の cmux が起こしたものが終わるのを待つ長さ
@@ -82,6 +94,34 @@ def counters():
         if len(fields) >= 10 and fields[2].startswith("<Link"):
             return route.group(1), int(fields[6]), int(fields[9])
     return None
+
+
+def rate(before, after, seconds):
+    """2 回の累計の差から、いま流れている通信量（ビット毎秒）。インターフェースが変わっていれば None。"""
+    if not before or not after or before[0] != after[0] or seconds <= 0:
+        return None
+    # 再起動などで累計が戻ったときは 0 にする
+    return {"down": max(0, round((after[1] - before[1]) * 8 / seconds)), "up": max(0, round((after[2] - before[2]) * 8 / seconds))}
+
+
+def disk():
+    """起動ディスクの、使っている割合。同じコンテナのほかのボリュームが使っている分も入れる。"""
+    lines = sh("df", "-k", "/System/Volumes/Data").splitlines()
+    fields = lines[-1].split() if len(lines) > 1 else []
+    try:
+        total, free = int(fields[1]), int(fields[3])
+    except (IndexError, ValueError):
+        return None
+    return {"pct": round((total - free) / total * 100)} if total else None
+
+
+def git_state(directory):
+    """ブランチ名（切り離されていればコミットの短い ID）と、コミットしていない変更があるか。作業ツリーでなければ None。"""
+    branch = (sh("git", "-C", directory, "symbolic-ref", "--short", "-q", "HEAD", timeout=5).strip()
+              or sh("git", "-C", directory, "rev-parse", "--short", "HEAD", timeout=5).strip())
+    if not branch:
+        return None
+    return [branch, bool(sh("git", "-C", directory, "status", "--porcelain", timeout=5).strip())]
 
 
 def tty_workspaces():
@@ -271,10 +311,11 @@ def docker_disk(now=None):
     return _DOCKER_DISK["value"]
 
 
-def docker_usage():
+def docker_usage(disk=True):
     """動いているコンテナの数、CPU、メモリ、ディスクと、compose のプロジェクトごとの内訳。Docker に聞けなければ None。
 
     メモリの上限は、コンテナに制限が無ければ VM に割り当てた量になる。内訳はメモリの多い順。
+    ディスクは調べるのに時間がかかるので、disk=False で省ける。
     """
     if not shutil.which("docker"):
         return None
@@ -287,7 +328,7 @@ def docker_usage():
         fields = line.split("\t")
         if len(fields) == 3:
             projects[fields[0]] = fields[2] or fields[1]
-    disk = docker_disk()
+    disk = docker_disk() if disk else None
     if not projects:
         return {"n": 0, "disk": disk}
     stats = subprocess.run(["docker", "stats", "--no-stream", "--format", "{{.ID}}\t{{.CPUPerc}}\t{{.MemUsage}}"],
@@ -317,6 +358,59 @@ def docker_usage():
     return {"n": sum(count for count, _ in groups.values()), "cpu": round(share), "mem": round(used), "cap": round(cap),
             "top": [[name, count, round(memory)] for name, (count, memory) in ranked[:DOCKER_TOP]],
             "more": max(0, len(ranked) - DOCKER_TOP), "disk": disk}
+
+
+def probe(directories):
+    """このマシンの状態と、渡された場所のブランチ。別のマシンから SSH 越しに、このファイルごと流して使う（remote_status）。"""
+    # SSH の非対話のシェルは PATH が最小限なので、Homebrew と自分のコマンドの場所を足す
+    os.environ["PATH"] = os.pathsep.join((os.environ.get("PATH", ""), *PROBE_PATH))
+    cores = int(sh("sysctl", "-n", "hw.ncpu") or 0)
+    total = int(sh("sysctl", "-n", "hw.memsize") or 0)
+    before, before_at = counters(), time.time()
+    time.sleep(1)
+    after, after_at = counters(), time.time()
+    found = {"cpu": cpu(cores), "mem": memory(total), "disk": disk(), "net": rate(before, after, after_at - before_at)}
+    agents = agent_states()
+    if agents is not None:
+        found["agents"] = {"run": sum(1 for row in agents if row["phase"] == "busy"), "all": len(agents)}
+    containers = docker_usage(disk=False)
+    if containers is not None:
+        found["docker"] = {key: containers[key] for key in ("n", "cpu", "mem", "cap") if key in containers}
+    states = {directory: git_state(directory) for directory in directories}
+    found["git"] = {directory: state for directory, state in states.items() if state}
+    return found
+
+
+def remote_spaces(host):
+    """host につないでいるワークスペースの ID（小文字）と、向こうでの場所。"""
+    try:
+        spaces = json.loads(sh(CMUX, "workspace", "list", "--json"))["workspaces"]
+        return {space["id"].lower(): space["current_directory"] for space in spaces
+                if (space.get("remote") or {}).get("destination") == host and space.get("current_directory")}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def remote_status(host):
+    """別のマシン（SSH の接続先）の状態と、そこにつないでいるワークスペースのブランチ。
+
+    向こうには何も置かず、このファイルを標準入力から python3 に流して、probe の結果を受け取る。
+    つながらなければ、止まっていると分かる値を返す。
+    """
+    spaces = remote_spaces(host)
+    command = " ".join(["/usr/bin/python3", "-", "--probe", *(shlex.quote(place) for place in sorted(set(spaces.values())))])
+    down = {"name": host, "up": False}
+    try:
+        with open(__file__) as source:
+            done = subprocess.run(["ssh", *SSH_OPTIONS, host, command], stdin=source, capture_output=True, text=True, timeout=REMOTE_TIMEOUT)
+        found = json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
+        return down
+    if not isinstance(found, dict):
+        return down
+    branches = found.pop("git", None)
+    branches = branches if isinstance(branches, dict) else {}
+    return {"name": host, "up": True, **found, "git": {space: branches[place] for space, place in spaces.items() if place in branches}}
 
 
 class Feed:
@@ -426,6 +520,11 @@ def main():
     # Docker を止めたら、すぐに表示から消す
     docker = Feed(docker_usage, DOCKER_INTERVAL, DOCKER_MAX_AGE, keep_last=False)
     threading.Thread(target=docker.run, daemon=True).start()
+    # 別のマシンで開発するときの接続先（.zshrc の rdev と同じ）。決めていないマシンでは何もしない
+    far = os.environ.get("REMOTE_DEV_HOST")
+    remote = Feed(lambda: remote_status(far), REMOTE_INTERVAL, REMOTE_MAX_AGE, keep_last=False) if far else None
+    if remote:
+        threading.Thread(target=remote.run, daemon=True).start()
     cores = int(sh("sysctl", "-n", "hw.ncpu") or 0)
     total = int(sh("sysctl", "-n", "hw.memsize") or 0)
     target, resolved_at, misses = None, 0.0, 0
@@ -437,11 +536,7 @@ def main():
         if not alive(host):
             return
         after, at = counters(), time.time()
-        net = None
-        if after and before and after[0] == before[0]:
-            seconds = at - before_at
-            # ビット毎秒。再起動などで累計が戻ったときは 0 にする
-            net = {"down": max(0, round((after[1] - before[1]) * 8 / seconds)), "up": max(0, round((after[2] - before[2]) * 8 / seconds))}
+        net = rate(before, after, at - before_at)
         before, before_at = after, at
 
         if not target or at - resolved_at >= RESOLVE_SECONDS:
@@ -459,6 +554,9 @@ def main():
         agents = agent_states()
         if agents is not None:
             payload["agents"] = agents
+        machine = remote.latest() if remote else None
+        if machine is not None:
+            payload["remote"] = machine
         if at - own_ports_at >= AGENT_PORTS_SECONDS:
             own_ports, own_ports_at = agent_ports(), at
         if own_ports is not None:
@@ -473,4 +571,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["--probe"]:
+        print(json.dumps(probe(sys.argv[2:]), separators=(",", ":")))
+    else:
+        main()
