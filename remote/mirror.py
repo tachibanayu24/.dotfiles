@@ -52,10 +52,10 @@ def signature(path):
 def listing(path):
     """フォルダの中のファイルとフォルダ。フォルダからの場所から、[大きさ, 更新時刻（秒）] を引く表で返す。
 
-    フォルダは [None, None]。写さないものは入れない。
+    フォルダは [None, None]。写さないものは入れない。読めない場所があったら None（中身が消えたのと見分けられない）。
     """
-    found = {}
-    for base, folders, files in os.walk(path):
+    found, blind = {}, []
+    for base, folders, files in os.walk(path, onerror=blind.append):
         for name in folders + files:
             if any(fnmatch.fnmatch(name, pattern) for pattern in EXCLUDES):
                 continue
@@ -66,7 +66,7 @@ def listing(path):
                 continue  # 数えているあいだに消えた
             plain = name in files and not os.path.islink(full)
             found[os.path.relpath(full, path)] = [info.st_size, int(info.st_mtime)] if plain else [None, None]
-    return found
+    return None if blind else found
 
 
 def same(name):
@@ -149,6 +149,8 @@ def mirror(host, folder):
             return False
     except (OSError, subprocess.SubprocessError):
         return False
+    if now is None:
+        return True  # 読めない場所がある。写すだけにして、消すのと覚えるのは、全部を読めた回に任せる
     # 大文字と小文字だけを変えた名前は、向こうでは同じファイルを指す。古い名前で消すと、送ったばかりのものが消える
     # 濁点の表し方（NFC と NFD）だけが違う名前も同じ
     kept = {same(name) for name in now}

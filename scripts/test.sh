@@ -627,6 +627,21 @@ partial.unlink()
 m["step"]({}, "box", now=9017)
 assert [one[0] for one in json.loads(removed.read_text())] == ["after-partial.txt"]
 removed.unlink()
+# 読めないフォルダの中身は「消えた」のではない。向こうの写しを消さない
+(home / "Downloads/locked").mkdir()
+(home / "Downloads/locked/inside.txt").write_text("x")
+m["step"]({}, "box", now=9017.2)
+(home / "Downloads/locked").chmod(0)
+try:
+    m["step"]({}, "box", now=9017.4)
+    assert not removed.exists(), f"読めなくなったフォルダの中身を、向こうで消そうとした: {removed.read_text()}"
+finally:
+    (home / "Downloads/locked").chmod(0o755)
+(home / "Downloads/locked/inside.txt").unlink()
+(home / "Downloads/locked").rmdir()
+m["step"]({}, "box", now=9017.6)
+assert sorted(one[0] for one in json.loads(removed.read_text())) == ["locked", "locked/inside.txt"], "読めるようになったあと、消したものが伝わらない"
+removed.unlink()
 # 接続先ごとに覚える。別の接続先に、送っていないものを消させない
 (home / "Downloads/case.pdf").unlink()
 m["step"]({}, "other", now=9018)
@@ -814,7 +829,7 @@ fi
 
 echo "== 誤操作防止 =="
 zsh -f scripts/test-guards.zsh .zshrc
-zsh -f scripts/test-remote.zsh .zshrc
+zsh -f scripts/test-remote.zsh .zshrc < /dev/null
 
 echo "== 新しい HOME への導入 =="
 for mode in desktop headless; do

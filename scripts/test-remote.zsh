@@ -12,6 +12,7 @@ for c in cmux open; do
   print -r -- '#!/bin/sh
 printf "%s\n" "$@" > "'$tmp'/'$c'.args"
 printf "%s\n" "$@" >> "'$tmp'/'$c'.all"
+cat > /dev/null  # 本物が標準入力を読んでも、rrestore の一覧を食われないことを確かめる
 [ "$1" = ssh ] && echo "OK workspace:7 surface:8"
 exit 0' > $tmp/bin/$c
 done
