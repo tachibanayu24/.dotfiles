@@ -457,7 +457,6 @@ rrestore() {
     count=$((count + 1))
     print -r -- "${cwd:t}  ${name:-$id}"
     [[ "$1" == -n ]] && continue
-    # claude は、ログインシェルを通して起こす（初期コマンドの PATH には、claude も cmux の shim も無い）。
     # 再起動の直後は、cmux の最初の接続が失敗して空のワークスペースが残ることがある。失敗したら 1 回やり直す
     opened=$(_remote_resume "$cwd" "$id") || { sleep 3; opened=$(_remote_resume "$cwd" "$id") } || {
       print -u2 "  開けなかった: ${cwd:t}"; continue
@@ -468,9 +467,24 @@ rrestore() {
   (( count )) || print "開き直すセッションは無い"
 }
 
+# 接続先の場所 $1 をワークスペースで開き、そのシェルに claude --resume $2 を打ち込む。
+# 初期コマンドとして起こした claude は、終了すると端末ごと止められ、ワークスペースが閉じる（後ろにシェルを続けても残らない）。
+# シェルから起こしたものは、終了してもシェルに戻る
 _remote_resume() {
-  command cmux ssh "$REMOTE_DEV_HOST" --name "${1:t}" --no-focus \
-    --command "cd ${(q)1} && zsh -lic ${(q):-claude --resume $2}; exec zsh -li" < /dev/null 2> /dev/null
+  local opened ws i
+  opened=$(command cmux ssh "$REMOTE_DEV_HOST" --name "${1:t}" --no-focus \
+    --command "cd ${(q)1} && exec zsh -li" < /dev/null 2> /dev/null) || return 1
+  [[ "$opened" =~ 'workspace:[0-9]+' ]] || return 1
+  ws=$MATCH
+  # プロンプトが出る前に打ち込むと、つなぐ途中の処理に食われる
+  for i in {1..${REMOTE_READY_SECONDS:-20}}; do
+    [[ -n "${$(command cmux read-screen --workspace $ws < /dev/null 2> /dev/null)//[[:space:]]/}" ]] && break
+    (( i == ${REMOTE_READY_SECONDS:-20} )) && return 1
+    sleep 1
+  done
+  command cmux send --workspace $ws "claude --resume $2" < /dev/null > /dev/null 2>&1 || return 1
+  command cmux send-key --workspace $ws enter < /dev/null > /dev/null 2>&1 || return 1
+  print -r -- "$opened"
 }
 
 # rscreen [Host]: 接続先の画面共有を開く。既定は REMOTE_SCREEN_HOST（画面にログインするユーザーが違うとき）、無ければ REMOTE_DEV_HOST

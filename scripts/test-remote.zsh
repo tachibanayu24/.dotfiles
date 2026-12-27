@@ -14,6 +14,7 @@ printf "%s\n" "$@" > "'$tmp'/'$c'.args"
 printf "%s\n" "$@" >> "'$tmp'/'$c'.all"
 cat > /dev/null  # 本物が標準入力を読んでも、rrestore の一覧を食われないことを確かめる
 [ "$1" = ssh ] && echo "OK workspace:7 surface:8"
+[ "$1" = read-screen ] && [ ! -f "'$tmp'/blank" ] && echo " % "
 exit 0' > $tmp/bin/$c
 done
 print -r -- '#!/bin/sh
@@ -70,13 +71,25 @@ check "-n は一覧だけを出す" "$(rrestore -n)" "my app  直す件
 lib  33333333-aaaa-4bbb-8ccc-444444444444"
 check "-n は cmux を呼ばない" "$(cat $tmp/cmux.all 2> /dev/null)" ""
 rrestore > /dev/null
-check "セッションごとに、その場所のワークスペースで再開する" "$(cat $tmp/cmux.all)" "ssh
+# シェルを開いてから打ち込む（初期コマンドとして起こすと、claude を終了したときにワークスペースごと閉じる）
+check "セッションごとに、その場所のワークスペースを開いて、シェルから再開する" "$(cat $tmp/cmux.all)" "ssh
 box
 --name
 my app
 --no-focus
 --command
-cd /far/Work/my\ app && zsh -lic claude\ --resume\ 11111111-aaaa-4bbb-8ccc-222222222222; exec zsh -li
+cd /far/Work/my\ app && exec zsh -li
+read-screen
+--workspace
+workspace:7
+send
+--workspace
+workspace:7
+claude --resume 11111111-aaaa-4bbb-8ccc-222222222222
+send-key
+--workspace
+workspace:7
+enter
 rename-workspace
 --workspace
 workspace:7
@@ -87,11 +100,29 @@ box
 lib
 --no-focus
 --command
-cd /far/Work/lib && zsh -lic claude\ --resume\ 33333333-aaaa-4bbb-8ccc-444444444444; exec zsh -li
+cd /far/Work/lib && exec zsh -li
+read-screen
+--workspace
+workspace:7
+send
+--workspace
+workspace:7
+claude --resume 33333333-aaaa-4bbb-8ccc-444444444444
+send-key
+--workspace
+workspace:7
+enter
 rename-workspace
 --workspace
 workspace:7
 lib"
+# プロンプトが出ないうちは打ち込まない
+rm -f $tmp/cmux.all; touch $tmp/blank
+printf '%s\t%s\t%s\n' "/far/Work/lib" "33333333-aaaa-4bbb-8ccc-444444444444" "" > $tmp/lost
+check "シェルが出てこなければ、開けなかったと言う" "$(REMOTE_READY_SECONDS=1 rrestore 2>&1)" "lib  33333333-aaaa-4bbb-8ccc-444444444444
+  開けなかった: lib"
+grep -qx send $tmp/cmux.all && { print "FAIL: プロンプトが出ていないのに打ち込んだ"; fail=1 }
+rm -f $tmp/blank
 : > $tmp/lost
 check "開き直すものが無いとき" "$(rrestore)" "開き直すセッションは無い"
 rm -f $tmp/cmux.args
