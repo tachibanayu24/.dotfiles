@@ -449,24 +449,35 @@ assert get(base + "/")[0] == 404, "ファイルを見せただけで、ディレ
 
 assert (requests.stat().st_mode & 0o777, requests.parent.stat().st_mode & 0o777) == (0o600, 0o700), "合言葉の入ったファイルを、ほかのユーザーが読める"
 
-# cmux を起動し直すと、前の常駐は操作を受けてもらえなくなる。錠を持ったまま残らずに終わる
-import threading
+# cmux を起動し直すと、前の cmux が起こした常駐は操作を受けてもらえなくなる。持ち主の cmux が終わったら、
+# 接続を切って終わる（接続先につながっていないあいだも見張る）
 from unittest.mock import patch
 class Stream:
     ended = False
-    def poll(self):
-        return 0 if self.ended else None
     def terminate(self):
         self.ended = True
-answers = iter([True, False, False, True, False, False, False])
-stream, orphaned = Stream(), threading.Event()
-with patch.dict(show["guard"].__globals__, reachable=lambda: next(answers)):
-    show["guard"](stream, orphaned, misses=3, pause=0)
-assert stream.ended and orphaned.is_set() and next(answers, None) is None, "cmux に届かなくなっても、常駐が残る"
-stream, orphaned = Stream(), threading.Event()
-stream.ended = True
-show["guard"](stream, orphaned, misses=1, pause=0)
-assert not orphaned.is_set(), "接続が切れただけで、常駐を終わらせた"
+left, stream, lives = [], Stream(), iter([True, True, False])
+with patch.dict(show["watch_owner"].__globals__, alive=lambda pid: next(lives)):
+    show["watch_owner"](4242, {"stream": stream}, pause=0, leave=left.append)
+assert stream.ended and left == [0] and next(lives, None) is None, "持ち主の cmux が終わっても、常駐が残る"
+left = []
+with patch.dict(show["watch_owner"].__globals__, alive=lambda pid: False):
+    show["watch_owner"](4242, {}, pause=0, leave=left.append)
+assert left == [0], "接続先につながっていないあいだに cmux が終わると、常駐が残る"
+# 錠には持ち主の cmux を書く。同じ cmux のものが動いていれば譲り、前の cmux のものが終わるのは待って引き継ぐ
+import fcntl, threading, time
+lock_path = Path(show["LOCK"])
+lock_path.parent.mkdir(parents=True, exist_ok=True)
+held = open(lock_path, "a+")
+fcntl.flock(held, fcntl.LOCK_EX)
+held.write("111"); held.flush()
+assert show["take_lock"](111, wait=3, pause=0) is None, "同じ cmux の常駐が、もう 1 つ起きた"
+threading.Timer(0.3, held.close).start()
+mine = show["take_lock"](222, wait=20, pause=0.1)
+assert mine is not None and lock_path.read_text() == "222", "前の cmux の常駐が終わっても、引き継がない"
+mine.close()
+# 読めない文字の混じった行で、常駐を終わらせない
+assert show["open_here"]("box", "\udcff not json") is False
 
 # 手元の常駐は、接続先が書いた URL を、その接続先のワークスペースのブラウザで開く
 pick = show["workspace_for"]
@@ -476,21 +487,21 @@ assert pick(spaces, "box", "/far/app") == "workspace:2"
 assert pick(spaces, "box", "/elsewhere") in ("workspace:2", "workspace:3"), "場所が合わなくても、接続先のワークスペースで開く"
 assert pick(spaces, "nobody", "/far/app") is None, "つないでいない接続先のものを、ほかのワークスペースで開いた"
 Path(os.environ["SHOW_FEED"]).write_text(
-    json.dumps({"url": "http://localhost:5000/tok-en_1/a%20b.png", "cwd": "/far/app/pkg"}) + "\n"
+    json.dumps({"url": "http://localhost:5000/tok-en_1AAAAAAAAAAAAAA/a%20b.png", "cwd": "/far/app/pkg"}) + "\n"
     + "not json\n"
     + json.dumps({"url": "https://example.com/", "cwd": "/far/app"}) + "\n")
 show["listen"]("box", once=True)
-assert log.read_text().split("\n")[:-1] == ["browser", "open", "http://localhost:5000/tok-en_1/a%20b.png", "--workspace", "workspace:3"], log.read_text()
+assert log.read_text().split("\n")[:-1] == ["browser", "open", "http://localhost:5000/tok-en_1AAAAAAAAAAAAAA/a%20b.png", "--workspace", "workspace:3"], log.read_text()
 # 前に show で開いたブラウザがあれば、分割を増やさずに、そこへ出す
 Path(os.environ["SHOW_TREE"]).write_text(json.dumps({"windows": [{"workspaces": [{"panes": [{"surfaces": [
     {"ref": "surface:7", "type": "terminal", "url": None},
-    {"ref": "surface:8", "type": "browser", "url": "http://localhost:3000/"},
-    {"ref": "surface:9", "type": "browser", "url": "http://localhost:4000/old-tok/x.png"},
+    {"ref": "surface:8", "type": "browser", "url": "http://localhost:3000/dashboard/settings"},
+    {"ref": "surface:9", "type": "browser", "url": "http://localhost:4000/old-tokAAAAAAAAAAAAAAA/x.png"},
 ]}]}]}]}))
 log.unlink()
-Path(os.environ["SHOW_FEED"]).write_text(json.dumps({"url": "http://localhost:5000/tok/b.png", "cwd": "/far/app"}) + "\n")
+Path(os.environ["SHOW_FEED"]).write_text(json.dumps({"url": "http://localhost:5000/tokAAAAAAAAAAAAAAAAAAA/b.png", "cwd": "/far/app"}) + "\n")
 show["listen"]("box", once=True)
-assert log.read_text().split("\n")[:-1] == ["browser", "surface:9", "navigate", "http://localhost:5000/tok/b.png"] * 2, f"やり直しを求められたら、分割を増やさずにやり直す: {log.read_text()}"
+assert log.read_text().split("\n")[:-1] == ["browser", "surface:9", "navigate", "http://localhost:5000/tokAAAAAAAAAAAAAAAAAAA/b.png"] * 2, f"やり直しを求められたら、分割を増やさずにやり直す: {log.read_text()}"
 ssh = Path(str(log) + ".ssh").read_text()
 assert "box" in ssh and "tail -n 0 -F .cache/show/requests" in ssh, ssh
 print("ok")
@@ -502,6 +513,7 @@ cat > "$STUB/rsync" <<'RSYNC'
 printf '%s\n' "$@" >> "$RSYNC_LOG"
 echo "@@end" >> "$RSYNC_LOG"
 [ -e "$RSYNC_FAIL" ] && exit 12
+[ -e "$RSYNC_FAIL.partial" ] && exit 23
 exit 0
 RSYNC
 cat > "$STUB/ssh" <<'SSH'
@@ -603,6 +615,18 @@ m["step"]({}, "box", now=9012)
 (home / "Downloads/Case.pdf").rename(home / "Downloads/case.pdf")
 m["step"]({}, "box", now=9015)
 assert not removed.exists(), f"名前の大文字と小文字を変えただけのファイルを消そうとした: {removed.read_text()}"
+# 読めないファイルが 1 つあるだけ（rsync の 23）で、止まらない
+partial = Path(os.environ["RSYNC_FAIL"] + ".partial")
+partial.write_text("")
+state23 = {}
+(home / "Downloads/after-partial.txt").write_text("x")
+m["step"](state23, "box", now=9016)
+assert "Downloads" in state23, "一部を送れなかっただけで、失敗と見なして送り直し続ける"
+partial.unlink()
+(home / "Downloads/after-partial.txt").unlink()
+m["step"]({}, "box", now=9017)
+assert [one[0] for one in json.loads(removed.read_text())] == ["after-partial.txt"]
+removed.unlink()
 # 接続先ごとに覚える。別の接続先に、送っていないものを消させない
 (home / "Downloads/case.pdf").unlink()
 m["step"]({}, "other", now=9018)

@@ -22,6 +22,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 
 HOME = os.path.expanduser("~")
 # 家の下からの場所。向こうでも同じ場所に置く
@@ -31,6 +32,7 @@ EXCLUDES = (".DS_Store", ".localized", "*.crdownload", "*.download", "*.part")
 INTERVAL = 3
 FULL_SECONDS = 300
 TIMEOUT = 3600  # 最初の 1 回は全部を送る
+PARTIAL = (23, 24)  # rsync が、一部を送れなかった（読めない、送る前に消えた）ときの終了コード
 LOCK = os.path.join(HOME, ".cache", "remote-mirror.lock")
 SENT = os.path.join(HOME, ".cache", "remote-mirror")  # フォルダごとの、送ったものの一覧
 # 使い回している接続が切れていたら（スリープ、回線の切り替え）、45 秒で気づいてつなぎ直す
@@ -65,6 +67,11 @@ def listing(path):
             plain = name in files and not os.path.islink(full)
             found[os.path.relpath(full, path)] = [info.st_size, int(info.st_mtime)] if plain else [None, None]
     return found
+
+
+def same(name):
+    """向こうのファイルシステムが同じファイルと見なす名前を、同じ値にする。"""
+    return unicodedata.normalize("NFC", name).casefold()
 
 
 def sent_file(host, folder):
@@ -135,14 +142,17 @@ def mirror(host, folder):
         command += ["--exclude", pattern]
     command += [source + "/", f"{host}:{folder}/"]
     try:
+        # 読めないファイルが 1 つあるだけ（PARTIAL）なら、送れた分は届いている。そこで止めると、数秒おきに全部を
+        # 送り直し続け、こちらで消したものも向こうに残り続ける
         if subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL, timeout=TIMEOUT).returncode != 0:
+                          stderr=subprocess.DEVNULL, timeout=TIMEOUT).returncode not in (0, *PARTIAL):
             return False
     except (OSError, subprocess.SubprocessError):
         return False
     # 大文字と小文字だけを変えた名前は、向こうでは同じファイルを指す。古い名前で消すと、送ったばかりのものが消える
-    kept = {name.casefold() for name in now}
-    gone = {name: mark for name, mark in recall(host, folder).items() if name.casefold() not in kept}
+    # 濁点の表し方（NFC と NFD）だけが違う名前も同じ
+    kept = {same(name) for name in now}
+    gone = {name: mark for name, mark in recall(host, folder).items() if same(name) not in kept}
     if gone and not remove_far(host, folder, gone):
         return False
     remember(host, folder, now)

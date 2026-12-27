@@ -36,8 +36,8 @@ CMUX = "cmux"
 REQUESTS = ".cache/show/requests"
 LOCK = os.path.expanduser("~/.cache/show/listen.lock")
 RETRY_SECONDS = 5
-GUARD_SECONDS = 20  # cmux に届くかを確かめる間隔
-GIVE_UP = 3  # 続けてこの回数届かなければ、常駐を終わる
+OWNER_SECONDS = 5  # 自分を起こした cmux が生きているかを確かめる間隔
+TAKEOVER_SECONDS = 15  # 前の cmux が起こした常駐が終わるのを待つ長さ
 NAVIGATE_TRIES = 3
 SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3")
 
@@ -170,7 +170,8 @@ def workspace_for(spaces, host, cwd):
     return best
 
 
-SHOWN = r"http://localhost:\d+/[\w-]+/\S*"  # show が出す URL の形
+# show が出す URL の形。合言葉（secrets.token_urlsafe(16)）の長さまで見て、開発サーバーの画面（/dashboard/settings など）と取り違えない
+SHOWN = r"http://localhost:\d+/[\w-]{22}/\S*"
 
 
 def shown_surface(tree):
@@ -211,50 +212,88 @@ def open_here(host, line):
                 return True
         return subprocess.run([CMUX, "browser", "open", url, "--workspace", space],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode == 0
-    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError):
         return False
 
 
-def reachable():
-    """cmux に操作を受けてもらえるか。cmux は、自分が起こしたプロセスからの操作しか受けない。"""
+def cmux_pid():
+    """自分を起こした cmux 本体のプロセス。親をたどって探す。見つからなければ None。（cmux/sidebar-feed.py と同じ決め方）"""
+    pid = os.getpid()
+    for _ in range(32):
+        try:
+            found = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        parent, _, command = found.strip().partition(" ")
+        if command.strip().endswith("/Contents/MacOS/cmux"):
+            return pid
+        if not parent.isdigit() or int(parent) <= 1:
+            return None
+        pid = int(parent)
+    return None
+
+
+def alive(pid):
     try:
-        return subprocess.run([CMUX, "workspace", "list", "--json"], stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=10).returncode == 0
-    except (OSError, subprocess.SubprocessError):
+        os.kill(pid, 0)
+    except ProcessLookupError:
         return False
+    except PermissionError:
+        pass
+    return True
 
 
-def guard(stream, orphaned, misses=GIVE_UP, pause=GUARD_SECONDS):
-    """cmux に続けて届かなくなったら、orphaned を立てて接続を切る。
+def take_lock(owner, wait=TAKEOVER_SECONDS, pause=1):
+    """1 つだけ動くための錠。取れたらそのファイルを返す。同じ cmux のものがもう動いていれば None。
 
-    cmux を起動し直すと、前の cmux が起こした常駐は操作を受けてもらえなくなる。錠を持ったまま残ると、
-    新しい cmux の常駐が起きられず、show が効かなくなる。
+    cmux は、自分が起こしたプロセスからの操作しか受けない。cmux を起動し直すと、前の cmux が起こした常駐は
+    役に立たなくなるので、錠に持ち主の cmux を書いておき、前のものが終わるのを待って引き継ぐ。
     """
-    missed = 0
-    while stream.poll() is None:
-        missed = 0 if reachable() else missed + 1
-        if missed >= misses:
-            orphaned.set()
-            stream.terminate()
-            return
+    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    lock = open(LOCK, "a+")
+    for _ in range(wait):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lock.seek(0)
+            if lock.read().strip() == str(owner):
+                return None
+            time.sleep(pause)
+            continue
+        lock.seek(0)
+        lock.truncate()
+        lock.write(str(owner))
+        lock.flush()
+        return lock
+    return None
+
+
+def watch_owner(owner, current, pause=OWNER_SECONDS, leave=os._exit):
+    """自分を起こした cmux が終わったら、接続を切って終わる。錠を放して、新しい cmux の常駐に譲る。"""
+    while alive(owner):
         time.sleep(pause)
+    stream = current.get("stream")
+    if stream:
+        stream.terminate()
+    leave(0)
 
 
-def listen(host, once=False):
-    """接続先の REQUESTS を読み続ける。切れたらつなぎ直す。cmux に届かなくなったら終わる。"""
+def listen(host, once=False, current=None):
+    """接続先の REQUESTS を読み続ける。切れたらつなぎ直す。いまの接続を current に置く（watch_owner が切る）。"""
+    current = {} if current is None else current
     command = f"mkdir -p -m 700 {os.path.dirname(REQUESTS)} && touch {REQUESTS} && chmod 600 {REQUESTS} && exec tail -n 0 -F {REQUESTS}"
     while True:
-        orphaned = threading.Event()
         try:
             with subprocess.Popen([*SSH, host, command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, text=True) as stream:
-                threading.Thread(target=guard, args=(stream, orphaned), daemon=True).start()
+                                  stderr=subprocess.DEVNULL, text=True, errors="replace") as stream:
+                current["stream"] = stream
                 for line in stream.stdout:
                     if line.strip():
                         open_here(host, line)
         except OSError:
             pass
-        if once or orphaned.is_set():
+        current.pop("stream", None)
+        if once:
             return
         time.sleep(RETRY_SECONDS)
 
@@ -263,13 +302,15 @@ def listen_main():
     host = os.environ.get("REMOTE_DEV_HOST")
     if not host:
         return 0
-    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
-    lock = open(LOCK, "a")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    owner = cmux_pid()
+    if not owner:
+        return 0  # cmux の外で起こされた。操作を受けてもらえない
+    lock = take_lock(owner)
+    if not lock:
         return 0
-    listen(host)
+    current = {}
+    threading.Thread(target=watch_owner, args=(owner, current), daemon=True).start()
+    listen(host, current=current)
     return 0
 
 
