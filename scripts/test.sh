@@ -831,6 +831,26 @@ echo "== 誤操作防止 =="
 zsh -f scripts/test-guards.zsh .zshrc
 zsh -f scripts/test-remote.zsh .zshrc < /dev/null
 
+echo "== つながれた側のマシンの印 =="
+# シェルのプロンプトと Claude Code のステータスラインは、SSH でつながれた側でだけ、ホスト名を先頭に出す
+badge_home="$TMP/badge"
+mkdir -p "$badge_home"
+prompt_of() {
+    env -i HOME="$badge_home" PATH="$SAFE_PATH" "$@" zsh -f -c '
+        prompt-pwd() { print -n "~/here"; }
+        source "$1"; print -P -- "$PS1" | sed "s/$(printf "\\033")\\[[0-9;]*m//g"' zsh "$ROOT/.tachibanayu24.zsh-theme"
+}
+host="$(zsh -f -c 'print -P %m')"
+[ "$(prompt_of SSH_CONNECTION=x | sed -n 2p)" = " $host  ~/here" ] || die "つながれた側のプロンプトにホスト名が無い: $(prompt_of SSH_CONNECTION=x)"
+[ "$(prompt_of | sed -n 2p)" = "~/here" ] || die "手元のプロンプトが変わった: $(prompt_of)"
+status_of() {
+    echo '{"cwd":"/tmp/work","model":{"display_name":"M"}}' |
+        env -i HOME="$badge_home" PATH="$SAFE_PATH:$(dirname "$(command -v jq)")" "$@" /bin/bash "$ROOT/claude/statusline.sh" | sed $'s/\033\\[[0-9;]*m//g'
+}
+case "$(status_of SSH_CONNECTION=x)" in " $(hostname -s)  M · "*work) ;; *) false ;; esac || die "つながれた側のステータスラインにホスト名が無い: $(status_of SSH_CONNECTION=x)"
+case "$(status_of)" in "M · "*work) ;; *) false ;; esac || die "手元のステータスラインが変わった: $(status_of)"
+echo "ok"
+
 echo "== 新しい HOME への導入 =="
 for mode in desktop headless; do
     home="$TMP/fresh-$mode"
