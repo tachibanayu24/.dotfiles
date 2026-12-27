@@ -525,7 +525,6 @@ function machineHeading(icon, name, color, trailing = []) {
 
 function sysPanel() {
   const net = () => sysData()?.net ?? null;
-  const github = () => sysData()?.github;
   return VStack({ spacing: 4, alignment: "leading" }, [
     // 別のマシンの区画が下に並ぶときだけ、このマシンにも見出しを付けて見分ける
     ForEach({ items: () => (sysData()?.remote && sysData()?.name ? ["name"] : []), key: (k) => k }, () =>
@@ -545,7 +544,6 @@ function sysPanel() {
         sysValue(() => (net() ? "↑" + rateText(net().up) : ""), SUBTEXT),
       ]).frame({ maxWidth: "infinity" }),
     ]),
-    ForEach({ items: () => (github() ? [github()] : []), key: () => "github" }, githubRow),
   ]).paddingTop(4);
 }
 
@@ -598,6 +596,8 @@ function header() {
     ]),
     sysPanel(),
     ForEach({ items: () => (sysData()?.remote ? [sysData().remote] : []), key: () => "remote" }, remotePanel),
+    // GitHub の件数はどのマシンのものでもないので、マシンの区画の下に置く
+    ForEach({ items: () => (sysData()?.github ? [sysData().github] : []), key: () => "github" }, githubRow),
   ])
     .paddingHorizontal(8)
     .paddingBottom(12) // 下の一覧とは、線ではなく余白で区切る
