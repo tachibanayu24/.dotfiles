@@ -858,7 +858,7 @@ for mode in desktop headless; do
     assert_link "$home/.agents/skills/local-cleanup" "$ROOT/agents/skills/local-cleanup"
     assert_link "$home/.local/bin/show" "$ROOT/remote/show"
     assert_link "$home/.local/bin/agent-sessions" "$ROOT/remote/agent-sessions"
-    [ "$(cat "$home/.codex/config.toml")" = 'project_doc_fallback_filenames = ["CLAUDE.md"]' ] || die "Codex の設定が入っていない: $mode"
+    [ "$(sort "$home/.codex/config.toml")" = "$(printf '%s\n' 'model = "gpt-6.3-astra"' 'model_reasoning_effort = "medium"' 'project_doc_fallback_filenames = ["CLAUDE.md"]')" ] || die "Codex の設定が入っていない: $mode"
     grep -rqx "previous zshrc" "$home/.dotfiles-backup" || die "既存の .zshrc が退避されていない: $mode"
     grep -rqx "previous claude" "$home/.dotfiles-backup" || die "既存の CLAUDE.md が退避されていない: $mode"
 
@@ -1002,13 +1002,21 @@ for flag in --check --dry-run; do
     [ "$flag" != --check ] || grep -q "Codex の設定に項目が無い" "$TMP/codex.log" || die "--check が、足りない Codex の設定を報告していない"
 done
 install "$home" --headless > /dev/null
-[ "$(head -1 "$config")" = 'project_doc_fallback_filenames = ["CLAUDE.md"]' ] || die "Codex の設定を足していない"
-tail -n +2 "$config" | cmp -s - "$TMP/codex-before.toml" || die "Codex のほかの設定が変わった"
+grep -qx 'project_doc_fallback_filenames = \["CLAUDE.md"\]' "$config" || die "Codex の設定を足していない"
+grep -qx 'model_reasoning_effort = "medium"' "$config" || die "Codex の推論の強さを足していない"
+# 手で決めたモデルは変えず、足した行のほかは元のまま
+[ "$(grep -c '^model = ' "$config")" = 1 ] || die "手で決めた Codex のモデルに、別の行を足した"
+tail -n +3 "$config" | cmp -s - "$TMP/codex-before.toml" || die "Codex のほかの設定が変わった"
 [ "$(stat -f %Lp "$config")" = 600 ] || die "Codex の設定の権限が変わった"
 # 手で決めた値は変えない
-echo 'project_doc_fallback_filenames = ["TEAM.md"]' > "$config"
+printf '%s\n' 'project_doc_fallback_filenames = ["TEAM.md"]' 'model = "mine"' 'model_reasoning_effort = "high"' > "$config"
+cp "$config" "$TMP/codex-mine.toml"
 install "$home" --headless > /dev/null
-[ "$(cat "$config")" = 'project_doc_fallback_filenames = ["TEAM.md"]' ] || die "手で決めた Codex の設定を書き換えた"
+cmp -s "$config" "$TMP/codex-mine.toml" || die "手で決めた Codex の設定を書き換えた"
+# 設定が無いマシンでは、モデルも足す
+rm "$config"
+install "$home" --headless > /dev/null
+grep -qx 'model = "gpt-6.3-astra"' "$config" || die "Codex のモデルを足していない"
 echo "ok"
 
 echo "== 既にあるリンクの保全 =="
