@@ -6,7 +6,7 @@ src=${1:A}
 block=$(awk '/^# >>> remote/,/^# <<< remote/' $src)
 [[ -n $block ]] || { print "remote の範囲が見つからない: $src"; exit 1 }
 
-tmp=$(mktemp -d); trap 'rm -rf $tmp' EXIT
+tmp=$(mktemp -d) || exit 1; trap 'rm -rf $tmp' EXIT
 mkdir -p $tmp/bin $tmp/home/Workspace/me/my\ app
 for c in cmux open; do
   print -r -- '#!/bin/sh
@@ -61,6 +61,15 @@ shim_path() { (path=(/a $tmp/data/cmux-tui/shims /b); XDG_DATA_HOME=$1; CMUX_TUI
 check "cmux の端末では、shim を先頭に戻す" "$(shim_path $tmp/data sock)" "$tmp/data/cmux-tui/shims:/a:/b"
 check "cmux の端末の外では、PATH を変えない" "$(shim_path $tmp/data '')" "/a:$tmp/data/cmux-tui/shims:/b"
 check "shim が無ければ、PATH を変えない" "$(shim_path $tmp/none sock)" "/a:$tmp/data/cmux-tui/shims:/b"
+
+# cmux ssh でつながれた側では、Claude Code に端末へ画像を出させる
+images=$(awk '/^# >>> cmux-images/,/^# <<< cmux-images/' $src)
+[[ -n $images ]] || { print "FAIL: cmux-images の範囲が見つからない"; fail=1 }
+force_images() { (unset CLAUDE_CODE_FORCE_TERMINAL_IMAGES; CMUX_TUI_SOCKET=$1; eval "$images"; print -r -- "${CLAUDE_CODE_FORCE_TERMINAL_IMAGES-unset}") }
+check "cmux の端末では、画像の表示を強制する" "$(force_images sock)" "1"
+check "cmux の端末の外では、画像の表示を強制しない" "$(force_images '')" "unset"
+exported() { (unset CLAUDE_CODE_FORCE_TERMINAL_IMAGES; CMUX_TUI_SOCKET=sock; eval "$images"; /usr/bin/env | grep -c '^CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1$') }
+check "画像の表示の強制を、子プロセスへ渡す" "$(exported)" "1"
 
 (( fail )) && exit 1
 print "ok"

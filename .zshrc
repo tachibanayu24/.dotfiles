@@ -510,3 +510,9 @@ if [[ -n "$CMUX_TUI_SOCKET" ]]; then
   unset _shims
 fi
 # <<< cmux-shims
+
+# cmux の、つないだ先の端末は、画像（Kitty graphics）を手元まで通す。ところが端末名を libghostty と名乗り、
+# Claude Code（2.1.358）はこの名前を画像を出せる端末として扱わないので、読んだ画像が出ない。出させる
+# >>> cmux-images
+[[ -n "$CMUX_TUI_SOCKET" ]] && export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1
+# <<< cmux-images

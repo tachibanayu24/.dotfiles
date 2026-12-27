@@ -115,6 +115,7 @@ Claude Code は、`/config` やモデルの切り替え、プラグインの有�
 - cmux を更新したら `cmux/sync-hooks.py --check` を流し、差分があれば `cmux/sync-hooks.py` で取り込み直す（空のホームに cmux のフックを入れさせて、cmux の分だけを入れ替える）
 - Codex はフックが変わると信頼し直しを求める。取り込んだあとは、cmux の外で Codex を使うマシンで `/hooks` を開く
 - cmux は、つないだ先の端末の PATH の先頭に `claude` と `codex` の shim も置く。Codex は常駐（app-server）の環境でフックを動かすので、取り込んだフックだけでは届かず、shim が端末の宛先を埋め込んで起動する必要がある。`.zshrc` は PATH を組み直すので、最後に shim を先頭へ戻している
+- つないだ先の Claude Code は、そのままでは読んだ画像を端末に出さない。cmux の端末は画像（Kitty graphics）を手元まで通すが、端末名を `libghostty` と名乗り、Claude Code がこれを画像を出せる端末として扱わないため。`.zshrc` が、cmux の端末の中に限って `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` を立てている（Claude Code がこの名前に対応したら外す。`claude --debug` の記録の `kittyGraphics=` で判定を見られる）
 
 `~/.codex/config.toml` はリンクしない。Codex 自身が書き換え、このマシンだけのパスや接続先も入るため。`install.sh` が、無ければ次の 1 行だけを足す。`AGENTS.md` の無いリポジトリで、代わりに `CLAUDE.md` を読ませるためのもの。
 
