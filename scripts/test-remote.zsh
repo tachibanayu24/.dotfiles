@@ -53,5 +53,14 @@ check "画面共有の接続先を分けられる" "$(args open)" "vnc://u-box-a
 rscreen other
 check "画面共有の接続先を引数で渡せる" "$(args open)" "vnc://u-other@other.example"
 
+# cmux ssh でつながれた側では、cmux の shim を PATH の先頭に戻す
+shims=$(awk '/^# >>> cmux-shims/,/^# <<< cmux-shims/' $src)
+[[ -n $shims ]] || { print "FAIL: cmux-shims の範囲が見つからない"; fail=1 }
+mkdir -p $tmp/data/cmux-tui/shims
+shim_path() { (path=(/a $tmp/data/cmux-tui/shims /b); XDG_DATA_HOME=$1; CMUX_TUI_SOCKET=$2; eval "$shims"; print -r -- $PATH) }
+check "cmux の端末では、shim を先頭に戻す" "$(shim_path $tmp/data sock)" "$tmp/data/cmux-tui/shims:/a:/b"
+check "cmux の端末の外では、PATH を変えない" "$(shim_path $tmp/data '')" "/a:$tmp/data/cmux-tui/shims:/b"
+check "shim が無ければ、PATH を変えない" "$(shim_path $tmp/none sock)" "/a:$tmp/data/cmux-tui/shims:/b"
+
 (( fail )) && exit 1
 print "ok"
