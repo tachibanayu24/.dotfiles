@@ -265,6 +265,7 @@ fi
 
 echo "== 誤操作防止 =="
 zsh -f scripts/test-guards.zsh .zshrc
+zsh -f scripts/test-remote.zsh .zshrc
 
 echo "== 新しい HOME への導入 =="
 for mode in desktop headless; do
