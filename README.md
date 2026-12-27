@@ -114,6 +114,7 @@ Claude Code は、`/config` やモデルの切り替え、プラグインの有�
 - cmux の端末の中で起動したエージェントでだけ働き、それ以外では何もしない
 - cmux を更新したら `cmux/sync-hooks.py --check` を流し、差分があれば `cmux/sync-hooks.py` で取り込み直す（空のホームに cmux のフックを入れさせて、cmux の分だけを入れ替える）
 - Codex はフックが変わると信頼し直しを求める。取り込んだあとは、cmux の外で Codex を使うマシンで `/hooks` を開く
+- cmux は、つないだ先の端末の PATH の先頭に `claude` と `codex` の shim も置く。Codex は常駐（app-server）の環境でフックを動かすので、取り込んだフックだけでは届かず、shim が端末の宛先を埋め込んで起動する必要がある。`.zshrc` は PATH を組み直すので、最後に shim を先頭へ戻している
 
 `~/.codex/config.toml` はリンクしない。Codex 自身が書き換え、このマシンだけのパスや接続先も入るため。`install.sh` が、無ければ次の 1 行だけを足す。`AGENTS.md` の無いリポジトリで、代わりに `CLAUDE.md` を読ませるためのもの。
 

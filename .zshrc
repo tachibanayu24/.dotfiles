@@ -488,3 +488,18 @@ fi
 
 # Git で管理しない設定。インストーラーが ~/.zshrc に追記した行で、このマシンだけのものもここへ移す
 [[ -f "$HOME/.zshrc.local" ]] && source "$HOME/.zshrc.local"
+
+# ------------------------------
+# cmux の SSH の先
+# ------------------------------
+
+# cmux は、つないだ先の端末の PATH の先頭に claude と codex の shim を置き、エージェントの状態と通知を
+# 端末ごとに届ける。上の設定が PATH を組み直すと本物が先に見つかり、Codex は常駐（app-server）の
+# 環境でフックを動かすので、どの端末にも届かなくなる。PATH を触る設定がすべて済んだ最後に、先頭へ戻す
+# >>> cmux-shims
+if [[ -n "$CMUX_TUI_SOCKET" ]]; then
+  _shims=${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/shims
+  [[ -d $_shims ]] && path=($_shims ${path:#$_shims})
+  unset _shims
+fi
+# <<< cmux-shims
