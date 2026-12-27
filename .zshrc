@@ -463,14 +463,14 @@ rrestore() {
       print -u2 "  開けなかった: ${cwd:t}"; continue
     }
     # --name が効かず、連番の名前になることがある（cmux 0.65.2）。開いたあとに付け直す
-    [[ "$opened" =~ 'workspace:[0-9]+' ]] && command cmux rename-workspace --workspace "$MATCH" "${cwd:t}" > /dev/null 2>&1
+    [[ "$opened" =~ 'workspace:[0-9]+' ]] && command cmux rename-workspace --workspace "$MATCH" "${cwd:t}" < /dev/null > /dev/null 2>&1
   done <<< "$listing"
   (( count )) || print "開き直すセッションは無い"
 }
 
 _remote_resume() {
   command cmux ssh "$REMOTE_DEV_HOST" --name "${1:t}" --no-focus \
-    --command "cd ${(q)1} && zsh -lic ${(q):-claude --resume $2}; exec zsh -li" 2> /dev/null
+    --command "cd ${(q)1} && zsh -lic ${(q):-claude --resume $2}; exec zsh -li" < /dev/null 2> /dev/null
 }
 
 # rscreen [Host]: 接続先の画面共有を開く。既定は REMOTE_SCREEN_HOST（画面にログインするユーザーが違うとき）、無ければ REMOTE_DEV_HOST
