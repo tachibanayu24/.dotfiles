@@ -7,7 +7,8 @@
 //   - その下に、マシンの状態（バッテリー、CPU、メモリ、通信量）と GitHub の件数。数値は cmux/sidebar-feed.py が渡す
 //   - 別のマシンで開発するときの接続先（REMOTE_DEV_HOST）があれば、その下に区切って、接続先の状態を表示する
 //     （実行中のエージェントとコンテナの数、CPU、メモリ、ディスク、通信量）。接続できなければ OFFLINE
-//   - 一覧の下に、Docker の使用状況（全体と、compose のプロジェクトごとの内訳）
+//   - 一覧の下に、Docker の使用状況（全体と、compose のプロジェクトごとの内訳）。接続先にコンテナがあれば、その下に、接続先の分を
+//     マシンの名前を付けて表示する
 //   - 行の塗りはワークスペースの色。選択中の行は明るくする
 //   - 状態はタイトルの左の番号（Cmd+数字で移動できる番号）の色だけで表す（緑: 実行中、紫: ターン終了、黄: 返事待ち）。
 //     番号の無い行は色の点にする。
@@ -454,7 +455,8 @@ function cells(count, lit, color, size) {
       .opacity(() => (i < lit() ? 1 : 0.55))
       .frame(size)));
 }
-function dockerSection(docker) {
+// owner は、別のマシンのコンテナを表示するときの、マシンの名前（値を返す関数）。手元のコンテナでは渡さない
+function dockerSection(docker, owner = null) {
   const pct = () => dockerPct(docker());
   const color = () => (pct() === null ? FAINT : loadColor(pct()));
   const rows = () => list(docker()?.top).map((row) => ({ name: row[0], count: row[1], mem: row[2] }));
@@ -464,6 +466,8 @@ function dockerSection(docker) {
     // 見出し。グループの見出しと見た目をそろえる
     HStack({ spacing: 5 }, [
       Text("DOCKER").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
+      ...(owner ? [Image("server.rack").font(8).color(REMOTE_COLOR),
+        Text(() => String(owner() ?? "")).font(9).monospaced().weight("bold").color(REMOTE_COLOR).lineLimit(1).truncation("tail")] : []),
       Rectangle({ height: 1 }).fill(GHOST).frame({ maxWidth: "infinity" }),
       Text(() => (docker()?.n ?? 0) + (docker()?.n === 1 ? " container" : " containers")).font(9).monospaced().weight("bold").color(DOCKER_BLUE).lineLimit(1).fixedSize(),
     ]).paddingLeading(8).paddingTrailing(8).paddingTop(7).paddingBottom(3).frame({ maxWidth: "infinity" }),
@@ -1434,6 +1438,9 @@ sidebar(() =>
       return entry.editing ? workspaceEditRow(w, e) : workspaceRow(w, e);
     }
   ),
-  ForEach({ items: () => (sysData()?.docker ? [sysData().docker] : []), key: () => "docker" }, dockerSection),
+  ForEach({ items: () => (sysData()?.docker ? [sysData().docker] : []), key: () => "docker" }, (docker) => dockerSection(docker)),
+  // 接続先のコンテナ。開発の処理を接続先で実行していると、手元の区画には現れない。コンテナが無ければ、区画を表示しない
+  ForEach({ items: () => (sysData()?.remote?.up && sysData().remote.docker?.n ? [sysData().remote.docker] : []), key: () => "far-docker" },
+    (docker) => dockerSection(docker, () => sysData()?.remote?.name)),
   ])
 )

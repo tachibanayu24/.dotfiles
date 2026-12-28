@@ -934,7 +934,7 @@ with patch.dict(g, counters=lambda: next(ticks), cpu=lambda cores: {"pct": 3}, m
      patch("time.sleep"), patch("time.time", side_effect=[10.0, 12.0]):
     found = feed["probe"]([str(repo), "/nowhere"])
 assert found == {"cpu": {"pct": 3}, "mem": {"pct": 40}, "disk": {"pct": 75}, "net": {"down": 8000, "up": 2000},
-                 "agents": {"run": 1, "all": 3}, "docker": {"n": 2, "cpu": 5, "mem": 300, "cap": 8000},
+                 "agents": {"run": 1, "all": 3}, "docker": {"n": 2, "cpu": 5, "mem": 300, "cap": 8000, "top": [["a", 2, 300]], "more": 0},
                  "git": {str(repo): ["feat/x", True]}}, found
 
 # 接続先の Docker が応答しなくても、ほかの値は返す（例外で終了すると、マシンごと停止しているように見える）
