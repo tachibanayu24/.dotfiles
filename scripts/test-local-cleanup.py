@@ -230,6 +230,53 @@ class GitWorktreesAndStashes(Case):
         self.assertEqual(self.run_cleanup("apply", "--confirmed", item["id"]).returncode, 1)
         self.assertTrue((tree / "note.txt").exists())
 
+    def test_every_ignored_file_is_listed(self):
+        repo = self.repo()
+        self.branch(repo, "done", merged=True)
+        tree = self.root / "trees" / "done"
+        self.git(repo, "worktree", "add", "-q", str(tree), "done")
+        nested = tree / ".venv" / "src" / "pkg"          # 生成物の中にある別のリポジトリ
+        nested.mkdir(parents=True)
+        self.git(nested, "init", "-q")
+        (nested / "work.py").write_text("not committed")
+        (tree / "node_modules").mkdir()
+        (tree / "node_modules" / "x").write_text("x")
+        names = [f"d{n}/.env" for n in range(12)]
+        for name in names:
+            (tree / name).parent.mkdir()
+            (tree / name).write_text("SECRET=1")
+            (tree / name).with_name(".gitignore").write_text("*\n")
+        detail = "\n".join(self.items("git-worktree")[0]["detail"])
+        for n in range(12):
+            self.assertIn(f"d{n}", detail)
+        self.assertIn(".venv", detail)
+        self.assertNotIn("node_modules", detail)
+
+    def test_ignored_file_written_after_scan_keeps_worktree(self):
+        for change in ("new file", "new file in ignored directory", "edited file"):
+            with self.subTest(change):
+                name = change.replace(" ", "-")
+                repo = self.repo(name)
+                self.branch(repo, "done", merged=True)
+                tree = self.root / "trees" / name
+                self.git(repo, "worktree", "add", "-q", str(tree), "done")
+                (tree / "ignored-dist").mkdir()
+                (tree / "ignored-dist" / "old").write_text("old")
+                item = next(i for i in self.items("git-worktree") if i["data"]["path"] == str(tree))
+                written = {"new file": tree / ".env", "new file in ignored directory": tree / "ignored-dist" / "new",
+                           "edited file": tree / "ignored-dist" / "old"}[change]
+                written.write_text("written after scan")
+                result = self.run_cleanup("apply", "--confirmed", item["id"])
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertEqual(written.read_text(), "written after scan")
+
+    def test_worktree_without_commits_is_not_called_merged(self):
+        repo = self.repo()
+        self.git(repo, "worktree", "add", "-q", "-b", "fresh", str(self.root / "trees" / "fresh"))
+        title = self.items("git-worktree")[0]["title"]
+        self.assertNotIn("マージ済み", title)
+        self.assertIn("未マージのコミットなし", title)
+
     def test_missing_worktree_is_pruned(self):
         repo = self.repo()
         self.branch(repo, "gone", merged=False)
@@ -307,6 +354,25 @@ class Artifacts(Case):
         self.assertTrue((repo / ".env").exists())
         self.assertTrue((outside / "precious").exists())
         self.assertTrue((fresh / "node_modules/x").exists())
+
+    def test_artifact_containing_another_repo_is_kept(self):
+        repo = self.stale_repo()
+        nested = repo / ".venv" / "src" / "pkg"          # pip install -e git+… が作るリポジトリ
+        nested.mkdir(parents=True)
+        self.git(nested, "init", "-q")
+        (nested / "work.py").write_text("not committed")
+        self.age(repo)
+        items, out = self.scan()
+        found = [i for i in items if i["kind"] == "artifacts"]
+        self.assertEqual(found[0]["data"]["paths"], [str(repo / "node_modules")])
+        self.assertIn(".venv", out.split("## 調査しなかったもの")[1])
+        # 調査のあとに、生成物の中に別のリポジトリが作られた
+        inner = repo / "node_modules" / "pkg"
+        self.git(inner, "init", "-q")
+        self.age(repo)
+        self.assertEqual(self.run_cleanup("apply", found[0]["id"]).returncode, 1)
+        self.assertTrue((inner / "index.js").exists())
+        self.assertTrue((nested / "work.py").exists())
 
     def test_repo_with_running_process_is_skipped(self):
         repo = self.stale_repo()

@@ -207,8 +207,29 @@ def pr_still_merged(repo, number, sha):
     return pr.get("state") == "MERGED" and pr.get("headRefOid") == sha
 
 
+def contains_repo(path):
+    """path の中に別のリポジトリがあるかを返す（pip install -e git+… が作る .venv/src/<名前> など）。未コミットの変更は作り直せない"""
+    return any(".git" in dirnames or ".git" in filenames for _, dirnames, filenames in os.walk(path))
+
+
+def changed_since(path, epoch):
+    """path か、その中のファイルやディレクトリが、epoch よりあとに作成または変更されたかを返す。調べられなければ True"""
+    def fail(error):
+        raise error
+
+    try:
+        if os.lstat(path).st_ctime > epoch:
+            return True
+        if os.path.islink(path) or not os.path.isdir(path):
+            return False
+        return any(os.lstat(os.path.join(dirpath, name)).st_ctime > epoch
+                   for dirpath, dirnames, filenames in os.walk(path, onerror=fail) for name in dirnames + filenames)
+    except OSError:
+        return True
+
+
 def worktree_status(path):
-    """(未コミットの変更や未追跡のファイルがあるか, 一緒に削除される無視されたファイルのうち生成物でないもの) を返す。取得できなければ None"""
+    """(未コミットの変更や未追跡のファイルがあるか, 一緒に削除される無視されたファイルのうち、作り直せる生成物でないもの) を返す。取得できなければ None"""
     code, out, _ = git(path, "status", "--porcelain", "--ignored", "-z")
     if code != 0:
         return None
@@ -218,7 +239,7 @@ def worktree_status(path):
             continue
         if entry.startswith("!! "):
             name = entry[3:].rstrip("/")
-            if os.path.basename(name) not in ARTIFACT_NAMES:
+            if os.path.basename(name) not in ARTIFACT_NAMES or contains_repo(os.path.join(path, name)):
                 ignored.append(name)
         else:
             dirty = True
@@ -288,10 +309,17 @@ def artifact_ok(workdir, path):
 
 def scan_artifacts(workdir, stale_days, cwds):
     if not is_stale(workdir, stale_days) or is_busy(workdir, cwds):
-        return []
-    paths = [path for path in find_artifacts(workdir) if artifact_ok(workdir, path)]
+        return [], []
+    paths, notes = [], []
+    for path in find_artifacts(workdir):
+        if not artifact_ok(workdir, path):
+            continue
+        if contains_repo(path):
+            notes.append(f"{short(path)}: 中に別のリポジトリがあるため、対象外にしました")
+        else:
+            paths.append(path)
     if not paths:
-        return []
+        return [], notes
     sizes = {path: du_kb(path) or 0 for path in paths}
     largest = sorted(paths, key=lambda path: -sizes[path])
     detail = [f"{human(sizes[path])}  {os.path.relpath(path, workdir)}" for path in largest[:3]]
@@ -299,7 +327,7 @@ def scan_artifacts(workdir, stale_days, cwds):
         detail.append(f"ほか {len(paths) - 3} 個")
     title = f"{short(workdir)} の生成物（{days_ago(last_activity(workdir))} 日更新なし）"
     return [item("safe", "artifacts", title, {"workdir": workdir, "paths": paths},
-                 size_kb=sum(sizes.values()), detail=detail)]
+                 size_kb=sum(sizes.values()), detail=detail)], notes
 
 
 def scan_repo(repo, stale_days, cwds):
@@ -356,6 +384,7 @@ def scan_repo(repo, stale_days, cwds):
             continue
         name = entry.get("branch", "").replace("refs/heads/", "", 1) or None
         state = merge_state(name, entry.get("HEAD", ""))
+        checked = time.time()
         status = worktree_status(path)
         if not state or status is None or status[0] or is_busy(path, cwds):
             continue
@@ -363,9 +392,11 @@ def scan_repo(repo, stale_days, cwds):
         if state != "merged":
             detail.append(f"{state['url']} の先頭と同じコミット。ブランチは git branch -D で削除します")
         if status[1]:
-            detail.append("一緒に削除される、Git が無視しているファイル: " + ", ".join(status[1][:8]))
-        items.append(item("confirm", "git-worktree", f"worktree {short(path)}（マージ済み、未コミットなし）",
-                          {"repo": repo, "path": path, "branch": name, "sha": entry.get("HEAD"),
+            detail.append("一緒に削除される、Git が無視しているファイル: " + ", ".join(status[1]))
+        # 作成しただけでコミットの無い worktree も、先頭のコミットは既定のブランチに含まれる。マージされたとは限らない
+        why = "未マージのコミットなし" if state == "merged" else "PR はマージ済み"
+        items.append(item("confirm", "git-worktree", f"worktree {short(path)}（{why}、未コミットの変更なし）",
+                          {"repo": repo, "path": path, "branch": name, "sha": entry.get("HEAD"), "checked": checked,
                            "pr": None if state == "merged" else state["number"]},
                           size_kb=du_kb(path), detail=detail))
 
@@ -378,7 +409,9 @@ def scan_repo(repo, stale_days, cwds):
                               {"repo": repo, "sha": sha}, detail=[stat] if stat else []))
 
     for workdir in [repo] + [entry["path"] for entry in worktrees[1:] if os.path.isdir(entry["path"])]:
-        items.extend(scan_artifacts(workdir, stale_days, cwds))
+        artifacts, skipped = scan_artifacts(workdir, stale_days, cwds)
+        items.extend(artifacts)
+        notes.extend(skipped)
     return items, notes
 
 
@@ -561,6 +594,8 @@ def apply_worktree(data, ctx):
     status = worktree_status(path)
     if status is None or status[0]:
         return False, f"worktree {short(path)} に未コミットか未追跡のファイルがあるため、削除しませんでした"
+    if any(changed_since(os.path.join(path, name), data["checked"]) for name in status[1]):
+        return False, f"worktree {short(path)} の、Git が無視しているファイルが調査後に変更されたため、削除しませんでした"
     if is_busy(path, ctx["cwds"]):
         return False, f"worktree {short(path)} で実行中のプロセスがあるため、削除しませんでした"
     merged = is_ancestor(repo, sha, base)
@@ -595,7 +630,7 @@ def apply_artifacts(data, ctx):
         return False, f"{short(workdir)} で実行中のプロセスがあるため、生成物を削除しませんでした"
     removed, kept = [], []
     for path in data["paths"]:
-        if not artifact_ok(workdir, path):
+        if not artifact_ok(workdir, path) or contains_repo(path):
             kept.append(path)
             continue
         try:

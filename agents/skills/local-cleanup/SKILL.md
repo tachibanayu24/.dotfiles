@@ -35,7 +35,7 @@ python3 ~/.agents/skills/local-cleanup/scripts/cleanup.py apply --confirmed c3
 
 - マージ済みのブランチ（`git branch -d`。git が未マージと判断したら削除されない）
 - 実体が無い worktree の登録
-- 30 日以上更新していないリポジトリの `node_modules`、`.next`、`dist`、`target`、`.venv`、`.turbo`（Git が無視していて、追跡されたファイルを含まないものだけ）
+- 30 日以上更新していないリポジトリの `node_modules`、`.next`、`dist`、`target`、`.venv`、`.turbo`（Git が無視していて、追跡されたファイルも別のリポジトリも含まないものだけ）
 - Docker の dangling image、build cache、使われていない network
 - Homebrew、npm、pnpm、uv、pip のキャッシュ。サイズに `≤` が付くものは全体の大きさで、実際に削除されるのは使われていない分だけ
 
@@ -44,7 +44,7 @@ python3 ~/.agents/skills/local-cleanup/scripts/cleanup.py apply --confirmed c3
 - 停止しているコンテナ（volume に保存していないデータも消える）と、どのコンテナも使っていない volume（中のデータは元に戻せない）
 - どのコンテナも使っていないイメージ（次に使うときに pull か build が必要）
 - squash merge されたブランチ（PR がマージ済みで、先頭のコミットが同じものだけ。`git branch -D` で削除する）
-- マージ済みで未コミットの変更が無い worktree（`.env` など、Git が無視しているファイルも一緒に削除される。一覧に表示される）
+- 未マージのコミットも未コミットの変更も無い worktree（作成しただけで、まだコミットの無いものも含む。`.env` など、Git が無視しているファイルも一緒に削除される。一覧にすべて表示され、調査後に変更されていれば削除されない）
 - 30 日より古い stash
 - Homebrew の、依存関係としてインストールされ、現在は不要になった formula
 
