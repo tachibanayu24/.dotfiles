@@ -247,7 +247,7 @@ def take_lock(owner, wait=TAKEOVER_SECONDS, pause=1):
     """同時に 1 つだけ動作させるためのロックを取る。取れたらそのファイルを返す。同じ cmux の常駐プロセスが既に動作していれば None。
 
     cmux は、自分が起動したプロセスからの操作しか受け付けない。cmux を再起動すると、前の cmux が起動した常駐プロセスは
-    操作できなくなるので、ロックファイルに所有者の cmux の PID を書いておき、前の常駐プロセスの終了を待って引き継ぐ。
+    新しい cmux を操作できなくなるので、ロックファイルに所有者の cmux の PID を書いておき、前の常駐プロセスの終了を待って引き継ぐ。
     """
     os.makedirs(os.path.dirname(LOCK), exist_ok=True)
     lock = open(LOCK, "a+")

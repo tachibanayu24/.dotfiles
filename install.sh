@@ -402,9 +402,9 @@ if [ "$HEADLESS" -eq 0 ]; then
     link "$DOTPATH/cmux/dock-control" "$HOME/.config/cmux/dock-control"
     # 左のサイドバー。リンクを作成しただけでは切り替わらない。使うときは cmux sidebar select fleet を実行する
     link "$DOTPATH/cmux/sidebars/fleet.js" "$HOME/.config/cmux/sidebars/fleet.js"
-    # サイドバーにマシンの状態を渡す常駐プロセス。cmux の中で開いたシェルが起動する（.zshrc）
+    # サイドバーにマシンの状態を渡す常駐プロセス。cmux の中で開いたシェルがこのプロセスを起動する（.zshrc）
     link "$DOTPATH/cmux/sidebar-feed.py" "$HOME/.config/cmux/sidebar-feed.py"
-    # スクリーンショットと Downloads を別のマシンへ同期し続ける常駐プロセス。端末のシェルが起動する（.zshrc）
+    # スクリーンショットと Downloads を別のマシンへ同期し続ける常駐プロセス。端末のシェルがこのプロセスを起動する（.zshrc）
     link "$DOTPATH/remote/mirror.py" "$HOME/.config/remote/mirror.py"
     link "$DOTPATH/karabiner/karabiner.json" "$HOME/.config/karabiner/karabiner.json"
 
