@@ -101,7 +101,7 @@ Claude Code は、`/config` での変更、モデルの切り替え、プラグ�
 
 `claude/hooks/rm-rewrite.mjs` は、削除対象を実行前に確定できない `rm`（`cd` と同じコマンドにある相対パスの `dir/*`、空かもしれない変数の直下の `$VAR/*`）と、zsh 固有の `${(f)…}` のような展開フラグを拒否し、Claude に書き直させる。Claude Code はこれらの書き方に対して yolo モードでも確認を求めるので、その確認が本人に届かないようにする。
 
-`claude/hooks/chrome-profile.mjs` は、Claude in Chrome の最初の操作の前に、Chrome のプロファイルを確認させる。セッションごとに、`https://myaccount.google.com/` を開いてログイン中の Google アカウントを読むまで、ほかのページの操作を拒否する（ブラウザを切り替えると、もう一度確認させる）。アカウントが話題に合うかどうかの判断は、エージェントへの指示（`agents/AGENTS.md` の「ブラウザ」）に従って Claude がする。
+`claude/hooks/chrome-profile.mjs` は、Claude in Chrome の最初の操作の前に、Chrome のプロファイルを確認させる。セッションごとに、タブを指定して `https://myaccount.google.com/` を開き、同じタブでログイン中の Google アカウントを読むまで、ほかのページの操作を拒否する（ブラウザを切り替えたときと、確認から 12 時間たったときは、もう一度確認させる。`browser_batch` の中でのブラウザの切り替えは拒否する）。フックを実行できないとき（`node` が無いなど）は、Claude in Chrome の操作を止める。アカウントが話題に合うかどうかの判断は、エージェントへの指示（`agents/AGENTS.md` の「ブラウザ」）に従って Claude がする。
 
 ほかのフックは [cc-notifier](https://github.com/tachibanayu24/cc-notifier) のスクリプトを呼び出す。ターンの終了と確認待ちを Android へ通知し、ウィジェットにセッションの状態を表示する。新しいマシンでは、cc-notifier を clone して `~/.claude/hooks/cc-notifier-hook.mjs` から `hooks/cc-notifier-hook.mjs` へ、`~/.local/bin/cc-notify` から `hooks/cc-notify.mjs` へリンクを作成し、送信先と共有シークレットを `~/.config/cc-notifier/env` に書く（このリポジトリには含めない）。`cc-notify` は LLM が本人を呼び出すためのコマンドで、呼び出す基準は `agents/AGENTS.md` にある。`~/.config/cc-notifier/env` が無いマシンでは、フックは何も送信しない。
 
