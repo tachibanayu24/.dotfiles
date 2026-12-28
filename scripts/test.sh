@@ -175,6 +175,7 @@ case "$1" in
         printf 'aaa\tapp-db-1\tapp\nbbb\tapp-web-1\tapp\nccc\tlonely\t\n' ;;
     system)
         [ "$DOCKER_MODE" = nodisk ] && exit 1
+        [ "$DOCKER_MODE" = slowdisk ] && { echo asked >> "$DOCKER_ASKED"; exec /usr/bin/python3 -c 'import time; time.sleep(5)'; }
         printf '25.4GB\t18.42GB (72%%)\n31.38MB\t49.15kB (0%%)\n4.412GB\t1.43GB (32%%)\n7.577GB\t5.173GB\n' ;;
     stats)
         printf 'aaa\t1.50%%\t512MiB / 8GiB\nbbb\t0.25%%\t1.5GiB / 8GiB\nccc\t10.00%%\t100MiB / 8GiB\nzzz\t50.00%%\t9GiB / 8GiB\n' ;;
@@ -182,7 +183,7 @@ case "$1" in
 esac
 DOCKER
 chmod +x "$STUB/docker"
-HOME="$TMP" PATH="$STUB:$SAFE_PATH" /usr/bin/python3 - <<'PY'
+HOME="$TMP" PATH="$STUB:$SAFE_PATH" DOCKER_ASKED="$TMP/docker-asked" /usr/bin/python3 - <<'PY'
 import os
 import runpy
 
@@ -199,10 +200,45 @@ assert usage() == {"n": 0, "disk": disk}, "コンテナが無いときの値が�
 feed["_DOCKER_DISK"].update(at=0.0, value=None)
 os.environ["DOCKER_MODE"] = "nodisk"
 assert usage()["disk"] is None and usage()["n"] == 3, "ディスクの使用量を取得できないときの値が期待と異なる"
+# ディスクの使用量の取得がタイムアウトしても、ほかの値は返す。間隔が経過するまでは、再度の取得を待たない
+feed["_DOCKER_DISK"].update(at=0.0, value=None, slow=False)
+os.environ["DOCKER_MODE"] = "slowdisk"
+usage.__globals__["DOCKER_DISK_TIMEOUT"] = 1
+assert usage() == {"n": 3, "cpu": 12, "mem": 2148, "cap": 8192,
+                   "top": [["app", 2, 2048], ["lonely", 1, 100]], "more": 0, "disk": None}, usage()
+assert usage()["n"] == 3
+assert open(os.environ["DOCKER_ASKED"]).read().count("asked") == 1, "タイムアウトした取得を、間隔を空けずに繰り返した"
 os.environ["DOCKER_MODE"] = "down"
 assert usage() is None, "Docker が停止しているのに値を返した"
 PY
 rm "$STUB/docker"
+
+echo "== サイドバーの通信量 =="
+cat > "$STUB/route" <<'ROUTE'
+#!/bin/sh
+echo "  interface: $FAKE_INTERFACE"
+ROUTE
+cat > "$STUB/netstat" <<'NETSTAT'
+#!/bin/sh
+echo "Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll"
+case "$3" in
+    en0) echo "en0        1500  <Link#14>   aa:bb:cc:dd:ee:ff 111 0 222222 333 0 444444 0" ;;
+    utun5) echo "utun5      1280  <Link#25>                     111 0 222222 333 0 444444 0" ;;
+esac
+NETSTAT
+chmod +x "$STUB/route" "$STUB/netstat"
+PATH="$STUB:$SAFE_PATH" /usr/bin/python3 - <<'PY'
+import os
+import runpy
+
+counters = runpy.run_path("cmux/sidebar-feed.py")["counters"]
+os.environ["FAKE_INTERFACE"] = "en0"
+assert counters() == ("en0", 222222, 444444), counters()
+# VPN のインターフェースの行には Address の列が無い
+os.environ["FAKE_INTERFACE"] = "utun5"
+assert counters() == ("utun5", 222222, 444444), counters()
+PY
+rm "$STUB/route" "$STUB/netstat"
 
 echo "== サイドバーのエージェント状態 =="
 cat > "$STUB/agent-board" <<'BOARD'
@@ -1334,12 +1370,14 @@ cat > "$ch/bin/cmux-tui" <<'STUB'
 import json, os, sys
 assert sys.argv[1:] == ["agent", "hook", "install", "claude", "codex"], sys.argv
 home = os.environ["HOME"]
+# 本物は、設定の場所を指定する環境変数があれば HOME より優先する
+places = {"claude": os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"), "codex": os.environ.get("CODEX_HOME") or os.path.join(home, ".codex")}
 def entry(agent, event):
     return {"hooks": [{"command": "\"${CMUX_TUI_HOOK:-:}\" '%s' '%s';#cmux-tui-journal-hook" % (agent, event), "timeout": 5, "type": "command"}]}
 events = os.environ.get("FAKE_EVENTS", "Stop,Setup").split(",")
-for agent, path in (("claude", ".claude/settings.json"), ("codex", ".codex/hooks.json")):
-    os.makedirs(os.path.dirname(os.path.join(home, path)), exist_ok=True)
-    with open(os.path.join(home, path), "w") as f:
+for agent, name in (("claude", "settings.json"), ("codex", "hooks.json")):
+    os.makedirs(places[agent], exist_ok=True)
+    with open(os.path.join(places[agent], name), "w") as f:
         json.dump({"hooks": {e: [entry(agent, e)] for e in events}}, f)
 STUB
 chmod +x "$ch/bin/cmux-tui"
@@ -1381,6 +1419,9 @@ FAKE_EVENTS=Setup sync_hooks > /dev/null
 [ "$(hook_commands "$ch/repo/claude/settings.json")" = "Setup:\"\${CMUX_TUI_HOOK:-:}\" 'claude' 'Setup' Stop:mine" ] || die "古い cmux のフックが残ったか、自分で書いたフックが消えた: $(hook_commands "$ch/repo/claude/settings.json")"
 [ "$(hook_commands "$ch/repo/codex/hooks.json")" = "Setup:\"\${CMUX_TUI_HOOK:-:}\" 'codex' 'Setup'" ] || die "フックが無くなったイベントが残った"
 [ ! -e "$ch/home/.claude" ] && [ ! -e "$ch/home/.codex" ] && [ ! -e "$ch/home/.local" ] || die "フックの取り込みが HOME の設定を変更した"
+# 設定の場所を指定する環境変数があっても、その場所には書き込まない
+CLAUDE_CONFIG_DIR="$ch/mine-claude" CODEX_HOME="$ch/mine-codex" sync_hooks --check > /dev/null 2>&1 || true
+[ ! -e "$ch/mine-claude" ] && [ ! -e "$ch/mine-codex" ] || die "フックの取り込みが、環境変数で指定された設定を変更した"
 if HOME="$ch/home" PATH="$SAFE_PATH" python3 cmux/sync-hooks.py --repo "$ch/repo" --cmux-tui "$ch/nope" > /dev/null 2>&1; then die "cmux-tui が無いのに終了コードが 0"; fi
 echo "ok"
 
