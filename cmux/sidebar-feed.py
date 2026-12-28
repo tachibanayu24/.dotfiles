@@ -34,6 +34,7 @@ GITHUB_MAX_AGE = 30 * 60
 DOCKER_INTERVAL = 30
 DOCKER_MAX_AGE = 2 * 60
 DOCKER_DISK_INTERVAL = 5 * 60  # ディスクの使用量は増減がゆっくりなので、間隔を空ける
+DOCKER_DISK_TIMEOUT = 60
 DOCKER_TOP = 30  # 内訳を渡すプロジェクトの数の上限。説明文が長くなりすぎるのを防ぐための上限で、通常はすべて渡される
 REMOTE_INTERVAL = 15  # 別のマシンの状態を再取得する間隔
 REMOTE_MAX_AGE = 60
@@ -94,8 +95,9 @@ def counters():
         return None
     for line in sh("netstat", "-ibn", "-I", route.group(1)).splitlines():
         fields = line.split()
-        if len(fields) >= 10 and fields[2].startswith("<Link"):
-            return route.group(1), int(fields[6]), int(fields[9])
+        # utun（VPN）の行には Address の列が無いので、列は行末から数える（末尾は Ibytes Opkts Oerrs Obytes Coll）
+        if len(fields) >= 9 and fields[2].startswith("<Link"):
+            return route.group(1), int(fields[-5]), int(fields[-2])
     return None
 
 
@@ -288,19 +290,26 @@ def megabytes(text):
         return None
 
 
-_DOCKER_DISK = {"at": 0.0, "value": None}
+_DOCKER_DISK = {"at": 0.0, "value": None, "slow": False}
 
 
 def docker_disk(now=None):
     """イメージ、コンテナ、ボリューム、ビルドキャッシュが使っているディスクの合計と、そのうち削除できる量（MB）を返す。
 
     取得できなければ None。前回の取得から DOCKER_DISK_INTERVAL が経過するまでは、保持している値を返す。
+    応答が遅くてタイムアウトしたときも、同じ間隔が経過するまで再度の取得を待つ（毎回待つと、ほかの値の更新まで遅れる）。
     """
     now = time.time() if now is None else now
-    if _DOCKER_DISK["value"] is not None and 0 <= now - _DOCKER_DISK["at"] < DOCKER_DISK_INTERVAL:
+    recent = 0 <= now - _DOCKER_DISK["at"] < DOCKER_DISK_INTERVAL
+    if recent and (_DOCKER_DISK["value"] is not None or _DOCKER_DISK["slow"]):
         return _DOCKER_DISK["value"]
-    listing = subprocess.run(["docker", "system", "df", "--format", "{{.Size}}\t{{.Reclaimable}}"],
-                             capture_output=True, text=True, timeout=60)
+    try:
+        listing = subprocess.run(["docker", "system", "df", "--format", "{{.Size}}\t{{.Reclaimable}}"],
+                                 capture_output=True, text=True, timeout=DOCKER_DISK_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        _DOCKER_DISK.update(at=now, slow=True)
+        return _DOCKER_DISK["value"]
+    _DOCKER_DISK["slow"] = False
     if listing.returncode != 0:
         return None
     used, spare = 0.0, 0.0

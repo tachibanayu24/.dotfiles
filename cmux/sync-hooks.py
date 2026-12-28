@@ -36,8 +36,10 @@ def find_cmux_tui(given):
 def generate(cmux_tui):
     """空のホームディレクトリに cmux のフックを追加させ、書き込まれた内容を読み込む。手元の設定は変更させない。"""
     with tempfile.TemporaryDirectory() as home:
+        # cmux-tui は、設定の場所を指定する環境変数があれば HOME より優先する。残すと、手元の設定に書き込まれる
+        env = {key: value for key, value in os.environ.items() if key not in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")}
         subprocess.run([cmux_tui, "agent", "hook", "install"] + [agent for agent, _, _ in TARGETS],
-                       env=dict(os.environ, HOME=home), check=True, stdout=subprocess.DEVNULL)
+                       env=dict(env, HOME=home), check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=60)
         generated = {}
         for agent, written, _ in TARGETS:
             with open(os.path.join(home, written)) as f:
@@ -90,8 +92,11 @@ def main():
             continue
         stale.append(tracked)
         if not args.check:
-            with open(path, "w") as f:
+            # 使用中の設定（~/.claude/settings.json の実体）なので、途中まで書いた内容を読ませない
+            with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(path), delete=False) as f:
                 f.write(after)
+            shutil.copymode(path, f.name)
+            os.replace(f.name, path)
 
     if not stale:
         print("cmux のフックは最新の状態です")
