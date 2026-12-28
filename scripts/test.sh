@@ -346,6 +346,77 @@ assert kept == [6, 7, 8, 100, 200], kept
 print("ok")
 PY
 
+echo "== つながれた側に残った端末の掃除 =="
+/usr/bin/python3 - <<'PY'
+import importlib.machinery, importlib.util
+loader = importlib.machinery.SourceFileLoader("tidy", "remote/tidy")
+tidy = importlib.util.module_from_spec(importlib.util.spec_from_loader("tidy", loader))
+loader.exec_module(tidy)
+
+assert tidy.seconds("05") == 5 and tidy.seconds("02:05") == 125 and tidy.seconds("1-01:00:00") == 90000, "ps の経過時間を読み違えた"
+
+OLD = 3600
+terminals = [
+    {"id": "t-exited", "lifecycle": "exited", "title": "done"},
+    {"id": "t-shown", "lifecycle": "running"},      # 画面に出ている、待っているだけのシェル
+    {"id": "t-agent", "lifecycle": "running", "title": "busy"},  # 画面に出ていないが、エージェントが動いている
+    {"id": "t-orphan", "lifecycle": "running"},     # 画面に出ていなくて、シェルが待っているだけ
+    {"id": "t-young", "lifecycle": "running"},      # 開いたばかり
+    {"id": "t-unknown", "lifecycle": "running"},    # プロセスが分からない
+]
+pids = {"t-shown": 10, "t-agent": 20, "t-orphan": 30, "t-young": 40, "t-unknown": -1}
+table = {
+    10: (1, OLD, "zsh"),
+    20: (1, OLD, "sh"), 21: (20, OLD, "zsh"), 22: (21, OLD, "2.1.358"),
+    30: (1, OLD, "sh"), 31: (30, OLD, "zsh"),
+    40: (1, 5, "zsh"),
+}
+clients = [{"attached_terminal_ids": []}, {"attached_terminal_ids": ["t-shown"]}]
+tabs = [{"id": "tab-%s" % t["id"], "content_kind": "terminal", "content_id": t["id"]} for t in terminals]
+tabs.append({"id": "tab-web", "content_kind": "browser", "content_id": "b1"})
+screens = [
+    {"workspace_id": "w-live", "layout": {"root": {"kind": "split", "children": [
+        {"kind": "leaf", "tab_ids": ["tab-t-shown"]}, {"kind": "leaf", "tab_ids": ["tab-t-exited"]}]}}},
+    {"workspace_id": "w-agent", "layout": {"root": {"kind": "leaf", "tab_ids": ["tab-t-agent"]}}},
+    {"workspace_id": "w-orphan", "layout": {"root": {"kind": "leaf", "tab_ids": ["tab-t-orphan"]}}},
+    {"workspace_id": "w-web", "layout": {"root": {"kind": "leaf", "tab_ids": ["tab-web"]}}},
+    {"workspace_id": "w-young", "layout": {"root": {"kind": "leaf", "tab_ids": ["tab-t-young", "tab-t-unknown"]}}},
+]
+workspaces = [{"id": w, "name": w} for w in ("w-live", "w-agent", "w-orphan", "w-web", "w-young", "w-empty")]
+got = tidy.plan(terminals, clients, tabs, screens, workspaces, pids.get, table)
+closed = sorted(ident for _, ident, _, _ in got)
+assert closed == ["t-exited", "t-orphan", "w-empty", "w-orphan"], closed
+PY
+# 実物の流れ: cmux と ps を偽物にして、閉じる命令が選んだものにだけ出る
+tidy_home="$TMP/tidy"
+mkdir -p "$tidy_home/.local/bin" "$TMP/tidy-bin"
+cat > "$tidy_home/.local/bin/cmux-tui" <<'CMUX'
+#!/bin/sh
+shift 2
+if [ "$1" = --json ]; then
+    case "$2 $3 $4" in
+        "terminal list "*) echo '[{"id":"t1","lifecycle":"exited"},{"id":"t2","lifecycle":"running","title":"work"},{"id":"t3","lifecycle":"running"}]' ;;
+        "client list "*) echo '[{"attached_terminal_ids":[]}]' ;;
+        "tab list "*) echo '[{"id":"a","content_kind":"terminal","content_id":"t2"},{"id":"b","content_kind":"terminal","content_id":"t3"}]' ;;
+        "screen list "*) echo '[{"workspace_id":"w1","layout":{"root":{"tab_ids":["a"]}}},{"workspace_id":"w2","layout":{"root":{"tab_ids":["b"]}}}]' ;;
+        "workspace list "*) echo '[{"id":"w1","name":"one"},{"id":"w2","name":"two"}]' ;;
+        "terminal t2 process") echo '{"pid":20}' ;;
+        "terminal t3 process") echo '{"pid":30}' ;;
+        *) exit 1 ;;
+    esac
+else
+    echo "$*" >> "$HOME/closed"
+fi
+CMUX
+printf '#!/bin/sh\nprintf "%%s\\n" "20 1 01:00:00 -zsh" "21 20 01:00:00 /x/claude" "30 1 01:00:00 -zsh"\n' > "$TMP/tidy-bin/ps"
+chmod +x "$tidy_home/.local/bin/cmux-tui" "$TMP/tidy-bin/ps"
+HOME="$tidy_home" PATH="$TMP/tidy-bin:$SAFE_PATH" remote/tidy -n > "$TMP/tidy.out"
+[ ! -e "$tidy_home/closed" ] || die "-n なのに閉じた"
+[ "$(cut -f4 "$TMP/tidy.out" | tr '\n' ' ')" = "t1 t3 w2 " ] || die "閉じる対象が違う: $(cat "$TMP/tidy.out")"
+HOME="$tidy_home" PATH="$TMP/tidy-bin:$SAFE_PATH" remote/tidy > /dev/null
+[ "$(tr '\n' ',' < "$tidy_home/closed")" = "terminal t1 close,terminal t3 close,workspace w2 close," ] || die "閉じた対象が違う: $(cat "$tidy_home/closed")"
+echo "ok"
+
 echo "== ファイルを本人の画面で開く =="
 cat > "$STUB/cmux" <<'CMUX'
 #!/bin/sh
@@ -878,6 +949,7 @@ for mode in desktop headless; do
     assert_link "$home/.agents/skills/local-cleanup" "$ROOT/agents/skills/local-cleanup"
     assert_link "$home/.local/bin/show" "$ROOT/remote/show"
     assert_link "$home/.local/bin/agent-sessions" "$ROOT/remote/agent-sessions"
+    assert_link "$home/.local/bin/remote-tidy" "$ROOT/remote/tidy"
     [ "$(sort "$home/.codex/config.toml")" = "$(printf '%s\n' 'model = "gpt-6.3-astra"' 'model_reasoning_effort = "medium"' 'project_doc_fallback_filenames = ["CLAUDE.md"]')" ] || die "Codex の設定が入っていない: $mode"
     grep -rqx "previous zshrc" "$home/.dotfiles-backup" || die "既存の .zshrc が退避されていない: $mode"
     grep -rqx "previous claude" "$home/.dotfiles-backup" || die "既存の CLAUDE.md が退避されていない: $mode"
