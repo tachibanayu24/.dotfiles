@@ -425,7 +425,8 @@ def probe(directories):
     if agents is not None:
         found["agents"] = {"run": sum(1 for row in agents if row["phase"] == "busy"), "all": len(agents)}
     if containers is not None:
-        found["docker"] = {key: containers[key] for key in ("n", "cpu", "mem", "cap") if key in containers}
+        # ディスクは、取得に時間がかかるので渡さない
+        found["docker"] = {key: containers[key] for key in ("n", "cpu", "mem", "cap", "top", "more") if key in containers}
     found["git"] = {directory: got[("git", directory)] for directory in directories if got.get(("git", directory))}
     return found
 

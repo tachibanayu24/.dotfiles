@@ -310,6 +310,17 @@ for (const text of ["COMMAND CENTER", "alpha", "WAIT", "feat/y", "#7", ":3000+",
   assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
 }
 assert.ok(!texts(drawn).includes("OFFLINE"));
+// 接続先のコンテナは、手元のものとは別の区画に、マシンの名前を付けて表示する。接続先にコンテナが無ければ、区画を表示しない
+machine({ name: "box", up: true, disk: { pct: 10 }, docker: { n: 1, cpu: 3, mem: 512, cap: 16384, top: [["voice", 1, 512]], more: 0 } },
+  { n: 3, cpu: 12, mem: 2148, cap: 8192, top: [["app", 2, 2048]], more: 0 });
+drawn = draw();
+assert.equal(texts(drawn).filter((text) => text === "DOCKER").length, 2, "接続先のコンテナの区画が無い");
+for (const text of ["app", "voice", "1 container", "3 containers", "512M"]) assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
+const named = texts(drawn).filter((text) => text === "box").length;
+machine({ name: "box", up: true, disk: { pct: 10 }, docker: { n: 0 } }, { n: 3, cpu: 12, mem: 2148, cap: 8192, top: [["app", 2, 2048]], more: 0 });
+drawn = draw();
+assert.equal(texts(drawn).filter((text) => text === "DOCKER").length, 1);
+assert.equal(named, texts(drawn).filter((text) => text === "box").length + 1, "コンテナの区画に、接続先の名前が無い");
 machine({ name: "box", up: false });
 drawn = draw();
 assert.ok(texts(drawn).includes("OFFLINE"), "接続できないマシンを OFFLINE と表示していない");
