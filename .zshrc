@@ -432,6 +432,7 @@ rdev() {
   _remote_dev_host || return 1
   local dir=${${1:-$PWD}:A} there
   there=$(_remote_place $dir) || return 1
+  _remote_tidy
   # 初期コマンドは端末のプロセスそのものになり、終わると端末ごと閉じる。最後にログインシェルへ入れ替える
   command cmux ssh "$REMOTE_DEV_HOST" --name "${dir:t}" --command "cd $there && exec zsh -li"
 }
@@ -442,10 +443,21 @@ rcc() {
   _remote_dev_host || return 1
   local dir=${PWD:A} there opened
   there=$(_remote_place $dir) || return 1
+  _remote_tidy
   opened=$(command cmux ssh "$REMOTE_DEV_HOST" --name "${dir:t}" --command "cd $there && exec zsh -li" < /dev/null 2> /dev/null) \
     && [[ "$opened" =~ 'workspace:[0-9]+' ]] || { print -u2 "開けなかった: ${dir:t}"; return 1 }
   _remote_type $MATCH "claude${@:+ ${(j: :)${(q)@}}}" || { print -u2 "シェルが出てこない: ${dir:t}"; return 1 }
 }
+
+# rtidy [-n]: 接続先の cmux に残った、使われていない端末とワークスペースを閉じる（-n は一覧だけ）。
+# 手元でワークスペースを閉じても、接続先には端末が残ってたまる。閉じるのは、終了した端末、どの画面にも出ていなくて
+# シェルが待っているだけの端末、端末が残らないワークスペース（選び方は remote/tidy）。何かが動いている端末は閉じない。
+# rdev、rcc、rrestore は、開く前にこれを流す
+rtidy() {
+  _remote_dev_host || return 1
+  command ssh -o BatchMode=yes -o ConnectTimeout=5 "$REMOTE_DEV_HOST" "~/.local/bin/remote-tidy${1:+ ${(q)1}}" < /dev/null
+}
+_remote_tidy() { rtidy > /dev/null 2>&1; return 0 }
 
 # 手元の場所 $1 を、接続先での書き方（~/…）にする。ホームの下でなければ失敗する
 _remote_place() {
@@ -484,6 +496,7 @@ rrestore() {
   listing=$(command ssh -o BatchMode=yes -o ConnectTimeout=5 "$REMOTE_DEV_HOST" '~/.local/bin/agent-sessions --lost') || {
     print -u2 "接続先から一覧を取れない: $REMOTE_DEV_HOST"; return 1
   }
+  [[ "$1" == -n ]] || _remote_tidy
   while IFS=$'\t' read -r cwd id name; do
     [[ -n "$cwd" && "$id" =~ '^[0-9a-f-]+$' ]] || continue
     count=$((count + 1))

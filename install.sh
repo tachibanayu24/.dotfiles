@@ -368,6 +368,7 @@ echo "=== エージェントが使うコマンド ==="
 link "$DOTPATH/remote/show" "$HOME/.local/bin/show"
 # 動いているセッションを書き留める。再起動のあとに開き直すため（Claude Code のフックが呼ぶ）
 link "$DOTPATH/remote/agent-sessions" "$HOME/.local/bin/agent-sessions"
+link "$DOTPATH/remote/tidy" "$HOME/.local/bin/remote-tidy"
 
 echo "=== Claude Code の設定 ==="
 link "$DOTPATH/claude/settings.json" "$HOME/.claude/settings.json"

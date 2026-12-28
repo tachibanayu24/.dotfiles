@@ -1,0 +1,131 @@
+#!/usr/bin/python3
+"""つながれた側の cmux に残った、使われていない端末とワークスペースを閉じる。
+
+使い方: remote-tidy [-n]   （-n は、閉じずに一覧だけを出す）
+
+手元の cmux でワークスペースを閉じても、つながれた側には端末とワークスペースが残ってたまる。
+閉じてよいものだけを機械的に選ぶ（手で選ぶと、動いているセッションを巻き込む）。
+
+閉じるもの
+- 終了した端末
+- 動いている端末のうち、どの画面にも出ていなくて（クライアントが付いていない）、シェルが入力を待っているだけのもの
+- 端末が 1 つも残らないワークスペース
+
+閉じないもの
+- 何かが動いている端末（エージェント、ジョブ）。画面に出ていなくても残す
+- 画面に出ている端末
+- 開いたばかりの端末（クライアントが付く前に閉じないため）
+"""
+
+import json
+import os
+import subprocess
+import sys
+
+CMUX = [os.path.expanduser("~/.local/bin/cmux-tui"), "--session", "cmux"]
+SHELLS = ("zsh", "bash", "sh", "fish")
+YOUNG_SECONDS = 120  # これより新しい端末は、まだクライアントが付いていないだけかもしれない
+
+
+def cmux(*args):
+    done = subprocess.run([*CMUX, "--json", *args], capture_output=True, text=True, timeout=20)
+    if done.returncode != 0:
+        raise RuntimeError(done.stderr.strip() or done.stdout.strip())
+    return json.loads(done.stdout)
+
+
+def processes():
+    """{PID: (親の PID, 動いてからの秒数, コマンドの名前)}"""
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,etime=,comm="], capture_output=True, text=True, timeout=20).stdout
+    table = {}
+    for line in out.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) == 4:
+            table[int(parts[0])] = (int(parts[1]), seconds(parts[2]), os.path.basename(parts[3]).lstrip("-"))
+    return table
+
+
+def seconds(etime):
+    """ps の etime（[[日-]時:]分:秒）を秒にする。"""
+    days, _, rest = etime.rpartition("-")
+    total = 0
+    for part in rest.split(":"):
+        total = total * 60 + int(part)
+    return total + int(days or 0) * 86400
+
+
+def idle_shell(pid, table):
+    """PID とその子孫がシェルだけで、開いたばかりでもない。"""
+    if pid not in table or table[pid][1] < YOUNG_SECONDS:
+        return False
+    family, grew = {pid}, True
+    while grew:
+        more = {p for p, (parent, _, _) in table.items() if parent in family} - family
+        family |= more
+        grew = bool(more)
+    return all(table[p][2] in SHELLS for p in family)
+
+
+def plan(terminals, clients, tabs, screens, workspaces, pid_of, table):
+    """閉じる端末とワークスペースを選ぶ。[(種類, ID, 名前, 理由)]"""
+    shown = {t for c in clients for t in c.get("attached_terminal_ids") or []}
+    closing = []
+    for t in terminals:
+        if t.get("lifecycle") == "exited":
+            closing.append(("terminal", t["id"], t.get("title") or "", "終了している"))
+        elif t["id"] not in shown and idle_shell(pid_of(t["id"]), table):
+            closing.append(("terminal", t["id"], t.get("title") or "", "画面に出ていなくて、シェルが待っているだけ"))
+    gone = {i for _, i, _, _ in closing}
+    known = {t["id"] for t in terminals}
+    # 端末でないタブ（ブラウザなど）と、一覧に無い端末のタブは、残るものとして数える
+    kept = {tab["id"] for tab in tabs
+            if not (tab.get("content_kind") == "terminal" and (tab.get("content_id") in gone or tab.get("content_id") not in known))}
+    used = set()
+    for screen in screens:
+        if tab_ids(screen.get("layout", {}).get("root")) & kept:
+            used.add(screen.get("workspace_id"))
+    for w in workspaces:
+        if w["id"] not in used:
+            closing.append(("workspace", w["id"], w.get("name") or "", "端末が残らない"))
+    return closing
+
+
+def tab_ids(node):
+    if not isinstance(node, dict):
+        return set()
+    found = set(node.get("tab_ids") or [])
+    for value in node.values():
+        if isinstance(value, dict):
+            found |= tab_ids(value)
+        elif isinstance(value, list):
+            for child in value:
+                found |= tab_ids(child)
+    return found
+
+
+def main():
+    dry = sys.argv[1:] == ["-n"]
+    if sys.argv[1:] and not dry:
+        sys.exit(__doc__.split("\n\n")[1].strip())
+    if not os.access(CMUX[0], os.X_OK):
+        return
+
+    def pid_of(terminal):
+        try:
+            return int(cmux("terminal", terminal, "process", "show").get("pid"))
+        except (RuntimeError, ValueError, TypeError, OSError, subprocess.SubprocessError):
+            return -1  # 分からないものは閉じない
+
+    try:
+        closing = plan(cmux("terminal", "list"), cmux("client", "list"), cmux("tab", "list"), cmux("screen", "list"),
+                       cmux("workspace", "list"), pid_of, processes())
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
+        sys.exit("cmux の状態を読めない: %s" % error)
+    for kind, ident, name, why in closing:
+        print("%s\t%s\t%s\t%s" % ("ワークスペース" if kind == "workspace" else "端末", name or "-", why, ident))
+        if not dry:
+            subprocess.run([*CMUX, kind, ident, "close"], capture_output=True, timeout=20)
+
+
+if __name__ == "__main__":
+    main()

@@ -20,6 +20,8 @@ done
 print -r -- '#!/bin/sh
 # rrestore が、接続先の書き留めを読む
 if [ "$1" != -G ]; then
+  printf "%s\n" "$*" >> "'$tmp'/ssh.all"
+  case "$*" in *remote-tidy*) exit 0 ;; esac
   [ -f "'$tmp'/lost" ] || exit 255
   cat "'$tmp'/lost"; exit 0
 fi
@@ -94,6 +96,14 @@ check "画面共有の接続先を分けられる" "$(args open)" "vnc://u-box-a
 rscreen other
 check "画面共有の接続先を引数で渡せる" "$(args open)" "vnc://u-other@other.example"
 
+# 開く前に、接続先に残った端末を掃除する。-n は掃除もしない
+tidied() { grep -c "remote-tidy" $tmp/ssh.all 2> /dev/null; rm -f $tmp/ssh.all }
+rm -f $tmp/ssh.all; rdev > /dev/null; check "rdev は開く前に掃除する" "$(tidied)" 1
+rm -f $tmp/cmux.args
+rcc > /dev/null; check "rcc は開く前に掃除する" "$(tidied)" 1
+rtidy -n; check "rtidy -n は一覧だけ" "$(grep -o "remote-tidy.*" $tmp/ssh.all)" "remote-tidy -n"
+rm -f $tmp/ssh.all $tmp/cmux.all $tmp/cmux.args
+
 # 接続先が再起動したあとに、動いていたセッションを開き直す
 unset REMOTE_SCREEN_HOST
 rm -f $tmp/cmux.all
@@ -102,6 +112,7 @@ printf '%s\t%s\t%s\n' "/far/Work/my app" "11111111-aaaa-4bbb-8ccc-222222222222" 
 check "-n は一覧だけを出す" "$(rrestore -n)" "my app  直す件
 lib  33333333-aaaa-4bbb-8ccc-444444444444"
 check "-n は cmux を呼ばない" "$(cat $tmp/cmux.all 2> /dev/null)" ""
+check "-n は掃除もしない" "$(grep -c remote-tidy $tmp/ssh.all)" 0
 rrestore > /dev/null
 # シェルを開いてから打ち込む（初期コマンドとして起こすと、claude を終了したときにワークスペースごと閉じる）
 check "セッションごとに、その場所のワークスペースを開いて、シェルから再開する" "$(cat $tmp/cmux.all)" "ssh
