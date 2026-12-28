@@ -1,5 +1,5 @@
 #!/bin/bash
-# dotfiles のセットアップ。何度流しても同じ結果になる。途中で質問しない。
+# dotfiles のセットアップ。何度実行しても同じ結果になる。途中で質問しない。
 set -euo pipefail
 
 REPO_URL="https://github.com/tachibanayu24/.dotfiles.git"
@@ -15,15 +15,15 @@ FAILURES=""
 
 usage() {
     cat <<'USAGE'
-dotfiles のセットアップ。何度流しても同じ結果になる。途中で質問しない。
+dotfiles のセットアップを実行します。何度実行しても同じ結果になります。途中で質問しません。
 
-  ./install.sh                     すべて入れる
-  ./install.sh --headless          画面のないマシン向け。GUI アプリとその設定を入れない
-  ./install.sh --no-brew           Homebrew とパッケージの導入を飛ばす
-  ./install.sh --dry-run           何をするかだけ表示する
-  ./install.sh --check             何も変えずに、リンクがリポジトリを指しているかを調べる
+  ./install.sh                     すべてインストールする
+  ./install.sh --headless          画面のないマシン向け。GUI アプリとその設定をインストールしない
+  ./install.sh --no-brew           Homebrew とパッケージのインストールをスキップする
+  ./install.sh --dry-run           実行内容を表示するだけで、何も変更しない
+  ./install.sh --check             何も変更せずに、リンクがリポジトリを指しているかを確認する
 
-リポジトリを取得する前の新しい Mac では、次の 1 行で始められる。
+リポジトリを取得する前の新しい Mac では、次の 1 行で開始できます。
   curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/install.sh | bash
 USAGE
 }
@@ -35,7 +35,7 @@ while [ $# -gt 0 ]; do
         --dry-run) DRY_RUN=1; shift ;;
         --check) CHECK=1; RUN_BREW=0; shift ;;
         -h|--help) usage; exit 0 ;;
-        *) echo "不明な引数: $1" >&2; usage >&2; exit 2 ;;
+        *) echo "不明な引数です: $1" >&2; usage >&2; exit 2 ;;
     esac
 done
 
@@ -47,7 +47,7 @@ run() {
     fi
 }
 
-# 失敗を記録して先へ進む。最後にまとめて表示し、終了コードに反映する
+# 失敗を記録して処理を続ける。最後にまとめて表示し、終了コードに反映する
 fail() {
     echo "! $1" >&2
     FAILURES="${FAILURES}  - $1"$'\n'
@@ -67,48 +67,48 @@ find_brew() {
 ensure_brew() {
     BREW="$(find_brew)"
     if [ -z "$BREW" ]; then
-        echo "Homebrew を入れる（管理者のパスワードを求められることがある）"
+        echo "Homebrew をインストールします（管理者のパスワードを求められることがあります）"
         if [ "$DRY_RUN" -eq 1 ]; then
             echo "  (dry-run) Homebrew の公式インストーラーを実行"
             BREW="brew"
             return 0
         fi
-        # 途中で切れたスクリプトを実行しないよう、取得し終えてから流す
+        # ダウンロードが途中で切れたスクリプトを実行しないよう、取得が完了してから実行する
         local installer
         installer="$(mktemp)"
         if ! curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh -o "$installer"; then
             rm -f "$installer"
-            echo "Homebrew のインストーラーを取得できなかった" >&2
+            echo "Homebrew のインストーラーを取得できませんでした" >&2
             exit 1
         fi
         NONINTERACTIVE=1 /bin/bash "$installer"
         rm -f "$installer"
         BREW="$(find_brew)"
-        [ -n "$BREW" ] || { echo "Homebrew の導入に失敗した" >&2; exit 1; }
+        [ -n "$BREW" ] || { echo "Homebrew のインストールに失敗しました" >&2; exit 1; }
     fi
     local shellenv
     shellenv="$("$BREW" shellenv)"
     eval "$shellenv"
 }
 
-# このスクリプトがリポジトリの中から呼ばれていなければ、取得してから実行し直す
+# このスクリプトがリポジトリの中から実行されていなければ、リポジトリを取得してからその中の install.sh を実行する
 SCRIPT_DIR=""
 if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
     SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fi
 if [ -z "$SCRIPT_DIR" ] || [ ! -f "$SCRIPT_DIR/Brewfile" ]; then
-    echo "=== リポジトリを取得する ==="
+    echo "=== リポジトリの取得 ==="
     if [ -e "$DEFAULT_DOTPATH" ]; then
-        # 既にあるものは書き換えない。このスクリプトと同じ使い方ができるバージョンかだけ確かめる
+        # 既にあるリポジトリは書き換えない。このスクリプトと同じ使い方ができるバージョンかどうかだけを確認する
         if [ ! -f "$DEFAULT_DOTPATH/Brewfile" ] || ! grep -q -- '--headless' "$DEFAULT_DOTPATH/install.sh" 2>/dev/null; then
-            echo "${DEFAULT_DOTPATH} は既にあるが、古いか不完全で、この手順では使えない。" >&2
-            echo "中身を確かめて最新にしてから（git -C \"$DEFAULT_DOTPATH\" pull など）、その中の install.sh を流す。" >&2
+            echo "${DEFAULT_DOTPATH} は既にありますが、古いか不完全なため、この手順では使えません。" >&2
+            echo "内容を確認して最新の状態に更新してから（git -C \"$DEFAULT_DOTPATH\" pull など）、その中の install.sh を実行してください。" >&2
             exit 1
         fi
     else
         if ! git --version >/dev/null 2>&1; then
             if [ "$RUN_BREW" -eq 0 ]; then
-                echo "git が無い。先に git を入れるか、--no-brew を外して流す。" >&2
+                echo "git が見つかりません。先に git をインストールするか、--no-brew を付けずに実行してください。" >&2
                 exit 1
             fi
             ensure_brew
@@ -129,9 +129,9 @@ fi
 DOTPATH="$SCRIPT_DIR"
 
 echo "dotfiles: $DOTPATH"
-[ "$HEADLESS" -eq 1 ] && echo "headless: GUI アプリとその設定は入れない"
+[ "$HEADLESS" -eq 1 ] && echo "headless: GUI アプリとその設定はインストールしません"
 
-# 退避先は、最初に必要になったときに、この実行だけのディレクトリとして作る
+# 退避先は、最初に必要になったときに、今回の実行専用のディレクトリとして作成する
 ensure_backup_dir() {
     [ -n "$BACKUP_DIR" ] && return 0
     local stamp
@@ -144,43 +144,43 @@ ensure_backup_dir() {
     fi
 }
 
-# 退避してからリンクを張るまでの間に中断されたら、退避したものを元の場所へ戻す
+# 退避してからリンクを作成するまでの間に中断されたら、退避したファイルを元の場所へ戻す
 PENDING_BAK=""
 PENDING_DST=""
 restore_pending() {
     if [ -n "$PENDING_BAK" ] && [ ! -e "$PENDING_DST" ] && [ ! -L "$PENDING_DST" ]; then
-        mv "$PENDING_BAK" "$PENDING_DST" && echo "中断されたので元に戻した: $PENDING_DST" >&2
+        mv "$PENDING_BAK" "$PENDING_DST" && echo "処理が中断されたため、元のファイルを戻しました: $PENDING_DST" >&2
     fi
     PENDING_BAK=""
     PENDING_DST=""
 }
 trap 'status=$?; restore_pending; exit $status' EXIT
 
-# src を dst にリンクする。既にあるものは、ファイルでもリンクでも消さずに退避する
+# src を dst にリンクする。dst が既にあれば、ファイルでもリンクでも削除せずに退避する
 link() {
     local src="$1" dst="$2"
     if [ ! -e "$src" ]; then
-        fail "リンク元が無い: $src"
+        fail "リンク元がありません: $src"
         return 0
     fi
     if [ -L "$dst" ] && [ "$(readlink "$dst")" = "$src" ]; then
         echo "✓ $dst"
         return 0
     fi
-    # リポジトリをホームに置いている場合など、既に同じ実体なら動かさない
+    # リポジトリをホームディレクトリに配置している場合など、src と dst が既に同じ実体なら変更しない
     if [ -e "$dst" ] && [ "$src" -ef "$dst" ]; then
-        echo "✓ ${dst}（リンク元と同じ実体なので、そのままにした）"
+        echo "✓ ${dst}（リンク元と同じ実体のため、変更していません）"
         return 0
     fi
 
-    # --check は調べるだけ。アプリがリンクを実ファイルに置き換えると、ここで見つかる
+    # --check は確認するだけで変更しない。アプリがリンクを実ファイルに置き換えていれば、ここで検出する
     if [ "$CHECK" -eq 1 ]; then
         if [ -L "$dst" ]; then
-            fail "別の場所を指すリンク: $dst -> $(readlink "$dst")"
+            fail "リンクが別の場所を指しています: $dst -> $(readlink "$dst")"
         elif [ -e "$dst" ]; then
-            fail "リンクではなく実ファイルになっている: ${dst}（変更があればリポジトリに取り込んでから install.sh を流す）"
+            fail "リンクではなく実ファイルになっています: ${dst}（変更があればリポジトリに取り込んでから install.sh を実行してください）"
         else
-            fail "リンクが無い: $dst"
+            fail "リンクがありません: $dst"
         fi
         return 0
     fi
@@ -204,12 +204,12 @@ link() {
         echo "+ $dst → $src"
     else
         restore_pending
-        fail "リンクを張れなかった: $dst"
+        fail "リンクを作成できませんでした: $dst"
     fi
 }
 
-# cmux は、再開コマンドの承認（マシンごとのもの）を書くときに、リンクを実ファイルに置き換える。
-# リンクに戻すと承認が消えるので、承認があるあいだは実ファイルのまま、ほかの設定だけをリポジトリに合わせる
+# cmux は、再開コマンドの承認（マシンごとの設定）を書き込むときに、リンクを実ファイルに置き換える。
+# リンクに戻すと承認が失われるので、承認があるあいだは実ファイルのままにし、ほかの設定だけをリポジトリに合わせる
 link_cmux_config() {
     local src="$DOTPATH/cmux/cmux.json" dst="$HOME/.config/cmux/cmux.json" merge="$DOTPATH/cmux/merge-config.py" state bak
     if [ -L "$dst" ] || [ ! -f "$dst" ] || [ "$src" -ef "$dst" ]; then
@@ -217,45 +217,45 @@ link_cmux_config() {
         return 0
     fi
     state="$(/usr/bin/python3 "$merge" state "$src" "$dst")" || {
-        fail "cmux の設定を読めなかった: $dst"
+        fail "cmux の設定を読み込めませんでした: $dst"
         return 0
     }
     case "$state" in
         link) link "$src" "$dst" ;;
-        same) echo "✓ ${dst}（cmux が記録した承認があるので、リンクにしない）" ;;
+        same) echo "✓ ${dst}（cmux が記録した承認があるため、リンクにしません）" ;;
         merge)
             if [ "$CHECK" -eq 1 ]; then
-                fail "リポジトリの設定と違う: $dst"
+                fail "リポジトリの設定と異なります: $dst"
                 return 0
             fi
             ensure_backup_dir
             bak="$BACKUP_DIR/${dst#"$HOME"/}"
             echo "→ 退避: $dst → $bak"
             run mkdir -p "$(dirname "$bak")"
-            run cp -p "$dst" "$bak" || { fail "退避できなかった: $dst"; return 0; }
-            run /usr/bin/python3 "$merge" write "$src" "$dst" || { fail "cmux の設定を書けなかった: $dst"; return 0; }
-            echo "+ ${dst}（cmux が記録した承認を引き継いだ）"
+            run cp -p "$dst" "$bak" || { fail "退避できませんでした: $dst"; return 0; }
+            run /usr/bin/python3 "$merge" write "$src" "$dst" || { fail "cmux の設定を書き込めませんでした: $dst"; return 0; }
+            echo "+ ${dst}（cmux が記録した承認を引き継ぎました）"
             ;;
     esac
 }
 
-# Docker Desktop の VM に渡すメモリ（MiB）。実メモリの半分で、上限は 16 GiB
+# Docker Desktop の VM に割り当てるメモリ（MiB）。実メモリの半分で、上限は 16 GiB
 docker_memory_mib() {
     local mib=$(($(sysctl -n hw.memsize) / 1024 / 1024 / 2))
     [ "$mib" -le 16384 ] || mib=16384
     echo "$mib"
 }
 
-# Docker Desktop の VM のメモリを決める。既定は実メモリが多くても 8 GB で、コンテナを並べると足りなくなる。
-# 入れるのは、まだ決まっていないときだけ（画面や手で決めた値は変えない）
+# Docker Desktop の VM のメモリを設定する。既定値は実メモリが多くても 8 GB で、複数のコンテナを実行すると不足する。
+# 設定するのは、値が未設定のときだけ（画面や手動で設定した値は変更しない）
 set_docker_memory() {
     local settings="$HOME/Library/Group Containers/group.com.docker/settings-store.json" current want
     if [ ! -f "$settings" ]; then
-        echo "Docker Desktop の設定が無いので飛ばした（Docker Desktop を一度起動してから流し直す）"
+        echo "Docker Desktop の設定ファイルが無いため、メモリの設定をスキップしました（Docker Desktop を一度起動してから再実行してください）"
         return 0
     fi
     current="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("MemoryMiB", ""))' "$settings")" || {
-        fail "Docker Desktop の設定を読めなかった: $settings"
+        fail "Docker Desktop の設定を読み込めませんでした: $settings"
         return 0
     }
     if [ -n "$current" ]; then
@@ -263,9 +263,9 @@ set_docker_memory() {
         return 0
     fi
     want="$(docker_memory_mib)"
-    # 動いているあいだに書いても効かず、終了するときに書き戻されうる。止めるとコンテナも止まるので、ここでは止めない
+    # Docker Desktop の起動中に書き込んでも反映されず、終了時に元の値へ書き戻される可能性がある。終了させるとコンテナも停止するので、ここでは終了させない
     if pgrep -qf com.docker.backend; then
-        fail "Docker Desktop のメモリが既定のまま（動いているあいだは書き換えない。Docker Desktop を終了してから流し直すと ${want} MiB になる）"
+        fail "Docker Desktop のメモリが既定値のままです（起動中は設定を書き換えません。Docker Desktop を終了してから再実行すると ${want} MiB になります）"
         return 0
     fi
     run python3 -c '
@@ -280,12 +280,12 @@ with open(tmp, "w") as f:
     f.write("\n")
 os.replace(tmp, path)
 ' "$settings" "$want"
-    echo "+ Docker Desktop のメモリ: ${want} MiB（次に起動したときから効く）"
+    echo "+ Docker Desktop のメモリ: ${want} MiB（次回の起動から反映されます）"
 }
 
-# Codex の設定のうち、どのマシンでもそろえるもの。config.toml は Codex 自身が書き換え、このマシンだけのパスや
-# 接続先も入るので、リンクせずに、無い項目だけを足す（手で決めた値は変えない）
-# モデルと推論の強さは、マシンによって結果が変わらないようにそろえる（無いと、そのマシンの Codex の既定になる）
+# Codex の設定のうち、すべてのマシンで統一する項目。config.toml は Codex 自身が書き換え、マシン固有のパスや
+# 接続先も含まれるので、リンクせずに、不足している項目だけを追加する（手動で設定した値は変更しない）
+# モデルと推論の強さは、マシンによって結果が変わらないように統一する（未設定だと、そのマシンの Codex の既定値になる）
 CODEX_DEFAULTS=(
     'project_doc_fallback_filenames = ["CLAUDE.md"]'
     'model = "gpt-6.3-astra"'
@@ -300,13 +300,13 @@ set_codex_config() {
 }
 set_codex_line() {
     local config="$HOME/.codex/config.toml" line="$1" key="${1%% =*}"
-    # 最初の表（[...]）より前にある行だけが、全体の設定になる
+    # 最初のテーブル（[...]）より前にある行だけが、トップレベルの設定になる
     if [ -f "$config" ] && sed '/^[[:space:]]*\[/,$d' "$config" | grep -q "^[[:space:]]*${key}[[:space:]]*="; then
         echo "✓ Codex の設定: $key"
         return 0
     fi
     if [ "$CHECK" -eq 1 ]; then
-        fail "Codex の設定に項目が無い: ${key}（${config}）"
+        fail "Codex の設定に項目がありません: ${key}（${config}）"
         return 0
     fi
     run /usr/bin/python3 -c '
@@ -323,7 +323,7 @@ with os.fdopen(fd, "w", encoding="utf-8") as f:
     f.write(line + "\n" + old)
 os.chmod(tmp, mode)
 os.replace(tmp, path)
-' "$config" "$line" || { fail "Codex の設定を書けなかった: $config"; return 0; }
+' "$config" "$line" || { fail "Codex の設定を書き込めませんでした: $config"; return 0; }
     echo "+ Codex の設定: $line"
 }
 
@@ -331,19 +331,19 @@ echo ""
 echo "=== パッケージ ==="
 if [ "$RUN_BREW" -eq 1 ]; then
     ensure_brew
-    # 流し直したときに、入っているものを勝手に更新しない
+    # 再実行したときに、インストール済みのパッケージを意図せず更新しない
     export HOMEBREW_BUNDLE_NO_UPGRADE=1
     brewfiles=("$DOTPATH/Brewfile")
     [ "$HEADLESS" -eq 0 ] && brewfiles+=("$DOTPATH/Brewfile.desktop")
     for brewfile in "${brewfiles[@]}"; do
         if ! run "$BREW" bundle --file="$brewfile"; then
-            fail "入らなかったパッケージがある: ${brewfile}（brew bundle check --verbose --file=\"$brewfile\" で確認。手で入れたアプリと重なった cask もここに出る）"
+            fail "インストールできなかったパッケージがあります: ${brewfile}（brew bundle check --verbose --file=\"$brewfile\" で確認してください。手動でインストールしたアプリと重複する cask も含まれます）"
         fi
     done
 elif [ "$CHECK" -eq 1 ]; then
-    echo "調べない（--check が見るのはリンクだけ）"
+    echo "確認しません（--check の対象はリンクだけです）"
 else
-    echo "飛ばした（--no-brew）"
+    echo "スキップしました（--no-brew）"
 fi
 
 echo ""
@@ -358,16 +358,16 @@ link "$DOTPATH/nvim" "$HOME/.config/nvim"
 
 echo ""
 echo "=== エージェントへの指示 ==="
-# 原本は agents/AGENTS.md の 1 つ。各エージェントが読む場所からリンクする
+# 原本は agents/AGENTS.md の 1 つ。各エージェントが読み込む場所からリンクする
 link "$DOTPATH/agents/AGENTS.md" "$HOME/.claude/CLAUDE.md"
 link "$DOTPATH/agents/AGENTS.md" "$HOME/.codex/AGENTS.md"
 link "$DOTPATH/agents/AGENTS.md" "$HOME/.gemini/GEMINI.md"
 
 echo ""
 echo "=== エージェントが使うコマンド ==="
-# ファイルを本人の画面で開く。別のマシンで動いているときは、本人の cmux に出す
+# ファイルを本人の画面で開くコマンド。別のマシンで実行したときは、本人の手元の cmux に表示する
 link "$DOTPATH/remote/show" "$HOME/.local/bin/show"
-# 動いているセッションを書き留める。再起動のあとに開き直すため（Claude Code のフックが呼ぶ）
+# 実行中のセッションを記録するコマンド。再起動のあとに復元するために使う（Claude Code のフックが呼び出す）
 link "$DOTPATH/remote/agent-sessions" "$HOME/.local/bin/agent-sessions"
 link "$DOTPATH/remote/tidy" "$HOME/.local/bin/remote-tidy"
 
@@ -384,7 +384,7 @@ set_codex_config
 
 echo ""
 echo "=== 自作のスキル ==="
-# ほかの手段で入れたスキルと並ぶので、ディレクトリごとに張る。~/.agents/skills は Codex が読む
+# ほかの手段でインストールしたスキルと共存するので、ディレクトリごとにリンクする。~/.agents/skills は Codex が読み込む
 for skill in "$DOTPATH"/agents/skills/*/; do
     [ -d "$skill" ] || continue
     link "${skill%/}" "$HOME/.claude/skills/$(basename "$skill")"
@@ -395,16 +395,16 @@ if [ "$HEADLESS" -eq 0 ]; then
     echo ""
     echo "=== 画面のあるマシン向け ==="
     link "$DOTPATH/ghostty" "$HOME/.config/ghostty"
-    # cmux は端末の見た目とキーを ghostty/config から読む。ここで張るのは cmux だけの設定
+    # cmux は端末の見た目とキーバインドを ghostty/config から読み込む。ここでリンクするのは cmux 固有の設定だけ
     link_cmux_config
     link "$DOTPATH/cmux/dock.json" "$HOME/.config/cmux/dock.json"
-    # ドックの端末を開く部品。dock.json が呼ぶ
+    # ドックの端末を開くスクリプト。dock.json が呼び出す
     link "$DOTPATH/cmux/dock-control" "$HOME/.config/cmux/dock-control"
-    # 左のサイドバー。張っただけでは切り替わらない。使うときは cmux sidebar select fleet
+    # 左のサイドバー。リンクを作成しただけでは切り替わらない。使うときは cmux sidebar select fleet を実行する
     link "$DOTPATH/cmux/sidebars/fleet.js" "$HOME/.config/cmux/sidebars/fleet.js"
-    # サイドバーにマシンの状態を渡す常駐。cmux の中で開いたシェルが起こす（.zshrc）
+    # サイドバーにマシンの状態を渡す常駐プロセス。cmux の中で開いたシェルが起動する（.zshrc）
     link "$DOTPATH/cmux/sidebar-feed.py" "$HOME/.config/cmux/sidebar-feed.py"
-    # スクショと Downloads を、別のマシンへ写し続ける常駐。端末のシェルが起こす（.zshrc）
+    # スクリーンショットと Downloads を別のマシンへ同期し続ける常駐プロセス。端末のシェルが起動する（.zshrc）
     link "$DOTPATH/remote/mirror.py" "$HOME/.config/remote/mirror.py"
     link "$DOTPATH/karabiner/karabiner.json" "$HOME/.config/karabiner/karabiner.json"
 
@@ -412,13 +412,13 @@ if [ "$HEADLESS" -eq 0 ]; then
     if [ -d "$VSCODE_USER_DIR" ]; then
         link "$DOTPATH/vscode/settings.json" "$VSCODE_USER_DIR/settings.json"
     else
-        echo "VSCode の設定ディレクトリが無いので飛ばした（VSCode を一度起動してから流し直す）"
+        echo "VSCode の設定ディレクトリが無いため、設定のリンクをスキップしました（VSCode を一度起動してから再実行してください）"
     fi
 
     if [ "$CHECK" -eq 0 ] && command -v code >/dev/null 2>&1; then
         if [ "$DRY_RUN" -eq 1 ]; then
-            # code コマンドは一覧を出すだけでも設定ディレクトリを作るので、呼ばない
-            echo "  (dry-run) vscode/extensions.txt のうち、入っていない VSCode 拡張を入れる"
+            # code コマンドは一覧を表示するだけでも設定ディレクトリを作成するので、呼び出さない
+            echo "  (dry-run) vscode/extensions.txt のうち、未インストールの VSCode 拡張をインストール"
         else
             installed="$(code --list-extensions 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)"
             extensions_failed=0
@@ -430,7 +430,7 @@ if [ "$HEADLESS" -eq 0 ]; then
                 fi
                 echo "+ VSCode 拡張: $extension"
                 if ! code --install-extension "$extension"; then
-                    fail "VSCode 拡張を入れられなかった: $extension"
+                    fail "VSCode 拡張をインストールできませんでした: $extension"
                     extensions_failed=1
                 fi
             done < "$DOTPATH/vscode/extensions.txt"
@@ -447,15 +447,15 @@ if [ -n "$BACKUP_DIR" ]; then
 fi
 if [ -n "$FAILURES" ]; then
     if [ "$CHECK" -eq 1 ]; then
-        echo "リポジトリと食い違っているものがある。" >&2
+        echo "リポジトリと一致していない項目があります。" >&2
     else
-        echo "終わったが、失敗したものがある。" >&2
+        echo "セットアップは終了しましたが、失敗した処理があります。" >&2
     fi
     printf '%s' "$FAILURES" >&2
     exit 1
 fi
 if [ "$CHECK" -eq 1 ]; then
-    echo "すべてリポジトリを指している。"
+    echo "すべてリポジトリを指しています。"
     exit 0
 fi
-echo "完了。シェルを開き直すか、exec \$SHELL -l で反映される。"
+echo "セットアップが完了しました。シェルを開き直すか、exec \$SHELL -l を実行すると反映されます。"

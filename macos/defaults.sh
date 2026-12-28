@@ -1,16 +1,16 @@
 #!/bin/bash
-# macOS の操作まわりの設定をそろえる。何度流しても同じ結果になる。途中で質問しない。
+# macOS の操作に関する設定を統一する。何度実行しても同じ結果になる。途中で質問しない。
 set -euo pipefail
 
 usage() {
     cat <<'USAGE'
-macOS の操作まわりの設定（キーボード、トラックパッド、Dock、Finder、メニューバー、ショートカット）をそろえる。
-何度流しても同じ結果になる。画面で変えた値も、ここに書いた値へ戻す。
+macOS の操作に関する設定（キーボード、トラックパッド、Dock、Finder、メニューバー、ショートカット）を統一します。
+何度実行しても同じ結果になります。システム設定の画面で変更した値も、このスクリプトに書いた値へ戻します。
 
-  ./macos/defaults.sh           入れる
-  ./macos/defaults.sh --check   何も変えずに、違っている設定を並べる（あれば終了コード 1）
+  ./macos/defaults.sh           設定を適用する
+  ./macos/defaults.sh --check   何も変更せずに、スクリプトの値と異なる設定を一覧表示する（あれば終了コード 1）
 
-リポジトリを持たないユーザーには、標準入力から流せる。
+リポジトリを持たないユーザーには、標準入力から適用できます。
   ssh <ユーザー>@<マシン> bash -s < macos/defaults.sh
 USAGE
 }
@@ -20,16 +20,16 @@ case "${1:-}" in
     "") ;;
     --check) CHECK=1 ;;
     -h|--help) usage; exit 0 ;;
-    *) echo "不明な引数: $1" >&2; usage >&2; exit 2 ;;
+    *) echo "不明な引数です: $1" >&2; usage >&2; exit 2 ;;
 esac
 
 DIFFERS=0
 CHANGED=0
-RESTART=""   # 設定を読み直させるために起動し直すアプリ
-RELOGIN=0    # ログインし直すまで効かない設定を変えたか
+RESTART=""   # 設定を再読み込みさせるために再起動するアプリ
+RELOGIN=0    # 再ログインするまで反映されない設定を変更したか
 
-# 違いを 1 件数え、--check でなければ渡されたコマンドで直す
-fix() { # 起動し直すアプリ（- はログインし直し） 表示名 コマンド...
+# 値の異なる設定を 1 件数え、--check でなければ渡されたコマンドで修正する
+fix() { # 再起動するアプリ（- は再ログインが必要） 表示名 コマンド...
     local app="$1" name="$2"; shift 2
     if [ "$CHECK" -eq 1 ]; then
         echo "differs $name"
@@ -46,11 +46,11 @@ fix() { # 起動し直すアプリ（- はログインし直し） 表示名 コ
     fi
 }
 
-# defaults read の出力から、書式の違い（空白、改行、引用符）を落とす
+# defaults read の出力から、書式の違いになる文字（空白、改行、引用符）を取り除く
 squash() { tr -d ' \n"'; }
 
-# 設定を 1 つそろえる。ドメインの先頭に currentHost: を付けると、このマシンだけの設定になる
-put() { # 起動し直すアプリ ドメイン キー 型（bool int float string array） 値...
+# 設定を 1 つ適用する。ドメインの先頭に currentHost: を付けると、このマシン固有の設定になる
+put() { # 再起動するアプリ ドメイン キー 型（bool int float string array） 値...
     local app="$1" domain="$2" key="$3" type="$4"; shift 4
     local name="$domain $key" want have
     local host=()
@@ -66,7 +66,7 @@ put() { # 起動し直すアプリ ドメイン キー 型（bool int float stri
     fix "$app" "$name" defaults ${host[@]+"${host[@]}"} write "$domain" "$key" "-$type" "$@"
 }
 
-# システムのキーボードショートカットを 1 つ切る。割り当てられているキーは残す
+# システムのキーボードショートカットを 1 つ無効にする。割り当てられているキーは残す
 hotkey_off() { # 番号 キーの文字コード キーコード 修飾キー
     local id="$1" have
     have="$(defaults export com.apple.symbolichotkeys - 2>/dev/null \
@@ -84,7 +84,7 @@ put - $G AppleLocale string en_JP
 put - $G AppleInterfaceStyle string Dark
 put Finder $G AppleShowAllExtensions bool true
 
-# キーボード。リピートはいちばん速く、リピートまではいちばん短く。F1 などは標準のファンクションキーとして使う
+# キーボード。キーのリピート速度は最速、リピート開始までの時間は最短にする。F1 などは標準のファンクションキーとして使う
 put - $G KeyRepeat int 2
 put - $G InitialKeyRepeat int 15
 put - $G com.apple.keyboard.fnState bool true
@@ -95,14 +95,14 @@ put - $G com.apple.trackpad.forceClick bool false
 put - com.apple.AppleMultitouchTrackpad ForceSuppressed bool true
 put - com.apple.AppleMultitouchTrackpad ActuateDetents int 0
 
-# Dock。左に置いて隠し、小さくして、重ねたときだけ拡大する
+# Dock。左に配置して自動的に隠し、小さくして、ポインタを重ねたときだけ拡大する
 put Dock com.apple.dock orientation string left
 put Dock com.apple.dock autohide bool true
 put Dock com.apple.dock tilesize int 22
 put Dock com.apple.dock magnification bool true
 put Dock com.apple.dock largesize int 48
 
-# ウインドウ。壁紙のクリックでデスクトップを出さない。画面の端へのドラッグでタイルにしない
+# ウインドウ。壁紙をクリックしてもデスクトップを表示しない。画面の端へドラッグしてもタイル表示にしない
 put Dock com.apple.WindowManager EnableStandardClickToShowDesktop bool false
 put Dock com.apple.WindowManager EnableTilingByEdgeDrag bool false
 put Dock com.apple.WindowManager EnableTopTilingByEdgeDrag bool false
@@ -115,20 +115,20 @@ put Finder com.apple.finder FXPreferredGroupBy string "Date Added"
 put Finder com.apple.finder NewWindowTarget string PfAF
 put Finder com.apple.finder FXRemoveOldTrashItems bool true
 
-# メニューバー。時計はアナログにして日付と曜日を出さない（日付は Itsycal で見る）。Spotlight のアイコンを出さない
+# メニューバー。時計はアナログにして日付と曜日を表示しない（日付は Itsycal で確認する）。Spotlight のアイコンを表示しない
 put ControlCenter com.apple.menuextra.clock IsAnalog bool true
 put ControlCenter com.apple.menuextra.clock ShowDate int 2
 put ControlCenter com.apple.menuextra.clock ShowDayOfWeek bool false
 put ControlCenter currentHost:com.apple.Spotlight MenuItemHidden bool true
 
-# スクリーンショットは ~/Pictures/Screenshots にファイルで残す
+# スクリーンショットは ~/Pictures/Screenshots にファイルで保存する
 [ "$CHECK" -eq 1 ] || mkdir -p "$HOME/Pictures/Screenshots"
 put SystemUIServer com.apple.screencapture location string "~/Pictures/Screenshots"
 put SystemUIServer com.apple.screencapture location-screenshot string "~/Pictures/Screenshots"
 put SystemUIServer com.apple.screencapture location-screenrecording string "~/Pictures/Screenshots"
 put SystemUIServer com.apple.screencapture target string file
 
-# ショートカット。Control+Space は Raycast に、Command+Space はアプリに渡す
+# ショートカット。Control+Space は Raycast に割り当て、Command+Space はアプリ側で使えるようにする
 # （入力ソースの切り替えは Karabiner-Elements の英数とかなで行い、Spotlight は使わない）
 hotkey_off 60 32 49 262144    # 前の入力ソースを選ぶ（Control+Space）
 hotkey_off 61 32 49 786432    # 次の入力ソースを選ぶ（Control+Option+Space）
@@ -137,20 +137,20 @@ hotkey_off 65 32 49 1572864   # Finder の検索ウインドウを開く（Comma
 
 if [ "$CHECK" -eq 1 ]; then
     if [ "$DIFFERS" -gt 0 ]; then
-        echo "違っている設定 ${DIFFERS} 件"
+        echo "スクリプトの値と異なる設定が ${DIFFERS} 件あります"
         exit 1
     fi
-    echo "すべてそろっている"
+    echo "すべての設定がスクリプトの値と一致しています"
     exit 0
 fi
 
 for app in $RESTART; do
-    # 動いていないアプリ（画面にログインしていないときなど）は、次に起動したときに読む
+    # 起動していないアプリ（画面にログインしていないときなど）は、次に起動したときに設定を読み込む
     killall "$app" 2>/dev/null || true
 done
 if [ "$CHANGED" -eq 0 ]; then
-    echo "すべてそろっている"
+    echo "すべての設定がスクリプトの値と一致しています"
 else
-    echo "変えた設定 ${CHANGED} 件"
-    [ "$RELOGIN" -eq 0 ] || echo "言語、キーボード、トラックパッド、ショートカットの変更は、ログインし直すと効く"
+    echo "設定を ${CHANGED} 件変更しました"
+    [ "$RELOGIN" -eq 0 ] || echo "言語、キーボード、トラックパッド、ショートカットの変更は、再ログイン後に反映されます"
 fi

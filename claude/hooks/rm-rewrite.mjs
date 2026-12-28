@@ -1,15 +1,15 @@
-// Claude Code の PreToolUse フック。本体が yolo モードでも本人に確認を出す書き方を拒否し、Claude に書き直させる。
-// 対象は、消す場所を実行前に確定できない rm と、zsh 固有の ${(フラグ)…} 展開。
-// こうした rm の確認は、長いコマンドの中では読まれずに承認される。
-// 安全装置ではない。解釈できないコマンドは何もせずに通し、本体の確認に任せる。
+// Claude Code の PreToolUse フック。Claude Code 本体が yolo モードでも本人に確認を求める書き方を拒否し、Claude に書き直させる。
+// 対象は、削除対象を実行前に確定できない rm と、zsh 固有の ${(フラグ)…} 展開。
+// こうした rm の確認は、長いコマンドの中では内容を読まれずに承認される。
+// セキュリティ対策ではない。解釈できないコマンドは何もせずに許可し、本体の確認に任せる。
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const PREFIXES = new Set(["then", "do", "else", "elif", "if", "while", "until", "!", "{", "time", "command", "builtin", "exec", "sudo", "env"]);
 const SUBST = "\u0000"; // コマンド置換の結果が入る場所
 
-// シェルの文字列を単純コマンドの並びにする。単語は { c: 文字, q: "" | "'" | '"' } の配列。
-// コマンドの op は、直前のコマンドとのつなぎ（"&&"、";" など。先頭は空）
+// シェルの文字列を単純コマンドの配列に変換する。単語は { c: 文字, q: "" | "'" | '"' } の配列。
+// コマンドの op は、直前のコマンドとの区切り（"&&"、";" など。先頭は空）
 function parse(src) {
   const commands = [];
   let words = [];
@@ -115,8 +115,8 @@ function parse(src) {
 
 const text = (word) => word.map((x) => x.c).join("");
 
-// 先頭の代入とキーワードを除き、コマンド名と引数に分ける。代入は assigned に集める。
-// 本体が値を追うのは、コマンドより前に並んだ代入だけなので、何かを実行した後の代入は集めない
+// 先頭の代入とキーワードを除き、コマンド名と引数に分ける。代入は assigned に記録する。
+// 本体が値を追跡するのは、コマンドより前に並んだ代入だけなので、何かを実行した後の代入は記録しない
 function split(words, assigned) {
   let n = 0;
   for (; n < words.length; n += 1) {
@@ -130,13 +130,13 @@ function split(words, assigned) {
   return { op: words.op, name, args: words.slice(n + 1) };
 }
 
-// 引用符の中の * や $ を、展開されない文字として伏せた文字列
+// 引用符の中の * や $ を、展開されない文字として "_" に置き換えた文字列
 const active = (word) =>
   word.map(({ c, q }) => (("*?[".includes(c) && q) || (c === "$" && q === "'") ? "_" : c)).join("");
 
 function unsafeTarget(target, movesDirectory, assigned) {
   if (movesDirectory && !/^[/~$\u0000]/.test(target) && /\/\*\/?$/.test(target)) return "cd";
-  // 変数が空なら / の直下を指す形。${VAR:?} と、同じコマンドで値を直接書いた変数は除く
+  // 変数が空なら / の直下を指す形。${VAR:?} と、同じコマンドで値を直接代入した変数は除く
   const m = /^\$(?:(\w+)|\{(\w+)\})\/([^/]*)\/?$/.exec(target);
   if (m && (m[3] === "" || /[*?[$]/.test(m[3]))) {
     const value = assigned.get(m[1] ?? m[2]);
@@ -145,7 +145,7 @@ function unsafeTarget(target, movesDirectory, assigned) {
   return null;
 }
 
-// cd /絶対パス && … && rm の形。行き先が作業ディレクトリの中なら、本体も確認を出さない
+// cd /絶対パス && … && rm の形。行き先が作業ディレクトリの中なら、本体も確認を求めない
 function followsKnownDirectory([first, ...rest], cwd) {
   return Boolean(cwd) && first.name === "cd" && first.op === "" && first.args.length === 1 &&
     /^\/[^$*?[\u0000]*$/.test(active(first.args[0])) &&
@@ -174,9 +174,9 @@ function inspect(command, cwd) {
 }
 
 const REASONS = {
-  zshFlags: "zsh 固有の展開フラグは、本体が解釈を確定できず本人に確認を出します。フラグを使わない書き方（行ごとに渡すなら | xargs や while IFS= read -r）に書き直してください。",
-  cd: "rm の対象です。同じコマンドに cd があり、相対パスがどこを指すか実行前に確定できません。対象のディレクトリを確かめ、変数を使わない絶対パスで rm を書き直してください。",
-  variable: "rm の対象です。変数が空だと / の直下を消す形です（コマンドを実行した後に代入した変数は、本体が値を追いません）。変数を使わない絶対パスで書くか、\"${VAR:?}\"/* のように空なら止まる形に書き直してください。",
+  zshFlags: "zsh 固有の展開フラグは、Claude Code 本体が解釈を確定できず、本人に確認を求めます。フラグを使わない書き方（行ごとに渡すなら | xargs や while IFS= read -r）に書き直してください。",
+  cd: "rm の対象です。同じコマンドに cd があり、相対パスがどこを指すか実行前に確定できません。対象のディレクトリを確認し、変数を使わない絶対パスで rm を書き直してください。",
+  variable: "rm の対象です。変数が空だと / の直下を削除する形です（コマンドを実行した後に代入した変数は、Claude Code 本体が値を追跡しません）。変数を使わない絶対パスで書くか、\"${VAR:?}\"/* のように空ならエラーで停止する形に書き直してください。",
 };
 
 try {
@@ -192,5 +192,5 @@ try {
     }));
   }
 } catch {
-  // 解釈できないときは口を出さない
+  // 解釈できないときは何も出力せず、本体の判断に任せる
 }

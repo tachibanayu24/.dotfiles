@@ -2,19 +2,19 @@
 """ファイルを、本人の画面で開く。
 
 使い方: show <ファイルかディレクトリ>...
-        show --listen        （手元のマシンの常駐。.zshrc が起こす）
+        show --listen        （手元のマシンの常駐プロセス。.zshrc が起動する）
 
 - 手元のマシンでは `open` に渡す
-- SSH の先（別のマシンで動いていて、画面が本人の前に無い）では、そのファイルのあるディレクトリを
-  自分のマシンの中だけに HTTP で出し、開いてほしい URL を REQUESTS に書く。ファイルは写さない
-    - サーバーは 127.0.0.1 だけで待ち、URL に推測できない合言葉を入れる（同じマシンのほかのプロセスに読ませない）
-    - ファイルを渡されたら、そのファイルだけを返す。ディレクトリを渡されたときだけ、その中を返す
-    - 動画の早送りのために、部分取得（Range）に応える
-    - IDLE_SECONDS のあいだ誰も読まなければ終わる
-- 手元の常駐（--listen）は、接続先（REMOTE_DEV_HOST）の REQUESTS を SSH 越しに読み続け、書かれた URL を、
-  その接続先につないでいる cmux のワークスペースのブラウザで開く（そのブラウザは接続先の側から通信する）
+- SSH の接続先（別のマシンで実行していて、画面が本人の前に無い）では、そのファイルのあるディレクトリを
+  そのマシンの中だけに HTTP で配信し、開いてほしい URL を REQUESTS に書き込む。ファイルはコピーしない
+    - サーバーは 127.0.0.1 だけでリッスンし、URL に推測できないトークンを含める（同じマシンのほかのプロセスに読まれないようにする）
+    - ファイルを渡されたら、そのファイルだけを返す。ディレクトリを渡されたときだけ、その中のファイルを返す
+    - 動画の早送りのために、範囲リクエスト（Range）に対応する
+    - IDLE_SECONDS のあいだアクセスが無ければ終了する
+- 手元の常駐プロセス（--listen）は、接続先（REMOTE_DEV_HOST）の REQUESTS を SSH 越しに読み続け、書き込まれた URL を、
+  その接続先に接続している cmux のワークスペースのブラウザで開く（そのブラウザは接続先の側から通信する）
     - 接続先の cmux のプログラムからタブを作る方法（cmux-tui tab create browser）は、cmux 0.65.2 では
-      タブが作り直され続けて中身が出なかったので使わない
+      タブが作り直され続けて内容が表示されなかったので使わない
 """
 
 import fcntl
@@ -32,21 +32,21 @@ import urllib.parse
 
 IDLE_SECONDS = 1800
 CMUX = "cmux"
-# 開いてほしい URL を、1 行に 1 つの JSON で足していく。家の下からの場所で、SSH 越しにも同じ名前で読む
+# 開いてほしい URL を、1 行に 1 つの JSON で追記するファイル。ホームディレクトリからの相対パスで、SSH 越しにも同じ名前で読み取る
 REQUESTS = ".cache/show/requests"
 LOCK = os.path.expanduser("~/.cache/show/listen.lock")
 RETRY_SECONDS = 5
-OWNER_SECONDS = 5  # 自分を起こした cmux が生きているかを確かめる間隔
-TAKEOVER_SECONDS = 15  # 前の cmux が起こした常駐が終わるのを待つ長さ
+OWNER_SECONDS = 5  # 自分を起動した cmux が動作中かを確認する間隔
+TAKEOVER_SECONDS = 15  # 前の cmux が起動した常駐プロセスの終了を待つ秒数
 NAVIGATE_TRIES = 3
 SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3")
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
-    """合言葉の付いた URL だけに応え、部分取得に応える。"""
+    """トークンの付いた URL だけに応答し、範囲リクエストにも対応する。"""
 
     token = ""
-    only = None  # ファイルを 1 つ見せるときは、その名前。同じディレクトリのほかのファイルを返さない
+    only = None  # ファイルを 1 つだけ配信するときは、その名前。同じディレクトリのほかのファイルを返さない
     touched = [0.0]
 
     def log_message(self, *args):
@@ -104,7 +104,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 def serve(directory, token, idle=IDLE_SECONDS, only=None):
-    """directory を出すサーバーを作る。only があれば、その名前のファイルだけを返す。(サーバー, ポート) を返す。"""
+    """directory を配信するサーバーを作る。only があれば、その名前のファイルだけを返す。戻り値は (サーバー, ポート)。"""
     handler = type("Bound", (Handler,), {"token": token, "only": only, "touched": [time.monotonic()]})
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(handler, directory=directory))
 
@@ -122,12 +122,12 @@ def url_for(port, token, name=""):
 
 
 def far():
-    """SSH の先にいるか。"""
+    """SSH の接続先で実行しているかを返す。"""
     return bool(os.environ.get("SSH_CONNECTION"))
 
 
 def show_far(path):
-    """別のマシンにいるとき。サーバーを切り離して起こし、開いてほしい URL を書く。"""
+    """別のマシンで実行しているときの処理。サーバーを切り離して起動し、開いてほしい URL を書き込む。"""
     directory, name = (path, "") if os.path.isdir(path) else os.path.split(path)
     token = secrets.token_urlsafe(16)
     read, write = os.pipe()
@@ -146,18 +146,18 @@ def show_far(path):
     port = int(os.read(read, 16))
     url = url_for(port, token, name)
     requests = os.path.join(os.path.expanduser("~"), REQUESTS)
-    # URL には合言葉が入る。このマシンのほかのユーザーに読ませない
+    # URL にはトークンが含まれる。このマシンのほかのユーザーに読まれないようにする
     os.makedirs(os.path.dirname(requests), mode=0o700, exist_ok=True)
     os.chmod(os.path.dirname(requests), 0o700)
     with open(os.open(requests, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a") as out:
         os.fchmod(out.fileno(), 0o600)
         out.write(json.dumps({"url": url, "cwd": os.getcwd()}) + "\n")
-    print(f"本人の cmux に開くよう頼んだ: {path}")
+    print(f"本人の手元の cmux に、ファイルを開くよう依頼しました: {path}")
     return 0
 
 
 def workspace_for(spaces, host, cwd):
-    """host につないでいるワークスペースのうち、cwd にいちばん近いもの。無ければ None。"""
+    """host に接続しているワークスペースのうち、cwd に最も近いものを返す。無ければ None。"""
     best, depth = None, -1
     for space in spaces:
         if (space.get("remote") or {}).get("destination") != host:
@@ -170,12 +170,12 @@ def workspace_for(spaces, host, cwd):
     return best
 
 
-# show が出す URL の形。合言葉（secrets.token_urlsafe(16)）の長さまで見て、開発サーバーの画面（/dashboard/settings など）と取り違えない
+# show が配信する URL の形。トークン（secrets.token_urlsafe(16)）の長さまで照合し、開発サーバーの画面（/dashboard/settings など）と取り違えないようにする
 SHOWN = r"http://localhost:\d+/[\w-]{22}/\S*"
 
 
 def shown_surface(tree):
-    """ワークスペースの中で、前に show が開いたブラウザ。無ければ None。"""
+    """ワークスペースの中で、以前 show が開いたブラウザを返す。無ければ None。"""
     if isinstance(tree, dict):
         if tree.get("type") == "browser" and re.fullmatch(SHOWN, tree.get("url") or "") and not tree.get("dock_scope"):
             return tree.get("ref")
@@ -189,7 +189,7 @@ def shown_surface(tree):
 
 
 def open_here(host, line):
-    """接続先が書いた 1 行を読み、cmux のブラウザで開く。開いたら True。"""
+    """接続先が書き込んだ 1 行を読み、cmux のブラウザで開く。開いたら True。"""
     try:
         request = json.loads(line)
         url, cwd = request["url"], str(request.get("cwd") or "")
@@ -199,13 +199,13 @@ def open_here(host, line):
         space = workspace_for(json.loads(listed.stdout)["workspaces"], host, cwd)
         if not space:
             return False
-        # 前に開いたブラウザがあれば、そこへ出す（show のたびに分割を増やさない）
+        # 以前開いたブラウザがあれば、そのブラウザに表示する（show のたびに分割を増やさない）
         try:
             tree = subprocess.run([CMUX, "tree", "--workspace", space, "--json"], capture_output=True, text=True, timeout=10)
             surface = shown_surface(json.loads(tree.stdout))
         except (ValueError, OSError, subprocess.SubprocessError):
             surface = None
-        # cmux 0.65.2 は、別のポートの URL へ移すとき、1 回目に stale_state（Retry the command）を返す。やり直すと通る
+        # cmux 0.65.2 は、別のポートの URL へ移動するとき、1 回目に stale_state（Retry the command）を返す。再試行すると成功する
         for _ in range(NAVIGATE_TRIES if surface else 0):
             if subprocess.run([CMUX, "browser", surface, "navigate", url], stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, timeout=20).returncode == 0:
@@ -217,7 +217,7 @@ def open_here(host, line):
 
 
 def cmux_pid():
-    """自分を起こした cmux 本体のプロセス。親をたどって探す。見つからなければ None。（cmux/sidebar-feed.py と同じ決め方）"""
+    """自分を起動した cmux 本体の PID を、親プロセスをたどって返す。見つからなければ None。（cmux/sidebar-feed.py と同じ方法）"""
     pid = os.getpid()
     for _ in range(32):
         try:
@@ -244,10 +244,10 @@ def alive(pid):
 
 
 def take_lock(owner, wait=TAKEOVER_SECONDS, pause=1):
-    """1 つだけ動くための錠。取れたらそのファイルを返す。同じ cmux のものがもう動いていれば None。
+    """同時に 1 つだけ動作させるためのロックを取る。取れたらそのファイルを返す。同じ cmux の常駐プロセスが既に動作していれば None。
 
-    cmux は、自分が起こしたプロセスからの操作しか受けない。cmux を起動し直すと、前の cmux が起こした常駐は
-    役に立たなくなるので、錠に持ち主の cmux を書いておき、前のものが終わるのを待って引き継ぐ。
+    cmux は、自分が起動したプロセスからの操作しか受け付けない。cmux を再起動すると、前の cmux が起動した常駐プロセスは
+    操作できなくなるので、ロックファイルに所有者の cmux の PID を書いておき、前の常駐プロセスの終了を待って引き継ぐ。
     """
     os.makedirs(os.path.dirname(LOCK), exist_ok=True)
     lock = open(LOCK, "a+")
@@ -269,7 +269,7 @@ def take_lock(owner, wait=TAKEOVER_SECONDS, pause=1):
 
 
 def watch_owner(owner, current, pause=OWNER_SECONDS, leave=os._exit):
-    """自分を起こした cmux が終わったら、接続を切って終わる。錠を放して、新しい cmux の常駐に譲る。"""
+    """自分を起動した cmux が終了したら、接続を切って終了する。ロックを解放し、新しい cmux の常駐プロセスに引き継ぐ。"""
     while alive(owner):
         time.sleep(pause)
     stream = current.get("stream")
@@ -279,7 +279,7 @@ def watch_owner(owner, current, pause=OWNER_SECONDS, leave=os._exit):
 
 
 def listen(host, once=False, current=None):
-    """接続先の REQUESTS を読み続ける。切れたらつなぎ直す。いまの接続を current に置く（watch_owner が切る）。"""
+    """接続先の REQUESTS を読み続ける。切断されたら再接続する。現在の接続を current に保持する（watch_owner が切断する）。"""
     current = {} if current is None else current
     command = f"mkdir -p -m 700 {os.path.dirname(REQUESTS)} && touch {REQUESTS} && chmod 600 {REQUESTS} && exec tail -n 0 -F {REQUESTS}"
     while True:
@@ -304,7 +304,7 @@ def listen_main():
         return 0
     owner = cmux_pid()
     if not owner:
-        return 0  # cmux の外で起こされた。操作を受けてもらえない
+        return 0  # cmux の外で起動された場合は、cmux が操作を受け付けない
     lock = take_lock(owner)
     if not lock:
         return 0
@@ -324,7 +324,7 @@ def main(arguments):
     for argument in arguments:
         path = os.path.abspath(os.path.expanduser(argument))
         if not os.path.exists(path):
-            print(f"show: 無い: {argument}", file=sys.stderr)
+            print(f"show: ファイルが見つかりません: {argument}", file=sys.stderr)
             status = 1
         elif far():
             status = show_far(path) or status

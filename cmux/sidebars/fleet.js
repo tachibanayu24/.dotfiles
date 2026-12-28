@@ -1,28 +1,28 @@
-// fleet: ワークスペースの一覧。右の Dock に置いた状況ボード（agent-board）と同じ調子で描く。
-// cmux 同梱の workspaces テンプレートが土台で、グループ、ドラッグでの並べ替え、
-// 右クリックのメニューはそのまま使っている。変えたのは見た目（下の「見た目」の節と各行）。
+// fleet: ワークスペースの一覧。右の Dock に表示する状況ボード（agent-board）と見た目をそろえる。
+// cmux 同梱の workspaces テンプレートがベースで、グループ、ドラッグでの並べ替え、
+// 右クリックのメニューはそのまま使っている。変更したのは見た目（下の「見た目」のセクションと各行）。
 //
-//   - 上に、時計と稼働計。針は、いま動いているエージェントの数を指す。横に、いまの状態が続いている時間、
+//   - 上に、時計と稼働計。針は、実行中のエージェントの数を指す。横に、現在の状態の継続時間、
 //     直近 30 分の稼働率と最高値
-//   - その下に、マシンの状態（バッテリー、CPU、メモリ、通信量）と GitHub の件数。数字は cmux/sidebar-feed.py が渡す
-//   - 別のマシンで開発するときの接続先（REMOTE_DEV_HOST）があれば、その下に区切って、接続先の状態
-//     （動いているエージェントとコンテナの数、CPU、メモリ、ディスク、通信量）。つながらなければ OFFLINE
+//   - その下に、マシンの状態（バッテリー、CPU、メモリ、通信量）と GitHub の件数。数値は cmux/sidebar-feed.py が渡す
+//   - 別のマシンで開発するときの接続先（REMOTE_DEV_HOST）があれば、その下に区切って、接続先の状態を表示する
+//     （実行中のエージェントとコンテナの数、CPU、メモリ、ディスク、通信量）。接続できなければ OFFLINE
 //   - 一覧の下に、Docker の使用状況（全体と、compose のプロジェクトごとの内訳）
-//   - 行の塗りはワークスペースの色。選択中は明るくなる
-//   - 状態は題の左の番号（Cmd+数字で飛べる番号）の色だけで出す（緑: 実行中、紫: 手番終了、黄: 返事待ち）。
+//   - 行の塗りはワークスペースの色。選択中の行は明るくする
+//   - 状態はタイトルの左の番号（Cmd+数字で移動できる番号）の色だけで表す（緑: 実行中、紫: ターン終了、黄: 返事待ち）。
 //     番号の無い行は色の点にする。
-//     経過時間や使用率などセッションの中身は右のボードが受け持ち、ここには重ねない
+//     経過時間や使用率などセッションの詳細は右のボードに表示し、このサイドバーには重複して表示しない
 //   - 2 行目は場所の情報。ブランチ（変更があれば印）、プルリクエストの番号、タブの数、ポート、直近 3 分の稼働のグラフ
-//   - 3 行目は負荷。ワークスペースの端末で動いているプロセスの CPU とメモリ。高くなると黄、赤にする。
-//     別のマシンにつないだワークスペース（cmux ssh）は、プロセスが手元に無いので、代わりに接続先の名前を出す
-//   - 返事待ちのときだけ、札を出して行の縁ごと明滅させる
+//   - 3 行目は負荷。ワークスペースの端末で実行中のプロセスの CPU とメモリ。高くなると黄、赤にする。
+//     別のマシンに接続したワークスペース（cmux ssh）は、プロセスが手元に無いので、代わりに接続先の名前を表示する
+//   - 返事待ちのときだけ、ラベルを表示して行の枠線と一緒に明滅させる
 //
-// 動きは 1 秒刻み（サイドバーが使える時計が 1 秒ごと）。回したりはせず、
-// 進む時計と伸びるグラフで「動いている」を表す。
+// アニメーションは 1 秒刻み（サイドバーが使える時計が 1 秒ごとに進むため）。回転などの動きは付けず、
+// 進む時計と伸びるグラフで、稼働中であることを表す。
 //
-// 試す:     cmux sidebar open fleet
-// 使う:     cmux sidebar select fleet
-// 元に戻す: サイドバーの開閉ボタンを右クリックして選び直す
+// 試すとき:     cmux sidebar open fleet
+// 使うとき:     cmux sidebar select fleet
+// 元に戻すとき: サイドバーの開閉ボタンを右クリックして選び直す
 
 // --- 見た目 ----------------------------------------------------------------------
 // Tokyo Night。端末（ghostty/config）と同じ色
@@ -43,7 +43,7 @@ const RANK = { needs_input: 4, working: 3, idle: 2, ended: 1 };
 
 const BUCKET = 15; // グラフの 1 列が表す秒数（点字 1 文字が 2 列）
 const ROW_CELLS = 6; // 行のグラフ: 12 列 = 3 分
-const KEEP = ROW_CELLS * 2; // 覚えておく列の数
+const KEEP = ROW_CELLS * 2; // 保持する列の数
 // グラフの色。下の点から上の点へ
 const HEAT = ["#73daca", "#9ece6a", "#9ece6a", "#e0af68"];
 
@@ -54,7 +54,7 @@ function rgb(hex) {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-// hex を target に t（0〜1）だけ寄せた色
+// hex を target に t（0〜1）の割合だけ近づけた色
 function mix(hex, target, t) {
   const a = rgb(hex);
   const b = rgb(target);
@@ -64,8 +64,8 @@ function mix(hex, target, t) {
 
 const tintOf = (w) => (w && rgb(w.color) ? "#" + /^#?([0-9a-f]{6})/i.exec(w.color)[1] : null);
 
-// 行の塗り。選択していない行は色を透かして沈め、選択中は同じ色を明るくする
-// ブランチ名の色。幹から離れていれば青。選択中の行は地が明るいので、一段明るい字にする
+// 行の塗り。選択していない行は色を透過させて目立たなくし、選択中は同じ色を明るくする
+// ブランチ名の色。main などの基幹ブランチ以外なら青。選択中の行は背景が明るいので、一段明るい文字にする
 const branchColor = (w) => (offTrunk(w) ? "#7aa2f7" : isSelected(w) ? SUBTEXT : FAINT);
 
 function rowFill(w, selected, hovered) {
@@ -81,7 +81,7 @@ const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const now = () => Math.floor(num(data.clock()?.epoch) ?? 0); // 1 秒ごとに進む
 
 const SYS_MARK = "@sys ";
-const SYS_STALE = 30; // これより古い数字は出さない（秒）
+const SYS_STALE = 30; // これより古い数値は表示しない（秒）
 const sysData = computed(() => {
   let latest = null;
   for (const w of list(data.workspaces())) {
@@ -90,12 +90,12 @@ const sysData = computed(() => {
     try {
       const parsed = JSON.parse(note.slice(SYS_MARK.length));
       if (!latest || num(parsed.at) > latest.at) latest = parsed;
-    } catch (e) { /* 書きかけは読み飛ばす */ }
+    } catch (e) { /* 書き込み途中のデータは無視する */ }
   }
   return latest && now() - latest.at < SYS_STALE ? latest : null;
 });
 
-// cmux の w.id は UUID.uuidString。CLI や環境変数から来る UUID とは大小文字をそろえて引く。
+// cmux の w.id は UUID.uuidString。CLI や環境変数から得た UUID とは、大文字と小文字をそろえて照合する。
 const boardAgents = computed(() => {
   const sys = sysData();
   if (!Array.isArray(sys?.agents) || num(sys.at) === null) return null;
@@ -105,7 +105,7 @@ const boardAgents = computed(() => {
   const groups = new Map();
   for (const row of sys.agents) {
     const id = row.workspaceId?.toLowerCase();
-    // 行のないセッション（別ウィンドウやバックグラウンド）も計器には数える。
+    // 行のないセッション（別ウィンドウやバックグラウンド）も稼働計には数える。
     const key = visible.has(id) ? id : null;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push({
@@ -116,8 +116,8 @@ const boardAgents = computed(() => {
   return groups;
 });
 
-// Claude 以外は cmux 本体の状態をそのまま使う。終了を伝えないまま止まると「実行中」のまま残るので、
-// 長く動きの無いものは外す
+// Claude 以外は cmux 本体の状態をそのまま使う。終了を通知しないまま停止すると「実行中」のまま残るので、
+// 長く更新の無いエージェントは除外する
 const STUCK = 600;
 const stuck = (a) => a.kind !== "claude" && a.status === "working"
   && num(a.lastActivityAt) !== null && now() - a.lastActivityAt > STUCK;
@@ -125,12 +125,12 @@ const stuck = (a) => a.kind !== "claude" && a.status === "working"
 function agentsOf(w) {
   const native = list(w?.agents).filter((a) => !stuck(a));
   const board = boardAgents();
-  // agent-board が知っているのは、このマシンで動くセッションだけ。別のマシンのワークスペースは cmux の状態を使う
+  // agent-board が把握しているのは、このマシンで実行中のセッションだけ。別のマシンのワークスペースは cmux の状態を使う
   if (!board || !w || w.remote?.target) return native;
   return [...(board.get(w.id.toLowerCase()) ?? []), ...native.filter((a) => a.kind !== "claude")];
 }
 
-// いちばん手が要る状態のエージェントを 1 つ返す
+// 本人の対応が最も必要な状態のエージェントを 1 つ返す
 function lead(w) {
   let best = null;
   for (const a of agentsOf(w)) {
@@ -148,22 +148,22 @@ const unreadText = (w) =>
   Text(() => (w()?.unread > 0 ? String(w().unread) : "")).font("caption2").bold();
 const PR_COLOR = { open: "#9ece6a", merged: "#bb9af7", closed: "#f7768e" };
 const isWaiting = (w) => lead(w)?.status === "needs_input";
-// 返事待ちは 1 秒ごとに明滅させて、目を引く
+// 返事待ちは 1 秒ごとに明滅させて目立たせる
 const blink = (w) => (isWaiting(w) && now() % 2 === 1 ? 0.4 : 1);
 
-// 返事待ちの行は、選んでいなくても縁を状態の色にする
+// 返事待ちの行は、選んでいなくても枠線を状態の色にする
 function rowBorder(w, selected) {
   if (isWaiting(w)) return STATE.needs_input.color + (now() % 2 === 1 ? "55" : "cc");
-  // 別のマシンのワークスペースは、選んでいなくても縁で見分ける
+  // 別のマシンのワークスペースは、選んでいなくても枠線で見分けられるようにする
   if (remoteOf(w)) return remoteOf(w).connected === false ? LOAD_HIGH : REMOTE_NEON;
-  if (!selected) return null; // 縁を描かない
+  if (!selected) return null; // 枠線を描かない
   return mix(tintOf(w) || NEUTRAL, TEXT, 0.55);
 }
 
 // --- 稼働の履歴と点字のグラフ ---------------------------------------------------------
-// 履歴はこのサイドバーの中に持ち、時計が進むたびに 1 回だけ採る。だからグラフは
-// サイドバーを読み込んだ時点から始まる。すでに動いているものは、始めた時刻まで遡って埋める。
-// wsId -> Map(列 -> { n: 採った回数, busy: そのうち動いていた回数 })
+// 履歴はこのサイドバーの中に保持し、時計が進むたびに 1 回だけ記録する。そのためグラフは
+// サイドバーを読み込んだ時点から始まる。既に実行中のエージェントは、開始した時刻まで遡って埋める。
+// wsId -> Map(列 -> { n: 記録した回数, busy: そのうち実行中だった回数 })
 const history = new Map();
 let lastSampled = -1;
 
@@ -193,7 +193,7 @@ function sample(workspaces, t) {
   }
 }
 
-// 時計が進んだら履歴を採る。グラフはこれを読むので、採ったあとに描き直される
+// 時計が進んだら履歴を記録する。グラフは tick を参照するので、記録したあとに再描画される
 const tick = computed(() => {
   const t = now();
   if (t > 0 && t !== lastSampled) {
@@ -203,7 +203,7 @@ const tick = computed(() => {
   return t;
 });
 
-// 各列で動いていた割合（0〜1）。新しいものが最後
+// 各列で実行中だった割合（0〜1）。新しいものが最後
 function duty(h, count, bucket) {
   const out = [];
   for (let b = bucket - count + 1; b <= bucket; b += 1) {
@@ -213,8 +213,8 @@ function duty(h, count, bucket) {
   return out;
 }
 
-// 点字 1 文字は横 2 列、縦 4 点。下から何点目までを点けるかを列ごとに受け取り、
-// 点の高さごとの文字列に分けて返す（高さごとに色を変えるため）。[床, 1 点目 .. 4 点目]
+// 点字 1 文字は横 2 列、縦 4 点。下から何点目までを点灯させるかを列ごとに受け取り、
+// 点の高さごとの文字列に分けて返す（高さごとに色を変えるため）。[最下段, 1 点目 .. 4 点目]
 const LEFT_DOTS = [0x40, 0x04, 0x02, 0x01];
 const RIGHT_DOTS = [0x80, 0x20, 0x10, 0x08];
 
@@ -233,14 +233,14 @@ function brailleLayers(levels) {
 }
 
 function graphLine(compute, heat, size) {
-  const layers = computed(compute); // 5 枚の文字が同じ結果を使い回す
+  const layers = computed(compute); // 5 つの Text が同じ計算結果を共有する
   return ZStack({ alignment: "leading" }, [
     Text(() => layers()[0]).font(size).monospaced().color(GHOST),
     ...[1, 2, 3, 4].map((k) => Text(() => layers()[k]).font(size).monospaced().color(heat[k - 1])),
   ]).fixedSize();
 }
 
-// 行のグラフ: そのワークスペースが直近 3 分にどれだけ動いていたか
+// 行のグラフ: そのワークスペースが直近 3 分にどれだけ稼働していたか
 function rowSpark(w) {
   const bucket = Math.floor(tick() / BUCKET);
   const levels = duty(history.get(w?.id), ROW_CELLS * 2, bucket)
@@ -249,15 +249,15 @@ function rowSpark(w) {
 }
 
 // --- 稼働計 -----------------------------------------------------------------------
-// 工場の回転計。針は「いま動いているエージェントの数」を指す。
-// 目盛りは 0 から全エージェント数まで。針より下の目盛りが点き、白い目盛りは直近 30 分の最高値。
-// 右には、直近 30 分の稼働率と、いまの状態（動いている / 止まっている）が続いている時間を出す。
+// 工場の回転計を模したメーター。針は「実行中のエージェントの数」を指す。
+// 目盛りは 0 から全エージェント数まで。針より下の目盛りが点灯し、白い目盛りは直近 30 分の最高値。
+// 右には、直近 30 分の稼働率と、現在の状態（稼働中 / 停止中）の継続時間を表示する。
 const TRUNKS = new Set(["main", "master", "trunk", "develop"]);
 const REMOTE_COLOR = "#7dcfff"; // 別のマシンを表す色
-const REMOTE_NEON = "#00e5ff"; // 別のマシンのワークスペースの縁。ぼかしや影は付けず、色だけで光らせる
-// 別のマシンにつないだワークスペース（cmux ssh）なら、その接続の情報。手元のものは null
+const REMOTE_NEON = "#00e5ff"; // 別のマシンのワークスペースの枠線。ぼかしや影は付けず、色だけで目立たせる
+// 別のマシンに接続したワークスペース（cmux ssh）なら、その接続情報。手元のものは null
 const remoteOf = (w) => (w?.remote?.target ? w.remote : null);
-// cmux は、別のマシンにつないだワークスペースのブランチを渡さない。接続先に聞いた値（cmux/sidebar-feed.py）で補う
+// cmux は、別のマシンに接続したワークスペースのブランチを渡さない。接続先から取得した値（cmux/sidebar-feed.py）で補う
 function remoteGit(w) {
   if (!remoteOf(w)) return null;
   const pair = sysData()?.remote?.git?.[String(w.id ?? "").toLowerCase()];
@@ -267,8 +267,8 @@ const branchOf = (w) => String(w?.branch || remoteGit(w)?.branch || "");
 const dirtyOf = (w) => Boolean(w?.branch ? w.dirty : remoteGit(w)?.dirty);
 const offTrunk = (w) => Boolean(branchOf(w)) && !TRUNKS.has(branchOf(w));
 const tabCount = (w) => list(w?.tabs).length;
-// 待ち受けているポート。エージェント自身が内部用に開いているポート（Claude Code がセッションごとに 1 つ開く）は、
-// 開発用のサーバーではないので除く。どれがそうかは cmux/sidebar-feed.py が渡す
+// リッスンしているポート。エージェント自身が内部用に開いているポート（Claude Code がセッションごとに 1 つ開く）は、
+// 開発用のサーバーではないので除外する。どのポートが該当するかは cmux/sidebar-feed.py が渡す
 const portsOf = (w) => {
   const own = new Set(list(sysData()?.agentPorts).map(Number));
   return list(w?.ports).filter((port) => !own.has(Number(port)));
@@ -316,7 +316,7 @@ const fleet = computed(() => {
     peak = Math.max(peak, Math.round(slot.run / slot.n));
     sumRun += slot.run; sumCap += slot.cap;
   }
-  const max = Math.max(cap, peak, 4); // 目盛りの上限。最高値が外に出ないようにする
+  const max = Math.max(cap, peak, 4); // 目盛りの上限。最高値が目盛りの範囲を超えないようにする
   return { t, run, cap, max, peak, util: sumCap ? sumRun / sumCap : 0, streak };
 });
 
@@ -326,9 +326,9 @@ const SEGMENTS = 25;
 const angleOf = (value, max) => -SWEEP / 2 + SWEEP * Math.max(0, Math.min(1, value / max));
 const RUN_COLOR = STATE.working.color;
 const STOP_COLOR = STATE.needs_input.color;
-// 目盛り k が指す数
+// 目盛り k が表す数
 const valueAt = (k, max) => (k / (SEGMENTS - 1)) * max;
-// 目盛り k が、エージェント n 体ちょうどの位置にいちばん近いか（太い目盛りにする）
+// 目盛り k が、エージェントの数が整数になる位置に最も近いか（太い目盛りにする）
 const isWhole = (k, max) => Math.abs(valueAt(k, max) - Math.round(valueAt(k, max))) * (SEGMENTS - 1) < max / 2;
 const segmentOf = (value, max) => Math.min(SEGMENTS - 1, Math.round((value / max) * (SEGMENTS - 1)));
 
@@ -339,7 +339,7 @@ function segment(k) {
     if (f.peak > f.run && segmentOf(f.peak, f.max) === k) return TEXT;
     return f.run > 0 && k <= segmentOf(f.run, f.max) ? RUN_COLOR : major() ? FAINT : GHOST;
   };
-  // 棒の上の端だけに色を付け、残りは透明にして、中心で回す
+  // 棒の上端だけに色を付け、残りは透明にして、中心を軸に回転させる
   return VStack({ spacing: 0 }, [
     Rectangle({ width: 2, height: () => (major() ? 7 : 4) }).fill(color),
     Rectangle({ width: 2, height: () => DIAL - (major() ? 7 : 4) }).fill("clear"),
@@ -356,7 +356,7 @@ function tachometer() {
       Rectangle({ width: 1.5, height: needle }).fill("clear"),
     ]).rotation(() => angleOf(fleet().run, fleet().max)),
     Circle({ size: 5 }).fill(() => (fleet().run > 0 ? TEXT : STOP_COLOR)),
-    // 針の振れない下側に、数字で同じ値を出す
+    // 針が振れない下側に、同じ値を数字で表示する
     HStack({ spacing: 1 }, [
       Text(() => String(fleet().run)).font(13).monospaced().weight("bold").color(() => (fleet().run > 0 ? RUN_COLOR : STOP_COLOR)).fixedSize(),
       Text(() => "/" + fleet().cap).font(8).monospaced().color(FAINT).fixedSize(),
@@ -379,12 +379,12 @@ const readout = (label, value, color) =>
   ]);
 
 // --- マシンの状態 -------------------------------------------------------------------
-// バッテリー、CPU、メモリ、通信量。サイドバーは自分では調べられないので、外の常駐（cmux/sidebar-feed.py）が
-// 5 秒おきに、グループのアンカーの説明文へ `@sys {JSON}` を書く。ここではそれを読んで描く
+// バッテリー、CPU、メモリ、通信量。サイドバー自身は取得できないので、外部の常駐プロセス（cmux/sidebar-feed.py）が
+// 5 秒おきに、グループのアンカーの説明文へ `@sys {JSON}` を書き込む。ここではその値を読んで描画する
 const SYS_CELLS = 8;
-// 使うほど危ないもの（CPU、メモリ）の色
+// 値が大きいほど危険な項目（CPU、メモリ）の色
 const loadColor = (pct) => (pct >= 90 ? "#f7768e" : pct >= 70 ? "#e0af68" : "#7aa2f7");
-// 減るほど危ないもの（バッテリー）の色
+// 値が小さいほど危険な項目（バッテリー）の色
 const chargeColor = (pct) => (pct <= 15 ? "#f7768e" : pct <= 30 ? "#e0af68" : "#9ece6a");
 
 // ビット毎秒を 3〜4 文字に収める
@@ -417,13 +417,13 @@ function meter(label, read, colorOf) {
 }
 
 function githubRow(github) {
-  // マシンの計器とは意味が違うので、名前の代わりにアイコンで出す
+  // マシンのメーターとは意味が違うので、名前の代わりにアイコンで表示する
   const item = (icon, key, ...extra) => HStack({ spacing: 4 }, [
     Image(icon).font(9).weight("semibold").color(SUBTEXT),
     sysValue(() => String(github()?.[key] ?? 0), () => (github()?.[key] ? TEXT : FAINT)),
     ...extra,
   ]);
-  // CI が落ちている PR があるときだけ、赤で数を添える
+  // CI が失敗している PR があるときだけ、赤で件数を添える
   const failed = ForEach({ items: () => (github()?.failed ? [github().failed] : []), key: () => "failed" }, (n) =>
     HStack({ spacing: 3 }, [
       Image("xmark.circle.fill").font(9).color("#f7768e"),
@@ -437,13 +437,13 @@ function githubRow(github) {
   ]).paddingTop(4);
 }
 
-// Docker の節。ワークスペースの一覧の下に置く。見出し、全体（VM のメモリに対する使用量と CPU）、
-// compose のプロジェクトごとの内訳（メモリの多い順）。Docker が動いていなければ出さない
+// Docker のセクション。ワークスペースの一覧の下に配置する。見出し、全体（VM のメモリに対する使用量と CPU）、
+// compose のプロジェクトごとの内訳（メモリの多い順）。Docker が起動していなければ表示しない
 const sizeText = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(1) + "G" : Math.round(mb) + "M");
 const dockerPct = (d) => (d?.cap ? Math.min(100, Math.round((d.mem / d.cap) * 100)) : null);
 const DOCKER_CELLS = 24; // 全体の目盛りの数
 const DOCKER_ROW_CELLS = 8; // 内訳の目盛りの数。全体の使用量に対する割合
-const RECLAIM_WARN = 20 * 1024; // 消せる量がこれ以上なら黄にする（MB）
+const RECLAIM_WARN = 20 * 1024; // 削除できる量がこれ以上なら黄にする（MB）
 const DOCKER_BLUE = "#7dcfff";
 function cells(count, lit, color, size) {
   return HStack({ spacing: 1 }, Array.from({ length: count }, (_, i) =>
@@ -457,9 +457,9 @@ function dockerSection(docker) {
   const color = () => (pct() === null ? FAINT : loadColor(pct()));
   const rows = () => list(docker()?.top).map((row) => ({ name: row[0], count: row[1], mem: row[2] }));
   return VStack({ spacing: 2, alignment: "leading" }, [
-    // ワークスペースの一覧とは、余白で区切る
+    // ワークスペースの一覧とは余白で区切る
     Rectangle({ height: 14 }).fill("clear"),
-    // 見出し。グループの見出しと同じ調子にする
+    // 見出し。グループの見出しと見た目をそろえる
     HStack({ spacing: 5 }, [
       Text("DOCKER").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
       Rectangle({ height: 1 }).fill(GHOST).frame({ maxWidth: "infinity" }),
@@ -481,7 +481,7 @@ function dockerSection(docker) {
       ]).frame({ maxWidth: "infinity" }),
       cells(DOCKER_CELLS, () => (pct() === null ? 0 : Math.max(1, Math.round((pct() / 100) * DOCKER_CELLS))), color,
         { maxWidth: "infinity", height: 6 }),
-      // ディスク。イメージ、ボリューム、ビルドキャッシュなどの合計と、そのうち消せる量
+      // ディスク。イメージ、ボリューム、ビルドキャッシュなどの合計と、そのうち削除できる量
       ForEach({ items: () => (Array.isArray(docker()?.disk) ? [docker().disk] : []), key: () => "disk" }, (disk) =>
         HStack({ spacing: 6 }, [
           Text("DISK").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
@@ -517,7 +517,7 @@ function dockerSection(docker) {
   ]).frame({ maxWidth: "infinity" });
 }
 
-// マシンの区画の見出し。アイコン、名前、線、右端の要素。グループの見出しと同じ調子にする
+// マシンの区画の見出し。アイコン、名前、線、右端の要素。グループの見出しと見た目をそろえる
 function machineHeading(icon, name, color, trailing = []) {
   return HStack({ spacing: 5 }, [
     Image(icon).font(8).color(color),
@@ -530,7 +530,7 @@ function machineHeading(icon, name, color, trailing = []) {
 function sysPanel() {
   const net = () => sysData()?.net ?? null;
   return VStack({ spacing: 4, alignment: "leading" }, [
-    // 別のマシンの区画が下に並ぶときだけ、このマシンにも見出しを付けて見分ける
+    // 別のマシンの区画が下に並ぶときだけ、このマシンにも見出しを付けて見分けられるようにする
     ForEach({ items: () => (sysData()?.remote && sysData()?.name ? ["name"] : []), key: (k) => k }, () =>
       machineHeading("laptopcomputer", () => String(sysData()?.name ?? ""), SUBTEXT)),
     HStack({ spacing: 10 }, [
@@ -540,7 +540,7 @@ function sysPanel() {
     ]),
     HStack({ spacing: 10 }, [
       meter("MEM", (d) => d.mem ?? null, loadColor),
-      // いま流れている通信量（ビット毎秒）。回線の速さの計測ではない
+      // 現在の通信量（ビット毎秒）。回線速度の計測値ではない
       HStack({ spacing: 4 }, [
         sysLabel("NET"),
         Spacer({ minLength: 0 }),
@@ -551,7 +551,7 @@ function sysPanel() {
   ]).paddingTop(4);
 }
 
-// 別のマシンの状態。手元の計器の下に、名前の見出しで区切って出す。数字は cmux/sidebar-feed.py が SSH 越しに集める
+// 別のマシンの状態。手元のマシンのメーターの下に、名前の見出しで区切って表示する。数値は cmux/sidebar-feed.py が SSH 越しに収集する
 const runText = (agents) => (num(agents?.run) === null || num(agents?.all) === null ? "--" : agents.run + "/" + agents.all);
 function remotePanel(remote) {
   const up = () => remote()?.up === true;
@@ -559,7 +559,7 @@ function remotePanel(remote) {
   const net = () => (up() ? remote().net ?? null : null);
   return VStack({ spacing: 4, alignment: "leading" }, [
     machineHeading("server.rack", () => String(remote()?.name ?? ""), () => (up() ? REMOTE_COLOR : LOAD_HIGH), [
-      // 動いているエージェントの数 / 全部の数と、コンテナの数。つながらないときは、それだけを伝える
+      // 実行中のエージェントの数 / 全体の数と、コンテナの数。接続できないときは、OFFLINE だけを表示する
       ForEach({ items: () => (up() ? [] : ["down"]), key: (k) => k }, () => sysValue("OFFLINE", LOAD_HIGH)),
       ForEach({ items: () => (up() && remote().agents ? ["run"] : []), key: (k) => k }, () => HStack({ spacing: 4 }, [
         sysLabel("RUN"),
@@ -570,7 +570,7 @@ function remotePanel(remote) {
         sysValue(() => String(remote()?.docker?.n ?? 0), () => (remote()?.docker?.n ? DOCKER_BLUE : FAINT)),
       ])),
     ]).paddingTop(6),
-    // 並びは手元の計器とそろえる。バッテリーの場所にディスク
+    // 並びは手元のマシンのメーターとそろえる。バッテリーの位置にはディスクを表示する
     HStack({ spacing: 10 }, [
       meter("DSK", far("disk"), loadColor),
       meter("CPU", far("cpu"), loadColor),
@@ -600,11 +600,11 @@ function header() {
     ]),
     sysPanel(),
     ForEach({ items: () => (sysData()?.remote ? [sysData().remote] : []), key: () => "remote" }, remotePanel),
-    // GitHub の件数はどのマシンのものでもないので、マシンの区画の下に置く
+    // GitHub の件数は特定のマシンに属さないので、マシンの区画の下に配置する
     ForEach({ items: () => (sysData()?.github ? [sysData().github] : []), key: () => "github" }, githubRow),
   ])
     .paddingHorizontal(8)
-    .paddingBottom(12) // 下の一覧とは、線ではなく余白で区切る
+    .paddingBottom(12) // 下の一覧とは線ではなく余白で区切る
     .frame({ maxWidth: "infinity" });
 }
 
@@ -632,7 +632,7 @@ function selectWorkspace(id) {
   cmux("workspace.select", { workspace_id: id });
 }
 
-// 閉じる操作で先に消した行（ID -> 消した時刻）。本体が確認を出して取り消されると、ワークスペースは残る。
+// 閉じる操作で先に非表示にした行（ID -> 非表示にした時刻）。本体が確認を表示して取り消されると、ワークスペースは残る。
 // CLOSE_WAIT 秒たっても残っていれば、行を戻す
 const closedOverride = new Map();
 const CLOSE_WAIT = 3;
@@ -653,13 +653,13 @@ function visibleWorkspaces() {
   orderTick();
   let ws = data.workspaces() ?? [];
   for (const [id, at] of Array.from(closedOverride)) {
-    // 時計を読むのは、消した行があるあいだだけ（読むと、1 秒ごとに描き直される）
+    // 時計を参照するのは、非表示にした行があるあいだだけ（参照すると、1 秒ごとに再描画される）
     if (!ws.some((w) => w.id === id) || now() - at >= CLOSE_WAIT) closedOverride.delete(id);
   }
   ws = ws.filter((w) => !closedOverride.has(w.id));
   if (orderOverride) {
-    // 先に描いた並びに無いワークスペース（あとから増えたもの）は、比べる対象から外す。
-    // 含めると一致する日が来ず、先に描いた並びが残り続ける
+    // 先に描画した並びに無いワークスペース（あとから増えたもの）は、比較の対象から外す。
+    // 含めるといつまでも一致せず、先に描画した並びが残り続ける
     const known = new Set(orderOverride);
     const actual = ws.map((w) => w.id).filter((id) => known.has(id)).join(",");
     const wanted = orderOverride.filter((id) => ws.some((w) => w.id === id)).join(",");
@@ -834,11 +834,11 @@ const buildEntries = (ws) => {
   return [...pinned, ...rest];
 };
 
-// COMMAND CENTER（Cmd+0 で開く、全セッションの一覧の画面。factory の board/home.py）のワークスペース。
-// 一覧には並べず、一覧の上に「0」の行として出す。cmux の設定のアクションが、この名前で作る
+// COMMAND CENTER（Cmd+0 で開く全セッションの一覧画面。factory の board/home.py）のワークスペース。
+// 一覧には含めず、一覧の上に「0」の行として表示する。cmux の設定のアクションが、この名前で作成する
 const HOME_TITLE = "COMMAND CENTER";
 const isHome = (w) => !!w && w.title === HOME_TITLE;
-// 同じ題のものが 2 つあっても、並びに左右されないように id で 1 つに決める
+// 同じタイトルのワークスペースが 2 つあっても、並びに左右されないように id で 1 つに決める
 const homeWorkspace = computed(() =>
   (data.workspaces() ?? []).filter(isHome).sort((a, b) => (a.id < b.id ? -1 : 1))[0] ?? null);
 
@@ -848,10 +848,10 @@ const flatEntries = computed(() => {
   return home ? allEntries().filter((e) => e.wsId !== home) : allEntries();
 });
 
-// Cmd+数字で飛べる行の番号。本体と同じ数え方にしてある: 見えている通常の行に上から 1〜8、
-// 最後の行は常に 9。グループの見出しと、畳んだグループの中の行は数えない。
-// 本体は番号を渡してくれないので、ここで数え直している（manaflow-ai/cmux#41741）
-// HOME も本体では 1 行として数えられるので、数えるときは含め、出すときに外す
+// Cmd+数字で移動できる行の番号。本体と同じ数え方にしている: 表示中の通常の行に上から 1〜8、
+// 最後の行は常に 9。グループの見出しと、折りたたんだグループの中の行は数えない。
+// 本体は番号を渡さないので、ここで数え直している（manaflow-ai/cmux#41741）
+// HOME も本体では 1 行として数えられるので、数えるときは含め、表示するときに除く
 const shortcutDigits = computed(() => {
   const ids = allEntries().filter((e) => e.kind === "ws").map((e) => e.wsId);
   const out = new Map();
@@ -863,11 +863,11 @@ const shortcutDigits = computed(() => {
   return out;
 });
 
-// HOME が番号を取ると、ほかの行の番号が 1 つずれる。本体が番号を振らない場所（9 行目以降で、最後ではない行）へ
-// HOME を動かして、ほかの行が 1〜8 と 9 をそのまま使えるようにする。置くのは最後の行の直前で、最後の行が
-// グループの中なら同じグループに入れる（HOME は一覧に出さないので、どのグループにいても見た目は変わらない）。
-// 行が 9 に満たないあいだは、グループの外の最後に置く（HOME が Cmd+9 でも開くだけで、ほかの行の番号はずれない）。
-// rows は、一覧に出ている行（HOME を除く）。返すのは、置く先のグループと並び（いまのままでよければ null）
+// HOME に番号が割り当てられると、ほかの行の番号が 1 つずれる。本体が番号を割り当てない位置（9 行目以降で、最後ではない行）へ
+// HOME を移動して、ほかの行が 1〜8 と 9 をそのまま使えるようにする。移動先は最後の行の直前で、最後の行が
+// グループの中なら同じグループに入れる（HOME は一覧に表示しないので、どのグループにあっても見た目は変わらない）。
+// 行が 9 に満たないあいだは、グループの外の最後に配置する（HOME が Cmd+9 でも開くだけで、ほかの行の番号はずれない）。
+// rows は、一覧に表示している行（HOME を除く）。戻り値は、移動先のグループと並び（移動が不要なら null）
 function homePlace(ws, home, rows) {
   if (!home || home.pinned) return null;
   const ids = ws.map((w) => w.id);
@@ -881,11 +881,11 @@ function homePlace(ws, home, rows) {
   return { group, order };
 }
 
-// 並びが変わったら動かし直す。
-//   - ドラッグの直後で、並びを先に描いているあいだ（orderOverride）は動かさない。描いている並びを基に動かすと、
-//     本体の並びがそれと一致しなくなり、いつまでも動かし続けることになる
-//   - 置く先が HOME_SETTLE 秒変わらなかったときにだけ動かす。本体に届く途中の並べ替えを、古い並びで上書きしない
-//   - 本体の反映を待つあいだ（HOME_WAIT 秒）は、同じ指示を重ねない
+// 並びが変わったら HOME を移動し直す。
+//   - ドラッグの直後で、並びを先に描画しているあいだ（orderOverride）は移動しない。描画中の並びを基に移動すると、
+//     本体の並びが描画中の並びと一致しなくなり、いつまでも移動し続けることになる
+//   - 移動先が HOME_SETTLE 秒変わらなかったときにだけ移動する。本体へ反映される途中の並べ替えを、古い並びで上書きしない
+//   - 本体の反映を待つあいだ（HOME_WAIT 秒）は、同じ指示を重ねて送らない
 const HOME_SETTLE = 2;
 const HOME_WAIT = 3;
 let homeWanted = null; // { key, since }
@@ -1053,7 +1053,7 @@ function handleMove(id, index, extra) {
 function workspaceMenu(w) {
   const act = (action) => () =>
     cmux("workspace.action", { action, workspace_id: w().id });
-  // あとから作ったグループも出るよう、一覧はその都度作り直す
+  // あとから作成したグループも表示されるよう、一覧は毎回作り直す
   const groupItems = [ForEach({ items: () => data.groups() ?? [], key: (g) => g.id }, (g) =>
     Button(() => String(g()?.name ?? ""), () => {
       for (const id of bulkIds(w())) cmux("workspace.group.add", { group_id: g().id, workspace_id: id });
@@ -1091,7 +1091,7 @@ function workspaceMenu(w) {
   ];
 }
 
-// 返事を待っているエージェントのペインへ移る
+// 返事を待っているエージェントのペインへ移動する
 function focusWaiting(w) {
   const agent = agentsOf(w).find((a) => a.status === "needs_input");
   if (!w) return;
@@ -1099,8 +1099,8 @@ function focusWaiting(w) {
   else selectWorkspace(w.id);
 }
 
-// ワークスペースの負荷。端末のプロセスとその子孫の、CPU の使用率（1 コアが 100）とメモリの使用量（MB）。
-// 数字は cmux/sidebar-feed.py が渡す。届いていなければ null
+// ワークスペースの負荷。端末のプロセスとその子孫の、CPU の使用率（1 コアが 100）とメモリの使用量（MB）の合計。
+// 数値は cmux/sidebar-feed.py が渡す。届いていなければ null
 const LOAD_WARN = "#e0af68";
 const LOAD_HIGH = "#f7768e";
 const CPU_LIMITS = [200, 400]; // これ以上で黄、赤（%）
@@ -1115,15 +1115,15 @@ const rowLoadColor = (value, limits, w) =>
   (value >= limits[1] ? LOAD_HIGH : value >= limits[0] ? LOAD_WARN : isSelected(w) ? SUBTEXT : FAINT);
 
 const LEAD = 8; // 行の左端の、状態の点の幅
-const WATERMARK = 46; // 行の地に敷く番号の大きさ
+const WATERMARK = 46; // 行の背景に表示する番号の大きさ
 const WATERMARK_DROP = 2; // 番号を中央から下げる量
 const HOME_ROW = 26; // HOME の行の高さ
-const HOME_MARK = 30; // HOME の行に敷く 0 の大きさ
+const HOME_MARK = 30; // HOME の行の背景に表示する 0 の大きさ
 const digitOf = (w) => String(shortcutDigits().get(w?.id) ?? "");
 
-// 番号の無い行（9 個目以降で、最後ではない行）には、番号の代わりに動物の絵文字を敷く。
-// ワークスペースの ID から決めるので、同じワークスペースにはいつも同じ絵文字が出る。
-// 番号の無い行どうしでは重ならないように、先に使われていたら次の絵文字へずらす
+// 番号の無い行（9 個目以降で、最後ではない行）には、番号の代わりに動物の絵文字を背景に表示する。
+// ワークスペースの ID から決めるので、同じワークスペースにはいつも同じ絵文字が表示される。
+// 番号の無い行どうしでは重複しないように、先に使われていたら次の絵文字へずらす
 const MASCOTS = ["🐰", "🐹", "🐱", "🐶", "🦊", "🐻", "🐼", "🐨", "🐯", "🦁", "🐸", "🐵", "🐧", "🐥", "🦉", "🐺", "🐮", "🐷", "🐭"];
 const MASCOT_SIZE = 32;
 function pickMascots(ids) {
@@ -1144,14 +1144,14 @@ const mascots = computed(() => pickMascots(
 const mascotOf = (w) => mascots().get(w?.id) ?? "";
 
 function workspaceRow(w, entry) {
-  // 行の中身は 3 行。1 行目は状態の点と題、2 行目は場所の情報（ブランチ、プルリクエスト、ポート）と稼働のグラフ、
+  // 行の内容は 3 行。1 行目は状態の点とタイトル、2 行目は場所の情報（ブランチ、プルリクエスト、ポート）と稼働のグラフ、
   // 3 行目は負荷（CPU とメモリ）。
-  // 未読の数、ピン、閉じるボタンは右端に浮かせる（場所を取らせない）。
-  // 番号は行の上下の中央に置き、未読の数などは右上に浮かせるので、重ねを 2 段にする
+  // 未読の数、ピン、閉じるボタンは右端に重ねて表示する（専用の幅を取らない）。
+  // 番号は行の上下の中央に、未読の数などは右上に配置するので、ZStack を 2 段にする
   return ZStack({ alignment: "trailing" }, [
-    // Cmd+数字で飛べる番号。行の地に大きく敷く。高さを決めて、行の高さを押し広げないようにする
+    // Cmd+数字で移動できる番号。行の背景に大きく表示する。高さを固定して、行の高さを押し広げないようにする
     VStack({ spacing: 0 }, [
-    // 見た目の中央に合うように、上に透明な詰め物を置いて少し下げる
+    // 見た目の中央に合うように、上に透明な余白を配置して少し下げる
     Rectangle({ height: WATERMARK_DROP * 2 }).fill("clear"),
     HStack({ spacing: 0 }, [
       Spacer({ minLength: 0 }),
@@ -1166,7 +1166,7 @@ function workspaceRow(w, entry) {
     HStack({ spacing: 0 }, [
       VStack({ spacing: 0, alignment: "leading" }, [
         HStack({ spacing: 6 }, [
-          // 状態は色の点だけで出す。細かい中身は右のボードが受け持つ
+          // 状態は色の点だけで表す。詳細は右のボードに表示する
           Circle({ size: 6 })
             .fill(() => stateOf(w())?.color ?? GHOST)
             .opacity(() => blink(w()))
@@ -1181,9 +1181,9 @@ function workspaceRow(w, entry) {
           Spacer({ minLength: 0 }),
         ]),
         HStack({ spacing: 4 }, [
-          // 1 行目の番号の幅だけ空けて、題と頭をそろえる
+          // 1 行目の点の幅だけ空けて、タイトルと左端をそろえる
           Text("").frame({ width: LEAD }),
-          // 返事待ちのときだけ札を出す。人の手が要るのはこの状態だけなので
+          // 返事待ちのときだけラベルを表示する。本人の対応が必要なのはこの状態だけのため
           Text(() => (isWaiting(w()) ? "WAIT" : ""))
             .font(8).monospaced().weight("bold")
             .color(BG)
@@ -1194,9 +1194,9 @@ function workspaceRow(w, entry) {
             .lineLimit(1)
             .fixedSize()
             .opacity(() => blink(w()))
-            // 押すと、待っているペインへ直接移る
+            // 押すと、返事を待っているペインへ直接移動する
             .onTap(() => focusWaiting(w())),
-          // main から外れたブランチは明るく出す。コミットしていない変更があれば、黄の印を添える
+          // main などの基幹ブランチ以外のブランチは明るく表示する。未コミットの変更があれば、黄の印を添える
           Image("arrow.triangle.branch")
             .font(8).color(() => branchColor(w()))
             .opacity(() => (branchOf(w()) ? 1 : 0)),
@@ -1208,7 +1208,7 @@ function workspaceRow(w, entry) {
           Text(() => (dirtyOf(w()) ? "✱" : ""))
             .font(8).weight("bold").lineLimit(1).fixedSize()
             .color("#e0af68"),
-          // プルリクエスト。開いている、取り込まれた、閉じた、で色を変える
+          // プルリクエスト。オープン、マージ済み、クローズで色を変える
           Text(() => (prOf(w()) ? "#" + prOf(w()).number : ""))
             .font(9).monospaced().weight("bold")
             .lineLimit(1)
@@ -1226,7 +1226,7 @@ function workspaceRow(w, entry) {
             .font(9).monospaced().weight("bold")
             .lineLimit(1).fixedSize()
             .color(() => (isSelected(w()) ? SUBTEXT : FAINT)),
-          // 待ち受けているポート。開発用のサーバーが立っている場所が分かる
+          // リッスンしているポート。開発用のサーバーがどこで起動しているかが分かる
           Text(() => (portsOf(w()).length ? ":" + portsOf(w())[0] + (portsOf(w()).length > 1 ? "+" : "") : ""))
             .font(9).monospaced()
             .lineLimit(1)
@@ -1248,7 +1248,7 @@ function workspaceRow(w, entry) {
               .font(10).monospaced().weight("bold").lineLimit(1).fixedSize()
               .color(() => (loadOf(w()) ? rowLoadColor(loadOf(w()).mem, MEM_LIMITS, w()) : GHOST)),
           ])),
-          // 別のマシンにつないだワークスペース。負荷の代わりに、どのマシンで動いているかを出す。切れていれば赤
+          // 別のマシンに接続したワークスペース。負荷の代わりに、どのマシンで実行しているかを表示する。切断されていれば赤
           ForEach({ items: () => (remoteOf(w()) ? ["remote"] : []), key: (k) => k }, () => HStack({ spacing: 4 }, [
             Image("server.rack").font(8).color(() => remoteColor(w())),
             Text(() => String(remoteOf(w())?.target ?? ""))
@@ -1262,10 +1262,10 @@ function workspaceRow(w, entry) {
       ]).frame({ maxWidth: "infinity" }),
     ]),
     ZStack({}, [
-      // 行に閉じるボタンは置かない（押し間違える）。閉じるのは右クリックのメニューから
+      // 行に閉じるボタンは配置しない（誤って押しやすいため）。閉じる操作は右クリックのメニューから行う
       // 1 桁は真円、2 桁以上は同じ高さのまま横に伸ばす。
-      // 背景は frame の内側にしか塗られず、frame の中の文字は左に寄るので、
-      // 透明な文字で大きさを決めた台を塗り、その上に数字を重ねて中央に置く
+      // 背景は frame の内側にしか塗られず、frame の中の文字は左寄せになるので、
+      // 透明な文字で大きさを決めた背景を塗り、その上に数字を重ねて中央に配置する
       ZStack({}, [
         HStack({ spacing: 0 }, [
           unreadText(w).color("clear")
@@ -1321,7 +1321,7 @@ function workspaceEditRow(w, entry) {
     .paddingVertical(6)
     .cornerRadius(4)
     .background("#7f7f7f3d")
-    .frame({ maxWidth: "infinity", minHeight: 46 }); // ふつうの行（3 行）と同じ高さにして、行が跳ねないようにする
+    .frame({ maxWidth: "infinity", minHeight: 46 }); // 通常の行（3 行）と同じ高さにして、行の位置がずれないようにする
 }
 
 function groupHeader(groupId) {
@@ -1329,7 +1329,7 @@ function groupHeader(groupId) {
   const anchor = () => (data.workspaces() ?? []).find((w) => w.id === g().anchorId);
   const groupAct = (action) => () =>
     cmux("workspace.group.action", { group_id: groupId, action });
-  // グループの中で動いているもの、返事を待っているものの数
+  // グループの中で実行中のワークスペースと、返事を待っているワークスペースの数
   const tally = computed(() => {
     const members = list(data.workspaces()).filter((w) => w.group === groupId);
     return {
@@ -1362,8 +1362,8 @@ function groupHeader(groupId) {
     .frame({ maxWidth: "infinity" })
     .fixed()
     .block("h:" + groupId)
-    // 行のどこを押しても開閉する。グループ自身のワークスペースへ行くのと、名前を変えるのは、右クリックのメニューから。
-    // ダブルクリックには何も割り当てない（2 回の押下として届くので、開閉が 2 回走ってしまう）
+    // 行のどこを押しても開閉する。グループ自身のワークスペースへの移動と名前の変更は、右クリックのメニューから行う。
+    // ダブルクリックには何も割り当てない（2 回のタップとして届くので、開閉が 2 回実行されてしまう）
     .onTap(() => toggleCollapse(g()))
     .contextMenu([
       Button("Open Group Workspace", () => selectWorkspace(anchor()?.id)),
@@ -1378,7 +1378,7 @@ function groupHeader(groupId) {
     ]);
 }
 
-// 見出しと同じ寸法にして、名前を変え始めても行が跳ねないようにする
+// 見出しと同じ寸法にして、名前の編集を始めても行の位置がずれないようにする
 function groupEditRow(groupId) {
   const g = () => groupById(groupId);
   return HStack({ spacing: 5 }, [
@@ -1406,7 +1406,7 @@ function groupEditRow(groupId) {
     .fixed();
 }
 
-// HOME の行。ほかの行と同じ箱で、番号の場所に 0 を敷く
+// HOME の行。ほかの行と同じ枠で、番号の位置に 0 を表示する
 function homeRow(w) {
   return ZStack({ alignment: "trailing" }, [
     HStack({ spacing: 0 }, [
@@ -1416,7 +1416,7 @@ function homeRow(w) {
     HStack({ spacing: 6 }, [
       Image("square.grid.2x2.fill").font(10).color(SUBTEXT),
       Text(HOME_TITLE).font(12).weight("bold").color(TEXT).lineLimit(1).fixedSize(),
-      // 並びの見張りを、この行が描かれているあいだだけ動かす
+      // 並びの監視を、この行が表示されているあいだだけ実行する
       Text(() => (keepHome(), "")).font(1),
       Spacer({ minLength: 0 }),
     ]).frame({ maxWidth: "infinity" }),
@@ -1448,7 +1448,7 @@ sidebar(() =>
       if (entry.kind === "header") {
         return entry.editing ? groupEditRow(entry.groupId) : groupHeader(entry.groupId);
       }
-      // 行の中の 30 か所ほどが同じワークスペースを引くので、探すのは 1 回にする
+      // 行の中の 30 か所ほどが同じワークスペースを参照するので、検索は 1 回にする
       const w = computed(() => (data.workspaces() ?? []).find((x) => x.id === entry.wsId));
       return entry.editing ? workspaceEditRow(w, e) : workspaceRow(w, e);
     }

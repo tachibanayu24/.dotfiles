@@ -1,4 +1,4 @@
-// claude/hooks/rm-rewrite.mjs の検査。フックとして起動し、拒否するかどうかを見る
+// claude/hooks/rm-rewrite.mjs のテスト。フックとして起動し、コマンドを拒否するかどうかを確認する
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -89,19 +89,19 @@ for (const [commands, denied] of [[DENY, true], [PASS, false]]) {
     const r = run(JSON.stringify({ tool_name: "Bash", cwd: "/private/tmp", tool_input: { command } }));
     const out = r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : null;
     const ok = denied ? out?.permissionDecision === "deny" && out.permissionDecisionReason : r.stdout === "";
-    check(r.status === 0 && ok, `${denied ? "拒否するはず" : "通すはず"}: ${JSON.stringify(command)}`, r);
+    check(r.status === 0 && ok, `${denied ? "拒否するはず" : "許可するはず"}: ${JSON.stringify(command)}`, r);
   }
 }
-// 作業ディレクトリが分からなければ、中か外かを決められないので拒否する
+// 作業ディレクトリが分からなければ、移動先がその中か外かを判定できないので拒否する
 {
   const r = run(JSON.stringify({ tool_input: { command: "cd /private/tmp/x && rm -f b/*" } }));
   check(r.stdout.includes('"deny"'), "cwd が無い入力", r);
 }
-// 読めない入力では何もせず、本体の確認に任せる
+// 解析できない入力では何もせず、本体の確認に任せる
 for (const input of ["", "not json", "{}"]) {
   const r = run(input);
-  check(r.status === 0 && r.stdout === "", `壊れた入力: ${JSON.stringify(input)}`, r);
+  check(r.status === 0 && r.stdout === "", `不正な入力: ${JSON.stringify(input)}`, r);
 }
 
 if (failed) process.exit(1);
-console.log(`rm の書き直し: ${DENY.length + PASS.length + 4} 件`);
+console.log(`rm の書き直し: ${DENY.length + PASS.length + 4} 件のテストに成功しました`);

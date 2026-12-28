@@ -38,6 +38,6 @@
 [merge]
 	conflictStyle = diff3
 
-# このマシンだけの設定（gh が書く認証ヘルパーなど）。無ければ読み飛ばされる
+# マシン固有の設定（gh が書き込む認証ヘルパーなど）。ファイルが無ければ無視される
 [include]
 	path = ~/.gitconfig.local

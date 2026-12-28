@@ -23,10 +23,10 @@ WORDCHARS=${WORDCHARS//[\/]}
 # PATH設定
 # ------------------------------
 
-# 同じディレクトリを二重に入れない
+# 同じディレクトリを重複して追加しない
 typeset -U path
 
-# Homebrew（Apple Silicon と Intel の両方に対応）。システムのコマンドを優先するため末尾に足す
+# Homebrew（Apple Silicon と Intel の両方に対応）。システムのコマンドを優先するため末尾に追加する
 for _brew_prefix in /opt/homebrew /usr/local; do
   if [[ -x $_brew_prefix/bin/brew ]]; then
     export HOMEBREW_PREFIX=$_brew_prefix
@@ -36,7 +36,7 @@ for _brew_prefix in /opt/homebrew /usr/local; do
 done
 unset _brew_prefix
 
-# 存在するディレクトリだけを PATH の先頭に足す
+# 存在するディレクトリだけを PATH の先頭に追加する
 _path_prepend() {
   [[ -d $1 ]] && path=($1 $path)
 }
@@ -65,14 +65,14 @@ if [[ -r ${ZIM_HOME}/init.zsh ]]; then
   # カスタムプロンプトテーマの読み込み（zim のモジュールを前提にしている）
   source ${ZDOTDIR:-$HOME}/.tachibanayu24.zsh-theme
 else
-  # zimfw がまだ入っていないマシンでは、標準のプロンプトのまま起動する
-  print -u2 "zimfw が無いので、プロンプトと補完の設定を飛ばした（brew install zimfw で入る）"
+  # zimfw がまだインストールされていないマシンでは、標準のプロンプトのまま起動する
+  print -u2 "zimfw が見つからないため、プロンプトと補完の設定をスキップしました（brew install zimfw でインストールできます）"
 fi
 
-# zim の environment モジュールが有効にする NO_CLOBBER を外す（> での上書きと >> での新規作成を止めない）
+# zim の environment モジュールが有効にする NO_CLOBBER を解除する（> での上書きと >> での新規作成を許可する）
 unsetopt NO_CLOBBER
 
-# プロジェクトに入っているコマンドを名前だけで呼ぶ。ほかのどのコマンドよりも後に探す
+# プロジェクトにインストールされているコマンドを名前だけで呼び出せるようにする。検索順はほかのどのコマンドよりも後にする
 path+=(./node_modules/.bin)
 
 # ------------------------------
@@ -141,12 +141,12 @@ alias claude-yolo='claude --dangerously-skip-permissions'
 
 # cmux の差分ビュー（横のブラウザペインに開く）
 if (( $+commands[cmux] )); then
-  alias cdl='cmux diff --last-turn'  # エージェントが直前の手番で変えた分
+  alias cdl='cmux diff --last-turn'  # エージェントが直前のターンで変更した差分
   alias cdb='cmux diff --branch'     # ブランチ全体（マージ元との差分）
   alias cdu='cmux diff --unstaged'   # 未ステージの変更
 fi
 
-# 代替コマンドは、入っているマシンでだけ差し替える
+# 代替コマンドは、インストールされているマシンでだけ置き換える
 (( $+commands[nvim] )) && alias vim='nvim'
 (( $+commands[bat] )) && alias cat='bat'
 if (( $+commands[eza] )); then
@@ -188,7 +188,7 @@ if (( $+commands[mise] )); then
   eval "$(mise activate zsh)"
 fi
 
-# iOS と Android のビルド環境（入っているマシンでだけ設定する）
+# iOS と Android のビルド環境（インストールされているマシンでだけ設定する）
 if [[ -d /Applications/Xcode.app/Contents/Developer ]]; then
   export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 fi
@@ -201,26 +201,26 @@ fi
 # ------------------------------
 # 誤操作の防止
 # ------------------------------
-# 危険な形のコマンドを、実行前に止める。エイリアスを展開した後の形で判定するので、
-# g push origin main のような書き方や、&& でつないだ後ろのコマンドも対象になる。
+# 危険な形のコマンドを、実行前にブロックする。エイリアスを展開した後の形で判定するので、
+# g push origin main のような書き方や、&& に続くコマンドも対象になる。
 # どうしても実行したいときは、先頭に \ を付ける（例: \git push origin main）。
 
 # >>> guards（scripts/test-guards.zsh がこの範囲を読み込む）
 
-# 単純コマンド 1 つ（単語の並び）が止めるべきものなら 0 を返す
+# 単純コマンド 1 つ（単語の配列）がブロックの対象なら 0 を返す
 _is_dangerous_simple_command() {
   emulate -L zsh
   local -a words
   words=("$@")
 
-  # 前に付く代入、sudo、command などを外して、実際に動くコマンドを先頭にする
+  # 前に付く代入、sudo、command などを取り除き、実際に実行されるコマンドを先頭にする
   while (( $#words )); do
     if [[ $words[1] =~ '^[A-Za-z_][A-Za-z0-9_]*=' ]]; then
       shift words
     elif [[ $words[1] == sudo ]]; then
       shift words
       while (( $#words )) && [[ $words[1] == -* ]]; do
-        # 引数を取るオプションは、その引数ごと外す
+        # 引数を取るオプションは、その引数ごと取り除く
         if [[ $words[1] == -[ughpCDRTU] ]]; then
           shift words
         fi
@@ -243,7 +243,7 @@ _is_dangerous_simple_command() {
       esac
       ;;
     rm)
-      # ルートやホームを丸ごと消す再帰削除
+      # ルートやホームディレクトリ全体を削除する再帰削除
       local recursive=0 options_done=0 w v quoting
       local -a targets
       for w in ${words[2,-1]}; do
@@ -261,7 +261,7 @@ _is_dangerous_simple_command() {
       (( recursive )) || return 1
 
       for w in $targets; do
-        # 引用符の種類を見て、外した中身を取り出す
+        # 引用符の種類を判定し、引用符を外した文字列を取り出す
         if [[ $w == \'*\' ]]; then
           quoting=single; v=${w[2,-2]}
         elif [[ $w == *\"* ]]; then
@@ -274,7 +274,7 @@ _is_dangerous_simple_command() {
         [[ $v == / ]] && return 0
         [[ $quoting == none && $v == '/*' ]] && return 0
 
-        # 展開済みのホームのパス（どの引用でも同じ場所を指す）
+        # 展開済みのホームディレクトリのパス（どの引用符でも同じ場所を指す）
         [[ $v == $HOME || $v == $HOME/ ]] && return 0
         [[ $quoting != single && $v == "$HOME/*" ]] && return 0
 
@@ -285,7 +285,7 @@ _is_dangerous_simple_command() {
           esac
         fi
 
-        # ~ と、今いる場所の全部（引用符の中では展開されない）
+        # ~ と、カレントディレクトリの全体（引用符の中では展開されない）
         if [[ $quoting == none ]]; then
           case $v in
             '~'|'~/'|'~/*') return 0 ;;
@@ -295,7 +295,7 @@ _is_dangerous_simple_command() {
       done
       ;;
     code)
-      # ルートや打ち間違いで VSCode を開く
+      # ルートや入力ミスで VSCode を開くコマンド
       case "${words[*]}" in
         'code /'|'code ,'|'code ,.'|'code .,') return 0 ;;
       esac
@@ -304,7 +304,7 @@ _is_dangerous_simple_command() {
   return 1
 }
 
-# コマンドの全文を ; && || | で区切り、止めるべき単純コマンドが 1 つでもあれば 0 を返す
+# コマンドの全文を ; && || | で区切り、ブロックの対象になる単純コマンドが 1 つでもあれば 0 を返す
 _is_dangerous_command() {
   emulate -L zsh
   local -a words segment
@@ -342,8 +342,8 @@ add-zsh-hook preexec _block_dangerous_command
 # cmux
 # ------------------------------
 
-# 色が付いていないワークスペースに、cmux.json のパレットと同じくすんだ 6 色から 1 つを付ける。
-# 色はワークスペースの ID から決まるので、何度走っても同じ色になる。手で付けた色は変えない。
+# 色が設定されていないワークスペースに、cmux.json のパレットと同じくすんだ 6 色から 1 つを設定する。
+# 色はワークスペースの ID から決まるので、何度実行しても同じ色になる。手動で設定した色は変更しない。
 _cmux_auto_color() {
   [[ -n "$CMUX_WORKSPACE_ID" ]] || return 0
   local ws="${1:-$CMUX_WORKSPACE_ID}"
@@ -353,7 +353,7 @@ _cmux_auto_color() {
   cmux workspace-action --workspace "$ws" --action set-color \
     --color "${colors[$(( sum % ${#colors} + 1 ))]}" >/dev/null 2>&1
 }
-# シェルの起動を待たせないよう裏で走らせる
+# シェルの起動を待たせないよう、バックグラウンドで実行する
 [[ -n "$CMUX_WORKSPACE_ID" ]] && { _cmux_auto_color &! }
 
 # このワークスペースに開いている差分ビューを閉じる（開くたびにペインが増えないように）
@@ -369,10 +369,10 @@ _cmux_close_diff_views() {
   done
 }
 
-# 差分ビューを開く。前のビューを閉じてから開き、cmux がときどき返す Broken pipe（0.65.2）はやり直す
+# 差分ビューを開く。前のビューを閉じてから開き、cmux がときどき Broken pipe を返すとき（0.65.2）は再試行する
 _cmux_diff() {
   local out rc i input=
-  # 標準入力のパッチ（`cmux diff -`）は、やり直せるように一度ファイルへ受ける
+  # 標準入力のパッチ（`cmux diff -`）は、再試行できるように一度ファイルへ保存する
   if (( ${@[(I)-]} )) && [[ ! -t 0 ]]; then
     input=$(mktemp) && cat > "$input"
   fi
@@ -391,10 +391,10 @@ _cmux_diff() {
   return $rc
 }
 
-# cmux の、そのままでは失敗する呼び方を直して渡す（0.65.2）
-# - `cmux restore --surface`: 再起動のあと、自動で再開するペインに cmux が打ち込む。ドックのペインでは
-#   呼び出し元のペインを見つけられずに失敗するので、ペインの ID を足す
-# - `cmux diff`: _cmux_diff を通す
+# cmux の、そのままでは失敗する呼び出しを修正して渡す（0.65.2）
+# - `cmux restore --surface`: 再起動のあと、自動で再開するペインに cmux が入力するコマンド。ドックのペインでは
+#   呼び出し元のペインを特定できずに失敗するので、ペインの ID を追加する
+# - `cmux diff`: _cmux_diff を経由させる
 cmux() {
   if [[ $# -eq 2 && "$1" == restore && "$2" == --surface && -n "$CMUX_SURFACE_ID" ]]; then
     command cmux restore --surface "$CMUX_SURFACE_ID"
@@ -405,8 +405,8 @@ cmux() {
   fi
 }
 
-# 全セッションを見渡す HOME の画面（Cmd+0）のサーバーを起こす。入っているマシンだけ。
-# これも cmux に問い合わせるので、ここで起こす。もう動いていれば、すぐ終わる
+# 全セッションを一覧表示する HOME の画面（Cmd+0）のサーバーを起動する。インストールされているマシンだけ。
+# このサーバーも cmux に問い合わせるので、cmux の中のシェルから起動する。既に動作していれば、すぐ終了する
 [[ -n "$CMUX_WORKSPACE_ID" && -x "$HOME/.local/bin/agent-home" ]] && {
   "$HOME/.local/bin/agent-home" </dev/null &>/dev/null &!
 }
@@ -416,28 +416,28 @@ cmux() {
 # ------------------------------
 
 # >>> remote
-# 開発の処理を別のマシン（常時稼働のサーバー）で動かし、このマシンは cmux で見て指示するだけにするための入口。
+# 開発の処理を別のマシン（常時稼働のサーバー）で実行し、このマシンでは cmux で確認と指示だけをするためのコマンド。
 # 接続先は ~/.zshrc.local の REMOTE_DEV_HOST に書く（~/.ssh/config の Host の名前。このリポジトリには書かない）。
-# 2 台は、ホームの下を同じ配置にしておく
+# 2 台のマシンは、ホームディレクトリの下を同じ配置にしておく
 _remote_dev_host() {
   [[ -n "$REMOTE_DEV_HOST" ]] && return 0
-  print -u2 "REMOTE_DEV_HOST が無い。~/.zshrc.local に、~/.ssh/config の Host の名前を書く"
+  print -u2 "REMOTE_DEV_HOST が設定されていません。~/.zshrc.local に、~/.ssh/config の Host の名前を設定してください"
   return 1
 }
 
-# rshell [ディレクトリ]: 接続先の同じ場所を、cmux のワークスペースで開く（既定は今いる場所）。
-# そこで起動したエージェントは、手元と同じようにサイドバーに状態が出て、終わると通知が届く。
+# rshell [ディレクトリ]: 接続先の同じ場所を、cmux のワークスペースで開く（既定はカレントディレクトリ）。
+# 接続先で起動したエージェントは、手元と同じようにサイドバーに状態が表示され、終わると通知が届く。
 # ワークスペースを閉じても、このマシンを閉じても、接続先のプロセスは残る
 rshell() {
   _remote_dev_host || return 1
   local dir=${${1:-$PWD}:A} there
   there=$(_remote_place $dir) || return 1
   _remote_tidy
-  # 初期コマンドは端末のプロセスそのものになり、終わると端末ごと閉じる。最後にログインシェルへ入れ替える
+  # 初期コマンドは端末のプロセスそのものになり、終了すると端末ごと閉じる。そのため、最後にログインシェルへ置き換える
   command cmux ssh "$REMOTE_DEV_HOST" --name "${dir:t}" --command "cd $there && exec zsh -li"
 }
 
-# rclaude [claude の引数]: 接続先の、今いるのと同じ場所をワークスペースで開き、そこで Claude Code を起こす。
+# rclaude [claude の引数]: 接続先の、カレントディレクトリと同じ場所をワークスペースで開き、そこで Claude Code を起動する。
 # rclaude --continue は直近のセッションの続き、rclaude --resume は選んで再開、引数なしは新しいセッション
 rclaude() {
   _remote_dev_host || return 1
@@ -445,24 +445,24 @@ rclaude() {
   there=$(_remote_place $dir) || return 1
   _remote_tidy
   opened=$(command cmux ssh "$REMOTE_DEV_HOST" --name "${dir:t}" --command "cd $there && exec zsh -li" < /dev/null 2> /dev/null) \
-    && [[ "$opened" =~ 'workspace:[0-9]+' ]] || { print -u2 "開けなかった: ${dir:t}"; return 1 }
-  _remote_type $MATCH "claude${@:+ ${(j: :)${(q)@}}}" || { print -u2 "シェルが出てこない: ${dir:t}"; return 1 }
+    && [[ "$opened" =~ 'workspace:[0-9]+' ]] || { print -u2 "ワークスペースを開けませんでした: ${dir:t}"; return 1 }
+  _remote_type $MATCH "claude${@:+ ${(j: :)${(q)@}}}" || { print -u2 "接続先のシェルが起動しないため、claude を実行できませんでした: ${dir:t}"; return 1 }
 }
 
-# rclaude-yolo [claude の引数]: rclaude と同じだが、権限確認を飛ばして起こす（手元の claude-yolo にあたる）
+# rclaude-yolo [claude の引数]: rclaude と同じだが、権限確認をスキップして起動する（手元の claude-yolo に相当する）
 rclaude-yolo() { rclaude --dangerously-skip-permissions "$@" }
 
-# rtidy [-n]: 接続先の cmux に残った、使われていない端末とワークスペースを閉じる（-n は一覧だけ）。
-# 手元でワークスペースを閉じても、接続先には端末が残ってたまる。閉じるのは、終了した端末、どの画面にも出ていなくて
-# シェルが待っているだけの端末、端末が残らないワークスペース（選び方は remote/tidy）。何かが動いている端末は閉じない。
-# rshell、rclaude、rrestore は、開く前にこれを流す
+# rtidy [-n]: 接続先の cmux に残っている、使われていない端末とワークスペースを閉じる（-n は一覧表示だけ）。
+# 手元でワークスペースを閉じても、接続先には端末が残り、増え続ける。閉じるのは、終了した端末、どの画面にも表示されておらず
+# シェルが入力を待っているだけの端末、端末が残らないワークスペース（選び方は remote/tidy）。何かを実行中の端末は閉じない。
+# rshell、rclaude、rrestore は、ワークスペースを開く前に rtidy を実行する
 rtidy() {
   _remote_dev_host || return 1
   command ssh -o BatchMode=yes -o ConnectTimeout=5 "$REMOTE_DEV_HOST" "~/.local/bin/remote-tidy${1:+ ${(q)1}}" < /dev/null
 }
 _remote_tidy() { rtidy > /dev/null 2>&1; return 0 }
 
-# 手元の場所 $1 を、接続先での書き方（~/…）にする。ホームの下でなければ失敗する
+# 手元のパス $1 を、接続先での表記（~/…）に変換する。ホームディレクトリの下でなければ失敗する
 _remote_place() {
   local home=${HOME:A}
   if [[ $1 == $home ]]; then
@@ -470,17 +470,17 @@ _remote_place() {
   elif [[ $1 == $home/* ]]; then
     print -r -- "~/${(q)1#$home/}"
   else
-    print -u2 "ホームの下ではない: $1"
+    print -u2 "ホームディレクトリの下にない場所は開けません: $1"
     return 1
   fi
 }
 
-# ワークスペース $1 のシェルに、コマンド $2 を打ち込む。
-# 初期コマンドとして起こした claude は、終了すると端末ごと止められ、ワークスペースが閉じる（後ろにシェルを続けても残らない）。
-# シェルから起こしたものは、終了してもシェルに戻る
+# ワークスペース $1 のシェルに、コマンド $2 を入力する。
+# 初期コマンドとして起動した claude は、終了すると端末ごと停止し、ワークスペースが閉じる（後ろにシェルを続けても残らない）。
+# シェルから起動した claude は、終了してもシェルに戻る
 _remote_type() {
   local i
-  # プロンプトが出る前に打ち込むと、つなぐ途中の処理に食われる
+  # プロンプトが表示される前に入力すると、接続途中の処理に入力を読み取られる
   for i in {1..${REMOTE_READY_SECONDS:-20}}; do
     [[ -n "${$(command cmux read-screen --workspace $1 < /dev/null 2> /dev/null)//[[:space:]]/}" ]] && break
     (( i == ${REMOTE_READY_SECONDS:-20} )) && return 1
@@ -490,14 +490,14 @@ _remote_type() {
   command cmux send-key --workspace $1 enter < /dev/null > /dev/null 2>&1
 }
 
-# rrestore [-n]: 接続先が再起動したあとに、そのとき動いていた Claude Code のセッションを、まとめて開き直す。
-# 接続先の agent-sessions が書き留めていた場所とセッション ID を読み、1 つずつ rshell と同じ形のワークスペースで再開する。
-# -n は、開かずに一覧だけを出す。もう動いているセッションは出てこないので、何度流してもよい
+# rrestore [-n]: 接続先が再起動したあとに、再起動の前に実行中だった Claude Code のセッションをまとめて復元する。
+# 接続先の agent-sessions が記録した場所とセッション ID を読み、1 つずつ rshell と同じ形のワークスペースで再開する。
+# -n は、ワークスペースを開かずに一覧だけを表示する。既に実行中のセッションは対象にならないので、何度実行してもよい
 rrestore() {
   _remote_dev_host || return 1
   local listing cwd id name opened count=0
   listing=$(command ssh -o BatchMode=yes -o ConnectTimeout=5 "$REMOTE_DEV_HOST" '~/.local/bin/agent-sessions --lost') || {
-    print -u2 "接続先から一覧を取れない: $REMOTE_DEV_HOST"; return 1
+    print -u2 "接続先からセッションの一覧を取得できませんでした: $REMOTE_DEV_HOST"; return 1
   }
   [[ "$1" == -n ]] || _remote_tidy
   while IFS=$'\t' read -r cwd id name; do
@@ -505,17 +505,17 @@ rrestore() {
     count=$((count + 1))
     print -r -- "${cwd:t}  ${name:-$id}"
     [[ "$1" == -n ]] && continue
-    # 再起動の直後は、cmux の最初の接続が失敗して空のワークスペースが残ることがある。失敗したら 1 回やり直す
+    # 再起動の直後は、cmux の最初の接続が失敗して空のワークスペースが残ることがある。失敗したら 1 回だけ再試行する
     opened=$(_remote_resume "$cwd" "$id") || { sleep 3; opened=$(_remote_resume "$cwd" "$id") } || {
-      print -u2 "  開けなかった: ${cwd:t}"; continue
+      print -u2 "  ワークスペースを開けませんでした: ${cwd:t}"; continue
     }
-    # --name が効かず、連番の名前になることがある（cmux 0.65.2）。開いたあとに付け直す
+    # --name が効かず、連番の名前になることがある（cmux 0.65.2）。開いたあとに名前を設定し直す
     [[ "$opened" =~ 'workspace:[0-9]+' ]] && command cmux rename-workspace --workspace "$MATCH" "${cwd:t}" < /dev/null > /dev/null 2>&1
   done <<< "$listing"
-  (( count )) || print "開き直すセッションは無い"
+  (( count )) || print "復元するセッションはありません"
 }
 
-# 接続先の場所 $1 をワークスペースで開き、そのシェルに claude --resume $2 を打ち込む
+# 接続先の場所 $1 をワークスペースで開き、そのシェルに claude --resume $2 を入力する
 _remote_resume() {
   local opened
   opened=$(command cmux ssh "$REMOTE_DEV_HOST" --name "${1:t}" --no-focus \
@@ -530,13 +530,13 @@ rscreen() {
   local host=${1:-${REMOTE_SCREEN_HOST:-$REMOTE_DEV_HOST}} target
   [[ -n "$host" ]] || { _remote_dev_host; return 1 }
   target=$(ssh -G "$host" | awk '$1 == "user" { u = $2 } $1 == "hostname" { h = $2 } END { print u "@" h }')
-  [[ $target == ?*@?* ]] || { print -u2 "SSH の設定から接続先を引けない: $host"; return 1 }
+  [[ $target == ?*@?* ]] || { print -u2 "SSH の設定から接続先を取得できませんでした: $host"; return 1 }
   open "vnc://$target"
 }
 # <<< remote
 
-# cmux ssh でつながれた側では、今いる場所を端末に知らせる（cmux のサイドバーに出る）。
-# 手元の端末では、cmux のシェル統合が知らせる
+# cmux ssh で接続した先のシェルでは、カレントディレクトリを端末に通知する（cmux のサイドバーに表示される）。
+# 手元の端末では、cmux のシェル統合が通知する
 if [[ -n "$CMUX_TUI_SOCKET" && -o interactive && -t 1 ]]; then
   _report_cwd() { printf '\e]7;file://%s%s\a' "$HOST" "$PWD" }
   autoload -Uz add-zsh-hook
@@ -545,52 +545,52 @@ if [[ -n "$CMUX_TUI_SOCKET" && -o interactive && -t 1 ]]; then
 fi
 
 # ------------------------------
-# エージェントが動かすシェル
+# エージェントが使うシェル
 # ------------------------------
 
-# Claude Code は、この設定を読んだシェルの alias と関数を覚えて、コマンドを実行するたびに使う。
-# エージェントは素のコマンドのつもりで打つので、差し替えたままだと別の意味になる
-# （ls -t <dir> が eza --time=<dir> になり、入力を待ったまま止まる。mv -i は確認を待つ）。
-# エージェントのシェルでは alias を全部外し、コマンドと同じ名前の関数も外す
+# Claude Code は、この設定を読み込んだシェルの alias と関数を保存し、コマンドを実行するたびに使う。
+# エージェントは標準のコマンドを前提に入力するので、置き換えたままだと別の意味になる
+# （ls -t <dir> が eza --time=<dir> になり、入力を待ったまま停止する。mv -i は確認を待つ）。
+# エージェントのシェルでは alias をすべて解除し、コマンドと同じ名前の関数も削除する
 if [[ -n "$CLAUDECODE" ]]; then
   unalias -a
   (( $+functions[tree] )) && unfunction tree
 fi
 
 # ------------------------------
-# このマシンだけの設定
+# マシン固有の設定
 # ------------------------------
 
-# Git で管理しない設定。インストーラーが ~/.zshrc に追記した行で、このマシンだけのものもここへ移す
+# Git で管理しない設定。インストーラーが ~/.zshrc に追記した行のうち、マシン固有のものもこのファイルへ移す
 [[ -f "$HOME/.zshrc.local" ]] && source "$HOME/.zshrc.local"
 
-# サイドバーにマシンの状態（バッテリー、CPU、メモリ、通信量）を渡す常駐を起こす。
-# cmux は自分の中で起動したプロセスからの接続しか受けないので、ここで起こす。もう動いていれば、すぐ終わる。
-# 別のマシンの状態も集めるので、接続先（REMOTE_DEV_HOST）を決める上の設定を読んだあとに起こす
+# サイドバーにマシンの状態（バッテリー、CPU、メモリ、通信量）を渡す常駐プロセスを起動する。
+# cmux は cmux の中で起動したプロセスからの接続しか受け付けないので、ここで起動する。既に動作していれば、すぐ終了する。
+# 別のマシンの状態も収集するので、接続先（REMOTE_DEV_HOST）を設定する上の ~/.zshrc.local を読み込んだあとに起動する
 [[ -n "$CMUX_WORKSPACE_ID" && -r "$HOME/.config/cmux/sidebar-feed.py" ]] && {
   /usr/bin/python3 "$HOME/.config/cmux/sidebar-feed.py" </dev/null &>/dev/null &!
 }
 
-# スクショと Downloads を、別のマシンへ写し続ける常駐を起こす（向こうのエージェントが「最新のスクショ」を読めるように）。
-# 端末から起こすのは、launchd から起こすと Downloads を読む許可を別に求められるため。もう動いていれば、すぐ終わる。
-# SSH の先（向こうのマシン自身）では起こさない
+# スクリーンショットと Downloads を別のマシンへ同期し続ける常駐プロセスを起動する（接続先のエージェントが「最新のスクショ」を読めるように）。
+# 端末から起動するのは、launchd から起動すると Downloads の読み取り許可を別に求められるため。既に動作していれば、すぐ終了する。
+# SSH の接続先（別のマシン自身）では起動しない
 [[ -n "$REMOTE_DEV_HOST" && -z "$SSH_CONNECTION" && -r "$HOME/.config/remote/mirror.py" ]] && {
   /usr/bin/python3 "$HOME/.config/remote/mirror.py" </dev/null &>/dev/null &!
 }
 
-# 接続先のエージェントが show で頼んだファイルを、cmux のブラウザで開く常駐を起こす。
-# cmux は自分の中で起動したプロセスからの操作しか受けないので、cmux の端末から起こす。もう動いていれば、すぐ終わる
+# 接続先のエージェントが show で表示を依頼したファイルを、cmux のブラウザで開く常駐プロセスを起動する。
+# cmux は cmux の中で起動したプロセスからの操作しか受け付けないので、cmux の端末から起動する。既に動作していれば、すぐ終了する
 [[ -n "$REMOTE_DEV_HOST" && -n "$CMUX_WORKSPACE_ID" && -z "$SSH_CONNECTION" && -x "$HOME/.local/bin/show" ]] && {
   "$HOME/.local/bin/show" --listen </dev/null &>/dev/null &!
 }
 
 # ------------------------------
-# cmux の SSH の先
+# cmux の SSH 接続先
 # ------------------------------
 
-# cmux は、つないだ先の端末の PATH の先頭に claude と codex の shim を置き、エージェントの状態と通知を
-# 端末ごとに届ける。上の設定が PATH を組み直すと本物が先に見つかり、Codex は常駐（app-server）の
-# 環境でフックを動かすので、どの端末にも届かなくなる。PATH を触る設定がすべて済んだ最後に、先頭へ戻す
+# cmux は、接続先の端末の PATH の先頭に claude と codex の shim を追加し、エージェントの状態と通知を
+# 端末ごとに送信する。上の設定が PATH を組み立て直すと本来のコマンドが先に見つかり、Codex は常駐プロセス（app-server）の
+# 環境でフックを実行するので、どの端末にも届かなくなる。PATH を変更する設定がすべて終わった最後に、shim を先頭へ戻す
 # >>> cmux-shims
 if [[ -n "$CMUX_TUI_SOCKET" ]]; then
   _shims=${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/shims
@@ -599,8 +599,8 @@ if [[ -n "$CMUX_TUI_SOCKET" ]]; then
 fi
 # <<< cmux-shims
 
-# cmux の、つないだ先の端末は、画像（Kitty graphics）を手元まで通す。ところが端末名を libghostty と名乗り、
-# Claude Code（2.1.358）はこの名前を画像を出せる端末として扱わないので、読んだ画像が出ない。出させる
+# cmux の接続先の端末は、画像（Kitty graphics）を手元まで転送する。しかし端末名を libghostty と名乗り、
+# Claude Code（2.1.358）はこの名前を画像に対応した端末として扱わないので、読み込んだ画像が表示されない。そのため表示を強制する
 # >>> cmux-images
 [[ -n "$CMUX_TUI_SOCKET" ]] && export CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1
 # <<< cmux-images

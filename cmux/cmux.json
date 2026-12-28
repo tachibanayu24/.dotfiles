@@ -2,8 +2,8 @@
   "$schema": "https://raw.githubusercontent.com/manaflow-ai/cmux/main/web/data/cmux.schema.json",
   "schemaVersion": 1,
 
-  // Cmd+0 で、全セッションを見渡す HOME のワークスペースへ移る（無ければ作る）。
-  // 中身は agent-home のサーバーが出す画面。入っていないマシンでは、つながらない旨の表示になる
+  // Cmd+0 で、全セッションを一覧表示する HOME のワークスペースへ移動する（無ければ作成する）。
+  // 内容は agent-home のサーバーが提供する画面。agent-home が無いマシンでは、接続できない旨の表示になる
   "actions": {
     "home": {
       "type": "workspace",
@@ -18,8 +18,8 @@
     }
   },
 
-  // 端末の見た目（フォント、配色、透過、余白）とキーは ghostty/config から読まれる。
-  // ここには cmux だけの設定を書く。書いていない項目は cmux の既定値になる。
+  // 端末の見た目（フォント、配色、透過、余白）とキーバインドは ghostty/config から読み込まれる。
+  // ここには cmux 固有の設定を書く。書いていない項目は cmux の既定値になる。
 
   "app": {
     "appearance": "dark",
@@ -27,15 +27,15 @@
     "accentColor": "#7aa2f7",
     "sendAnonymousTelemetry": false,
     "warnBeforeClosingTab": true,
-    // タブが 1 枚のペインではタブバーを描かない
+    // タブが 1 枚のペインではタブバーを表示しない
     "tabBarVisibility": "multiple-tabs",
-    // ワークスペースのタイトルバーを消し、操作をサイドバーに寄せる。
-    // いちばん上のペインのタブバーがタイトルバーを兼ねるので、上の tabBarVisibility は効かず、
-    // 分割するたびに各ペインにタブバーが出る。タイトルバーだけを消す設定は cmux に要望が出ている（manaflow-ai/cmux#13679）
+    // ワークスペースのタイトルバーを非表示にし、操作をサイドバーに集約する。
+    // いちばん上のペインのタブバーがタイトルバーを兼ねるので、上の tabBarVisibility は反映されず、
+    // 分割するたびに各ペインにタブバーが表示される。タイトルバーだけを非表示にする設定は cmux に要望が出ている（manaflow-ai/cmux#13679）
     "minimalMode": true
   },
   "sidebar": {
-    // 1 ワークスペース 1 行で、状態を色付きアイコンで出す
+    // 1 ワークスペース 1 行で、状態を色付きアイコンで表示する
     "compactAgentStatus": true,
     // 行全体をワークスペースの色で塗る。leftRail にすると左端の細い線だけになる
     "activeTabIndicatorStyle": "solidFill",
@@ -44,9 +44,9 @@
     "rightMaxWidth": 560
   },
   // ワークスペースの色。Tokyo Night の各色を背景に 35% だけ混ぜた、くすんだ色にしている。
-  // 行全体を塗っても文字が読めるよう、明るい原色は使わない
+  // 行全体を塗っても文字が読めるように、明るい原色は使わない
   "workspaceColors": {
-    // 暗い画面向けの自動の明るさ補正を切り、指定した色のまま出す
+    // 暗い画面向けの自動の明るさ補正を切り、指定した色のまま表示する
     "brightenInDarkMode": false,
     // 選択中の行。cmux は選択中の行をそのワークスペースの色では塗れないので、
     // どの色とも並べられる明るめの灰青にしている
@@ -64,17 +64,17 @@
   "terminal": {
     "copyOnSelect": false
   },
-  // ペインのブラウザは、開発中の画面（localhost）を確かめるためだけに使う。
-  // エージェントが操作できるので、ログインが要るサイトや外部のページは開かせない（それらは Chrome で開く）
+  // ペインのブラウザは、開発中の画面（localhost）を確認するためだけに使う。
+  // エージェントが操作できるので、ログインが必要なサイトや外部のページは開かせない（それらは Chrome で開く）
   "browser": {
-    // 開けるのは手元のサーバーだけ
+    // 開けるのはローカルのサーバーだけ
     "urlAllowlist": ["localhost", "*.localhost", "127.0.0.1", "::1", "0.0.0.0", "*.localtest.me"],
-    // 端末のリンクも、手元のサーバーだけをペインのブラウザで開く。ほかは既定のブラウザへ渡す
+    // 端末のリンクも、ローカルのサーバーだけをペインのブラウザで開く。それ以外は既定のブラウザで開く
     "hostsToOpenInEmbeddedBrowser": ["localhost", "*.localhost", "127.0.0.1", "::1", "0.0.0.0", "*.localtest.me"],
     "showImportHintOnBlankTabs": false
   },
   // 通知の音を、何が起きたかで聞き分けられるようにする。
-  // 完了ははっきり聞こえる音、返事が要るものは聞き間違えない音、失敗は低い音。Claude と Codex は同じ音にする。
+  // 完了ははっきり聞こえる音、返事が必要な通知は聞き間違えない音、失敗は低い音。Claude と Codex は同じ音にする。
   // Glass、Hero、Tink は本人の好みに合わないので使わない
   "notifications": {
     // 通知を出したペインを見ている最中でも音を鳴らす（既定では鳴らない）

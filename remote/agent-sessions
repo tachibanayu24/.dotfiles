@@ -1,14 +1,14 @@
 #!/usr/bin/python3
-"""動いているエージェントのセッションを書き留め、マシンが再起動したあとに、失われたものを挙げる。
+"""実行中のエージェントのセッションを記録し、マシンが再起動したあとに、失われたセッションを一覧表示する。
 
-使い方: agent-sessions --record   （Claude Code のフックが呼ぶ。標準入力にフックの JSON）
-        agent-sessions --lost     （前の起動のあいだに動いていて、いまは動いていないセッションを、1 行に 1 つ出す）
+使い方: agent-sessions --record   （Claude Code のフックが呼び出す。標準入力にフックの JSON を渡す）
+        agent-sessions --lost     （前回の起動中に実行されていて、今は実行されていないセッションを、1 行に 1 つ出力する）
 
-マシンが再起動すると、端末とセッションのプロセスは消えるが、会話の履歴は残る。どの場所で、どのセッションが
-動いていたかを覚えておけば、まとめて開き直せる（手元のマシンの rrestore が読む）。
+マシンが再起動すると、端末とセッションのプロセスは消えるが、会話の履歴は残る。どの場所でどのセッションが
+実行中だったかを記録しておけば、まとめて復元できる（手元のマシンの rrestore がこの記録を読む）。
 
-- 動いているセッションは、Claude Code が ~/.claude/sessions/<プロセス番号>.json に書いている（端末で開いた対話のセッションだけを拾う）
-- 書き留めは、起動ごとに 1 つのファイル（STATE/<起動した時刻>.json）。再起動のあとの最初のフックで上書きされない
+- 実行中のセッションは、Claude Code が ~/.claude/sessions/<プロセス番号>.json に書き込んでいる（端末で開いた対話セッションだけを対象にする）
+- 記録は、マシンの起動ごとに 1 つのファイル（STATE/<起動した時刻>.json）。再起動のあとの最初のフックで上書きされない
 - --lost の出力はタブ区切りで、場所、セッション ID、名前
 """
 
@@ -21,8 +21,8 @@ import sys
 HOME = os.path.expanduser("~")
 LIVE = os.path.join(HOME, ".claude", "sessions")
 STATE = os.path.join(HOME, ".local", "state", "agent-sessions")
-KEEP = 5  # 残しておく起動の数
-CLOSED_BY_USER = ("prompt_input_exit", "logout", "clear", "resume")  # SessionEnd の reason のうち、本人が終えたもの
+KEEP = 5  # 記録を残す起動の回数
+CLOSED_BY_USER = ("prompt_input_exit", "logout", "clear", "resume")  # SessionEnd の reason のうち、本人が終了したもの
 
 
 def boot():
@@ -43,14 +43,14 @@ def alive(pid):
 
 
 def live(ended=None):
-    """いま動いている対話のセッション。ended は、いま終わろうとしているセッションの ID。"""
+    """実行中の対話セッションを返す。ended は、終了処理中のセッションの ID。"""
     found = []
     for path in sorted(glob.glob(os.path.join(LIVE, "*.json"))):
         try:
             with open(path) as source:
                 one = json.load(source)
-            # 端末で開いた対話のセッションだけを拾う。Remote Control が起こしたもの（entrypoint が sdk-cli）は、
-            # 常駐のサーバーが自分で起こし直すので拾わない
+            # 端末で開いた対話セッションだけを対象にする。Remote Control が起動したセッション（entrypoint が sdk-cli）は、
+            # 常駐のサーバーが自分で再起動するので対象にしない
             if one.get("kind") != "interactive" or one.get("entrypoint", "cli") != "cli":
                 continue
             if not alive(one.get("pid")) or one["sessionId"] == ended:
@@ -62,10 +62,10 @@ def live(ended=None):
 
 
 def record(event):
-    """いま動いているセッションを、この起動のファイルに書く。"""
-    # 本人が終えたセッションだけを外す。マシンが止まるときにも SessionEnd は来る（reason は other）ので、
-    # それで外すと、再起動のあとに開き直せなくなる（2026-12-28 の再起動で、2 つのうち 1 つが漏れた）
-    # 止まるときは、セッションが順に終わる。そこで書き直すと、先に終わったものまで消えるので、何も書かない
+    """実行中のセッションを、今回の起動の記録ファイルに書き込む。"""
+    # 本人が終了したセッションだけを記録から外す。マシンの停止時にも SessionEnd は発生する（reason は other）ので、
+    # そのセッションを外すと、再起動のあとに復元できなくなる（2026-12-28 の再起動で、2 つのうち 1 つが漏れた）
+    # 停止時はセッションが順に終了する。そのたびに記録を書き直すと、先に終了したセッションまで消えるので、何も書かない
     ending = event.get("hook_event_name") == "SessionEnd"
     closed = ending and event.get("reason") in CLOSED_BY_USER
     if ending and not closed:
@@ -89,7 +89,7 @@ def boot_of(path):
 
 
 def lost():
-    """いちばん新しい「前の起動」の書き留めにあって、いまは動いていないセッション。"""
+    """前回の起動の記録（現在の起動を除いて最も新しいもの）にあり、今は実行されていないセッションを返す。"""
     now = boot()
     earlier = [path for path in glob.glob(os.path.join(STATE, "*.json")) if boot_of(path) != now]
     if not earlier:
