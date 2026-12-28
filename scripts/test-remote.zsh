@@ -80,6 +80,7 @@ enter"
 rm -f $tmp/cmux.all; rclaude --continue; check "rclaude --continue" "$(grep -x 'claude.*' $tmp/cmux.all)" "claude --continue"
 rm -f $tmp/cmux.all; rclaude; check "rclaude だけなら新しいセッション" "$(grep -x 'claude.*' $tmp/cmux.all)" "claude"
 rm -f $tmp/cmux.all; rclaude --resume "a b; rm x"; check "引数は 1 つずつ渡る" "$(grep -x 'claude.*' $tmp/cmux.all)" "claude --resume a\ b\;\ rm\ x"
+rm -f $tmp/cmux.all; rclaude-yolo --continue; check "rclaude-yolo は権限確認を飛ばして起こす" "$(grep -x 'claude.*' $tmp/cmux.all)" "claude --dangerously-skip-permissions --continue"
 rm -f $tmp/cmux.all; touch $tmp/blank
 REMOTE_READY_SECONDS=1 rclaude 2> /dev/null && { print "FAIL: シェルが出てこないのに rclaude が成功した"; fail=1 }
 grep -qx send $tmp/cmux.all && { print "FAIL: プロンプトが出ていないのに打ち込んだ"; fail=1 }

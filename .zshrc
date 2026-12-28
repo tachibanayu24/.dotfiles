@@ -449,6 +449,9 @@ rclaude() {
   _remote_type $MATCH "claude${@:+ ${(j: :)${(q)@}}}" || { print -u2 "シェルが出てこない: ${dir:t}"; return 1 }
 }
 
+# rclaude-yolo [claude の引数]: rclaude と同じだが、権限確認を飛ばして起こす（手元の claude-yolo にあたる）
+rclaude-yolo() { rclaude --dangerously-skip-permissions "$@" }
+
 # rtidy [-n]: 接続先の cmux に残った、使われていない端末とワークスペースを閉じる（-n は一覧だけ）。
 # 手元でワークスペースを閉じても、接続先には端末が残ってたまる。閉じるのは、終了した端末、どの画面にも出ていなくて
 # シェルが待っているだけの端末、端末が残らないワークスペース（選び方は remote/tidy）。何かが動いている端末は閉じない。

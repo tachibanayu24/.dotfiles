@@ -170,6 +170,7 @@ export REMOTE_SCREEN_HOST=<画面にログインするユーザーの Host>   # 
 | `rshell [ディレクトリ]` | 接続先の同じ場所を、cmux のワークスペース（`cmux ssh`）で開く。既定は今いる場所。2 台は、ホームの下を同じ配置にしておく |
 | `rscreen [Host]` | 接続先の画面共有を開く |
 | `rclaude [claude の引数]` | 接続先の、今いるのと同じ場所をワークスペースで開き、そこで Claude Code を起こす。`rclaude --continue` は直近のセッションの続き、`rclaude --resume` は選んで再開、引数なしは新しいセッション |
+| `rclaude-yolo [claude の引数]` | `rclaude` と同じだが、権限確認を飛ばして起こす（手元の `claude-yolo` にあたる） |
 | `rtidy [-n]` | 接続先の cmux に残った、使われていない端末とワークスペースを閉じる（`-n` は一覧だけ）。`rshell`、`rclaude`、`rrestore` は、開く前にこれを流す |
 | `rrestore [-n]` | 接続先が再起動したあとに、そのとき動いていた Claude Code のセッションを、まとめて開き直す（`-n` は一覧だけ） |
 
