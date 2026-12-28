@@ -290,6 +290,7 @@ CODEX_DEFAULTS=(
     'project_doc_fallback_filenames = ["CLAUDE.md"]'
     'model = "gpt-6.3-astra"'
     'model_reasoning_effort = "medium"'
+    'personality = "pragmatic"'
 )
 set_codex_config() {
     local line
