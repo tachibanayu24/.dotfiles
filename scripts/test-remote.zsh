@@ -1,5 +1,5 @@
 #!/bin/zsh
-# .zshrc の、別のマシンで開発するための入口（rdev、rscreen）を確かめる。本物の cmux、ssh、open は呼ばない。
+# .zshrc の、別のマシンで開発するための入口（rshell、rscreen）を確かめる。本物の cmux、ssh、open は呼ばない。
 # 使い方: zsh -f scripts/test-remote.zsh .zshrc
 
 src=${1:A}
@@ -37,12 +37,12 @@ args() { [[ -f $tmp/$1.args ]] && cat $tmp/$1.args; rm -f $tmp/$1.args }
 
 # 接続先を決めていないマシンでは、何も開かない
 unset REMOTE_DEV_HOST
-rdev $HOME/Workspace/me 2> /dev/null && { print "FAIL: 接続先が無いのに rdev が成功した"; fail=1 }
+rshell $HOME/Workspace/me 2> /dev/null && { print "FAIL: 接続先が無いのに rshell が成功した"; fail=1 }
 check "接続先が無ければ cmux を呼ばない" "$(args cmux)" ""
 
 REMOTE_DEV_HOST=box
 cd $HOME/Workspace/me
-rdev
+rshell
 check "今いる場所を、接続先の同じ場所で開く" "$(args cmux)" "ssh
 box
 --name
@@ -50,10 +50,10 @@ me
 --command
 cd ~/Workspace/me && exec zsh -li"
 
-rdev "$HOME/Workspace/me/my app"
+rshell "$HOME/Workspace/me/my app"
 check "空白のある場所" "$(args cmux | tail -1)" 'cd ~/Workspace/me/my\ app && exec zsh -li'
 
-rdev /usr/bin 2> /dev/null && { print "FAIL: ホームの外で rdev が成功した"; fail=1 }
+rshell /usr/bin 2> /dev/null && { print "FAIL: ホームの外で rshell が成功した"; fail=1 }
 check "ホームの外では cmux を呼ばない" "$(args cmux)" ""
 
 # rclaude は、同じ場所を開いて、シェルから Claude Code を起こす
@@ -98,7 +98,7 @@ check "画面共有の接続先を引数で渡せる" "$(args open)" "vnc://u-ot
 
 # 開く前に、接続先に残った端末を掃除する。-n は掃除もしない
 tidied() { grep -c "remote-tidy" $tmp/ssh.all 2> /dev/null; rm -f $tmp/ssh.all }
-rm -f $tmp/ssh.all; rdev > /dev/null; check "rdev は開く前に掃除する" "$(tidied)" 1
+rm -f $tmp/ssh.all; rshell > /dev/null; check "rshell は開く前に掃除する" "$(tidied)" 1
 rm -f $tmp/cmux.args
 rclaude > /dev/null; check "rclaude は開く前に掃除する" "$(tidied)" 1
 rtidy -n; check "rtidy -n は一覧だけ" "$(grep -o "remote-tidy.*" $tmp/ssh.all)" "remote-tidy -n"

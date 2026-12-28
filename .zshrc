@@ -425,10 +425,10 @@ _remote_dev_host() {
   return 1
 }
 
-# rdev [ディレクトリ]: 接続先の同じ場所を、cmux のワークスペースで開く（既定は今いる場所）。
+# rshell [ディレクトリ]: 接続先の同じ場所を、cmux のワークスペースで開く（既定は今いる場所）。
 # そこで起動したエージェントは、手元と同じようにサイドバーに状態が出て、終わると通知が届く。
 # ワークスペースを閉じても、このマシンを閉じても、接続先のプロセスは残る
-rdev() {
+rshell() {
   _remote_dev_host || return 1
   local dir=${${1:-$PWD}:A} there
   there=$(_remote_place $dir) || return 1
@@ -452,7 +452,7 @@ rclaude() {
 # rtidy [-n]: 接続先の cmux に残った、使われていない端末とワークスペースを閉じる（-n は一覧だけ）。
 # 手元でワークスペースを閉じても、接続先には端末が残ってたまる。閉じるのは、終了した端末、どの画面にも出ていなくて
 # シェルが待っているだけの端末、端末が残らないワークスペース（選び方は remote/tidy）。何かが動いている端末は閉じない。
-# rdev、rclaude、rrestore は、開く前にこれを流す
+# rshell、rclaude、rrestore は、開く前にこれを流す
 rtidy() {
   _remote_dev_host || return 1
   command ssh -o BatchMode=yes -o ConnectTimeout=5 "$REMOTE_DEV_HOST" "~/.local/bin/remote-tidy${1:+ ${(q)1}}" < /dev/null
@@ -488,7 +488,7 @@ _remote_type() {
 }
 
 # rrestore [-n]: 接続先が再起動したあとに、そのとき動いていた Claude Code のセッションを、まとめて開き直す。
-# 接続先の agent-sessions が書き留めていた場所とセッション ID を読み、1 つずつ rdev と同じ形のワークスペースで再開する。
+# 接続先の agent-sessions が書き留めていた場所とセッション ID を読み、1 つずつ rshell と同じ形のワークスペースで再開する。
 # -n は、開かずに一覧だけを出す。もう動いているセッションは出てこないので、何度流してもよい
 rrestore() {
   _remote_dev_host || return 1
