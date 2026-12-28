@@ -632,7 +632,10 @@ function selectWorkspace(id) {
   cmux("workspace.select", { workspace_id: id });
 }
 
-const closedOverride = new Set();
+// 閉じる操作で先に消した行（ID -> 消した時刻）。本体が確認を出して取り消されると、ワークスペースは残る。
+// CLOSE_WAIT 秒たっても残っていれば、行を戻す
+const closedOverride = new Map();
+const CLOSE_WAIT = 3;
 const [closeTick, setCloseTick] = signal(0);
 
 // Optimistic tabs order: a bulk drop rearranges rows locally the same frame
@@ -649,8 +652,9 @@ function visibleWorkspaces() {
   closeTick();
   orderTick();
   let ws = data.workspaces() ?? [];
-  for (const id of Array.from(closedOverride)) {
-    if (!ws.some((w) => w.id === id)) closedOverride.delete(id); // caught up
+  for (const [id, at] of Array.from(closedOverride)) {
+    // 時計を読むのは、消した行があるあいだだけ（読むと、1 秒ごとに描き直される）
+    if (!ws.some((w) => w.id === id) || now() - at >= CLOSE_WAIT) closedOverride.delete(id);
   }
   ws = ws.filter((w) => !closedOverride.has(w.id));
   if (orderOverride) {
@@ -670,7 +674,7 @@ function visibleWorkspaces() {
 }
 
 function closeWorkspace(id) {
-  closedOverride.add(id);
+  closedOverride.set(id, now());
   setCloseTick(closeTick() + 1);
   cmux("workspace.close", { workspace_id: id });
 }
@@ -1258,7 +1262,7 @@ function workspaceRow(w, entry) {
       ]).frame({ maxWidth: "infinity" }),
     ]),
     ZStack({}, [
-      // Unread badge at rest; on hover it yields to the close button.
+      // 行に閉じるボタンは置かない（押し間違える）。閉じるのは右クリックのメニューから
       // 1 桁は真円、2 桁以上は同じ高さのまま横に伸ばす。
       // 背景は frame の内側にしか塗られず、frame の中の文字は左に寄るので、
       // 透明な文字で大きさを決めた台を塗り、その上に数字を重ねて中央に置く
@@ -1271,19 +1275,11 @@ function workspaceRow(w, entry) {
           .background(() => (w()?.unread > 0 ? "#E4573D" : null))
           .cornerRadius(BADGE / 2),
         unreadText(w).color("white"),
-      ]).hideOnHover(),
+      ]),
       // Pin marker shows when pinned and no unread badge claims the slot.
       Image("pin.fill")
         .font(8).color("tertiary")
-        .opacity(() => (w()?.pinned && !(w()?.unread > 0) ? 1 : 0))
-        .hideOnHover(),
-      Image("xmark")
-        .font(9).weight("semibold").color("secondary")
-        .padding(4)
-        .cornerRadius(9)
-        .hoverBackground("#7f7f7f4a")
-        .showOnHover()
-        .onTap(() => closeWorkspace(w().id)),
+        .opacity(() => (w()?.pinned && !(w()?.unread > 0) ? 1 : 0)),
     ]),
     ]),
   ])

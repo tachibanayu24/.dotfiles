@@ -184,3 +184,23 @@ listed = [{ id: "x2" }, { id: "x1" }, { id: "x3" }];
 visibleWorkspaces();
 listed = [{ id: "x3" }, { id: "x2" }, { id: "x1" }];
 assert.deepEqual(plain(visibleWorkspaces().map((x) => x.id)), ["x3", "x2", "x1"]);
+// 閉じる操作は、行を先に消す。本体が確認を出して取り消されたとき（ピン留め、動いているプロセス）は、
+// ワークスペースが残るので、行を戻す。戻さないと、開いているのにサイドバーから消えたままになる
+const { closeWorkspace, CLOSE_WAIT } = vm.runInContext("({closeWorkspace, CLOSE_WAIT})", ctx);
+const shown = () => plain(visibleWorkspaces().map((x) => x.id));
+listed = [{ id: "k1", pinned: true }, { id: "k2" }];
+closeWorkspace("k1");
+assert.deepEqual(plain(sent.at(-1)), ["workspace.close", { workspace_id: "k1" }]);
+assert.deepEqual(shown(), ["k2"]);
+epoch += CLOSE_WAIT - 1;
+assert.deepEqual(shown(), ["k2"]);
+epoch += 1;
+assert.deepEqual(shown(), ["k1", "k2"], "閉じられなかったワークスペースは、行を戻す");
+// 閉じられたものは、そのまま消える。同じ ID があとで出てきても隠さない
+closeWorkspace("k2");
+listed = [{ id: "k1", pinned: true }];
+assert.deepEqual(shown(), ["k1"]);
+listed = [{ id: "k1", pinned: true }, { id: "k2" }];
+assert.deepEqual(shown(), ["k1", "k2"]);
+// 行に閉じるボタンを置かない（押し間違える。閉じるのは右クリックのメニューから）
+assert.ok(!/Image\("xmark"\)[\s\S]{0,300}closeWorkspace/.test(fs.readFileSync("cmux/sidebars/fleet.js", "utf8")));
