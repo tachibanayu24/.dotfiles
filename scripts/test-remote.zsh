@@ -163,8 +163,8 @@ lib"
 # プロンプトが表示されるまで入力しない
 rm -f $tmp/cmux.all; touch $tmp/blank
 printf '%s\t%s\t%s\n' "/far/Work/lib" "33333333-aaaa-4bbb-8ccc-444444444444" "" > $tmp/lost
-check "シェルが起動しなければ、開けなかったことを表示する" "$(REMOTE_READY_SECONDS=1 rrestore 2>&1)" "lib  33333333-aaaa-4bbb-8ccc-444444444444
-  ワークスペースを開けませんでした: lib"
+check "シェルが起動しなければ、復元できなかったことを表示する" "$(REMOTE_READY_SECONDS=1 rrestore 2>&1)" "lib  33333333-aaaa-4bbb-8ccc-444444444444
+  セッションを復元できませんでした: lib"
 grep -qx send $tmp/cmux.all && { print "FAIL: プロンプトが表示されていないのにコマンドを入力した"; fail=1 }
 rm -f $tmp/blank
 : > $tmp/lost

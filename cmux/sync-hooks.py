@@ -6,7 +6,7 @@
 このリポジトリは設定をリンクで配布するので、代わりにこのスクリプトで取り込んでおく。
 
     cmux/sync-hooks.py           # 取り込む（cmux を更新したら再実行する）
-    cmux/sync-hooks.py --check   # 取り込み直す必要があれば 終了コード 1 で終了する
+    cmux/sync-hooks.py --check   # 取り込み直す必要があれば終了コード 1 で終了する
 
 フックは cmux の端末の中で起動したエージェントでだけ動作し、それ以外では何もしない。
 Codex はフックが変わると再度信頼するよう求めるので、取り込んだあとは各マシンの Codex で `/hooks` を開く。
@@ -69,7 +69,7 @@ def merge(hooks, generated):
 
 def main():
     parser = argparse.ArgumentParser(description="cmux がエージェントに追加するフックを、このリポジトリの設定に取り込む")
-    parser.add_argument("--check", action="store_true", help="書き換えず、取り込み直す必要があれば 終了コード 1 で終了する")
+    parser.add_argument("--check", action="store_true", help="書き換えず、取り込み直す必要があれば終了コード 1 で終了する")
     parser.add_argument("--cmux-tui", help="cmux-tui のパス（既定は cmux に同梱のもの）")
     parser.add_argument("--repo", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                         help=argparse.SUPPRESS)

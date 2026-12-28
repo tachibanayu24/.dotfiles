@@ -507,7 +507,7 @@ rrestore() {
     [[ "$1" == -n ]] && continue
     # 再起動の直後は、cmux の最初の接続が失敗して空のワークスペースが残ることがある。失敗したら 1 回だけ再試行する
     opened=$(_remote_resume "$cwd" "$id") || { sleep 3; opened=$(_remote_resume "$cwd" "$id") } || {
-      print -u2 "  ワークスペースを開けませんでした: ${cwd:t}"; continue
+      print -u2 "  セッションを復元できませんでした: ${cwd:t}"; continue
     }
     # --name が効かず、連番の名前になることがある（cmux 0.65.2）。開いたあとに名前を設定し直す
     [[ "$opened" =~ 'workspace:[0-9]+' ]] && command cmux rename-workspace --workspace "$MATCH" "${cwd:t}" < /dev/null > /dev/null 2>&1

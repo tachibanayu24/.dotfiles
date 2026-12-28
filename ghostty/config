@@ -104,4 +104,3 @@ cursor-style = block
 cursor-style-blink = false
 mouse-hide-while-typing = true
 copy-on-select = false
-scrollback-limit = 10000
