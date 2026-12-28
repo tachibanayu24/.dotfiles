@@ -528,7 +528,7 @@ def main():
     # Docker を止めたら、すぐに表示から消す
     docker = Feed(docker_usage, DOCKER_INTERVAL, DOCKER_MAX_AGE, keep_last=False)
     threading.Thread(target=docker.run, daemon=True).start()
-    # 別のマシンで開発するときの接続先（.zshrc の rdev と同じ）。決めていないマシンでは何もしない
+    # 別のマシンで開発するときの接続先（.zshrc の rshell と同じ）。決めていないマシンでは何もしない
     far = os.environ.get("REMOTE_DEV_HOST")
     remote = Feed(lambda: remote_status(far), REMOTE_INTERVAL, REMOTE_MAX_AGE, keep_last=False) if far else None
     if remote:
