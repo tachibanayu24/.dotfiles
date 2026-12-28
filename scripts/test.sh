@@ -950,7 +950,7 @@ for mode in desktop headless; do
     assert_link "$home/.local/bin/show" "$ROOT/remote/show"
     assert_link "$home/.local/bin/agent-sessions" "$ROOT/remote/agent-sessions"
     assert_link "$home/.local/bin/remote-tidy" "$ROOT/remote/tidy"
-    [ "$(sort "$home/.codex/config.toml")" = "$(printf '%s\n' 'model = "gpt-6.3-astra"' 'model_reasoning_effort = "medium"' 'project_doc_fallback_filenames = ["CLAUDE.md"]')" ] || die "Codex の設定が入っていない: $mode"
+    [ "$(sort "$home/.codex/config.toml")" = "$(printf '%s\n' 'model = "gpt-6.3-astra"' 'model_reasoning_effort = "medium"' 'personality = "pragmatic"' 'project_doc_fallback_filenames = ["CLAUDE.md"]')" ] || die "Codex の設定が入っていない: $mode"
     grep -rqx "previous zshrc" "$home/.dotfiles-backup" || die "既存の .zshrc が退避されていない: $mode"
     grep -rqx "previous claude" "$home/.dotfiles-backup" || die "既存の CLAUDE.md が退避されていない: $mode"
 
@@ -1098,10 +1098,10 @@ grep -qx 'project_doc_fallback_filenames = \["CLAUDE.md"\]' "$config" || die "Co
 grep -qx 'model_reasoning_effort = "medium"' "$config" || die "Codex の推論の強さを足していない"
 # 手で決めたモデルは変えず、足した行のほかは元のまま
 [ "$(grep -c '^model = ' "$config")" = 1 ] || die "手で決めた Codex のモデルに、別の行を足した"
-tail -n +3 "$config" | cmp -s - "$TMP/codex-before.toml" || die "Codex のほかの設定が変わった"
+tail -n +4 "$config" | cmp -s - "$TMP/codex-before.toml" || die "Codex のほかの設定が変わった"
 [ "$(stat -f %Lp "$config")" = 600 ] || die "Codex の設定の権限が変わった"
 # 手で決めた値は変えない
-printf '%s\n' 'project_doc_fallback_filenames = ["TEAM.md"]' 'model = "mine"' 'model_reasoning_effort = "high"' > "$config"
+printf '%s\n' 'project_doc_fallback_filenames = ["TEAM.md"]' 'model = "mine"' 'model_reasoning_effort = "high"' 'personality = "friendly"' > "$config"
 cp "$config" "$TMP/codex-mine.toml"
 install "$home" --headless > /dev/null
 cmp -s "$config" "$TMP/codex-mine.toml" || die "手で決めた Codex の設定を書き換えた"
