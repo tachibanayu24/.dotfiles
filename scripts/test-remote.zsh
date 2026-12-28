@@ -56,11 +56,11 @@ check "空白のある場所" "$(args cmux | tail -1)" 'cd ~/Workspace/me/my\ ap
 rdev /usr/bin 2> /dev/null && { print "FAIL: ホームの外で rdev が成功した"; fail=1 }
 check "ホームの外では cmux を呼ばない" "$(args cmux)" ""
 
-# rcc は、同じ場所を開いて、シェルから Claude Code を起こす
+# rclaude は、同じ場所を開いて、シェルから Claude Code を起こす
 rm -f $tmp/cmux.all
 cd "$HOME/Workspace/me/my app"
-rcc --resume
-check "rcc --resume" "$(cat $tmp/cmux.all)" "ssh
+rclaude --resume
+check "rclaude --resume" "$(cat $tmp/cmux.all)" "ssh
 box
 --name
 my app
@@ -77,14 +77,14 @@ send-key
 --workspace
 workspace:7
 enter"
-rm -f $tmp/cmux.all; rcc --continue; check "rcc --continue" "$(grep -x 'claude.*' $tmp/cmux.all)" "claude --continue"
-rm -f $tmp/cmux.all; rcc; check "rcc だけなら新しいセッション" "$(grep -x 'claude.*' $tmp/cmux.all)" "claude"
-rm -f $tmp/cmux.all; rcc --resume "a b; rm x"; check "引数は 1 つずつ渡る" "$(grep -x 'claude.*' $tmp/cmux.all)" "claude --resume a\ b\;\ rm\ x"
+rm -f $tmp/cmux.all; rclaude --continue; check "rclaude --continue" "$(grep -x 'claude.*' $tmp/cmux.all)" "claude --continue"
+rm -f $tmp/cmux.all; rclaude; check "rclaude だけなら新しいセッション" "$(grep -x 'claude.*' $tmp/cmux.all)" "claude"
+rm -f $tmp/cmux.all; rclaude --resume "a b; rm x"; check "引数は 1 つずつ渡る" "$(grep -x 'claude.*' $tmp/cmux.all)" "claude --resume a\ b\;\ rm\ x"
 rm -f $tmp/cmux.all; touch $tmp/blank
-REMOTE_READY_SECONDS=1 rcc 2> /dev/null && { print "FAIL: シェルが出てこないのに rcc が成功した"; fail=1 }
+REMOTE_READY_SECONDS=1 rclaude 2> /dev/null && { print "FAIL: シェルが出てこないのに rclaude が成功した"; fail=1 }
 grep -qx send $tmp/cmux.all && { print "FAIL: プロンプトが出ていないのに打ち込んだ"; fail=1 }
 rm -f $tmp/blank $tmp/cmux.all $tmp/cmux.args
-cd /usr/bin; rcc 2> /dev/null && { print "FAIL: ホームの外で rcc が成功した"; fail=1 }
+cd /usr/bin; rclaude 2> /dev/null && { print "FAIL: ホームの外で rclaude が成功した"; fail=1 }
 check "ホームの外では cmux を呼ばない" "$(args cmux)" ""
 cd $HOME/Workspace/me
 
@@ -100,7 +100,7 @@ check "画面共有の接続先を引数で渡せる" "$(args open)" "vnc://u-ot
 tidied() { grep -c "remote-tidy" $tmp/ssh.all 2> /dev/null; rm -f $tmp/ssh.all }
 rm -f $tmp/ssh.all; rdev > /dev/null; check "rdev は開く前に掃除する" "$(tidied)" 1
 rm -f $tmp/cmux.args
-rcc > /dev/null; check "rcc は開く前に掃除する" "$(tidied)" 1
+rclaude > /dev/null; check "rclaude は開く前に掃除する" "$(tidied)" 1
 rtidy -n; check "rtidy -n は一覧だけ" "$(grep -o "remote-tidy.*" $tmp/ssh.all)" "remote-tidy -n"
 rm -f $tmp/ssh.all $tmp/cmux.all $tmp/cmux.args
 
