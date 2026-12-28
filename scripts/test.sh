@@ -408,10 +408,11 @@ terminals = [
 ]
 pids = {"t-shown": 10, "t-agent": 20, "t-orphan": 30, "t-young": 40, "t-unknown": -1}
 table = {
-    10: (1, OLD, "zsh"),
-    20: (1, OLD, "sh"), 21: (20, OLD, "zsh"), 22: (21, OLD, "2.1.358"),
-    30: (1, OLD, "sh"), 31: (30, OLD, "zsh"),
-    40: (1, 5, "zsh"),
+    # PID: (親の PID, 起動してからの秒数, プロセスグループ, フォアグラウンドのプロセスグループ, コマンドライン)
+    10: (1, OLD, 10, 10, "-zsh"),
+    20: (1, OLD, 20, 22, "sh -c zsh -li"), 21: (20, OLD, 21, 22, "zsh -li"), 22: (21, OLD, 22, 22, "claude"),
+    30: (1, OLD, 30, 31, "sh -c zsh -li"), 31: (30, OLD, 31, 31, "zsh -li"),
+    40: (1, 5, 40, 40, "-zsh"),
 }
 clients = [{"attached_terminal_ids": []}, {"attached_terminal_ids": ["t-shown"]}]
 tabs = [{"id": "tab-%s" % t["id"], "content_kind": "terminal", "content_id": t["id"]} for t in terminals]
@@ -428,6 +429,50 @@ workspaces = [{"id": w, "name": w} for w in ("w-live", "w-agent", "w-orphan", "w
 got = tidy.plan(terminals, clients, tabs, screens, workspaces, pids.get, table)
 closed = sorted(ident for _, ident, _, _ in got)
 assert closed == ["t-exited", "t-orphan", "w-empty", "w-orphan"], closed
+
+# 組み込みコマンドを実行中のスクリプトは、子孫がシェルだけでも、入力を待っているシェルではない
+def idle(*rows):
+    return tidy.idle_shell(rows[0][0], {pid: (parent, OLD, group, front, line) for pid, parent, group, front, line in rows})
+assert idle((1, 0, 1, 1, "-/bin/zsh"))
+assert not idle((1, 0, 1, 2, "-zsh"), (2, 1, 2, 2, "bash deploy.sh")), "フォアグラウンドのスクリプトを実行中の端末を閉じうる"
+assert not idle((1, 0, 1, 2, "-zsh"), (2, 1, 2, 2, "bash")), "標準入力から読み込んだスクリプトを実行中の端末を閉じうる"
+assert not idle((1, 0, 1, 1, "-zsh"), (2, 1, 2, 1, "bash job.sh")), "バックグラウンドのスクリプトを実行中の端末を閉じうる"
+assert not idle((1, 0, 1, 1, "/bin/zsh ./deploy.sh")), "シェルの代わりに起動したスクリプトを閉じうる"
+assert not idle((1, 0, 1, 1, "sh -c read x")), "シェルの代わりに起動したコマンドを閉じうる"
+assert not idle((1, 0, 1, 1, "sh -c bash deploy.sh"), (2, 1, 1, 1, "bash deploy.sh"))
+
+# 本物の ps と擬似端末で確認する
+import os, pty, select, signal, tempfile, time
+tidy.YOUNG_SECONDS = 0
+def wait_for(expected):
+    for _ in range(50):
+        # 端末の出力を読み捨てる（溜まったままにすると、擬似端末の中のシェルが停止する）
+        while select.select([terminal], [], [], 0)[0]:
+            os.read(terminal, 1024)
+        if tidy.idle_shell(shell, tidy.processes()) == expected:
+            return True
+        time.sleep(0.1)
+    return False
+with tempfile.NamedTemporaryFile("w", suffix=".sh") as script:
+    script.write("read line\n")
+    script.flush()
+    shell, terminal = pty.fork()
+    if shell == 0:
+        os.execve("/bin/zsh", ["-zsh", "-f", "-i"], {"PS1": "READY", "TERM": "dumb"})
+    try:
+        # プロンプトが表示される前に入力すると、zsh が入力を破棄する
+        shown = b""
+        while b"READY" not in shown:
+            shown += os.read(terminal, 1024)
+        assert wait_for(True), "入力を待っている本物のシェルを、実行中と判定した"
+        os.write(terminal, b"/bin/bash %s\n" % script.name.encode())
+        assert wait_for(False), "スクリプトを実行中の本物の端末を、入力待ちと判定した"
+        os.write(terminal, b"done\n")
+        assert wait_for(True), "スクリプトが終了したのに、実行中と判定した"
+    finally:
+        os.kill(shell, signal.SIGKILL)
+        os.close(terminal)
+        os.waitpid(shell, 0)
 PY
 # 実際の処理の流れ: cmux と ps をスタブにして、選ばれた対象にだけ閉じる命令が送られることを確認する
 tidy_home="$TMP/tidy"
@@ -450,7 +495,7 @@ else
     echo "$*" >> "$HOME/closed"
 fi
 CMUX
-printf '#!/bin/sh\nprintf "%%s\\n" "20 1 01:00:00 -zsh" "21 20 01:00:00 /x/claude" "30 1 01:00:00 -zsh"\n' > "$TMP/tidy-bin/ps"
+printf '#!/bin/sh\nprintf "%%s\\n" "20 1 01:00:00 20 21 -zsh" "21 20 01:00:00 21 21 /x/claude" "30 1 01:00:00 30 30 -zsh"\n' > "$TMP/tidy-bin/ps"
 chmod +x "$tidy_home/.local/bin/cmux-tui" "$TMP/tidy-bin/ps"
 HOME="$tidy_home" PATH="$TMP/tidy-bin:$SAFE_PATH" remote/tidy -n > "$TMP/tidy.out"
 [ ! -e "$tidy_home/closed" ] || die "-n を付けたのに端末かワークスペースを閉じた"
@@ -553,6 +598,7 @@ assert not log.exists(), "別のマシンで open を呼び出した"
 requests = Path(os.environ["HOME"]) / show["REQUESTS"]
 request = json.loads(requests.read_text().strip())
 assert request["cwd"] == os.path.realpath(folder), request
+assert abs(time.time() - request["at"]) < 60, request
 assert request["url"].startswith("http://localhost:") and request["url"].endswith("/my%20file.txt"), request
 assert get(request["url"], "bytes=1-3")[1] == b"bcd", "書き込んだ URL からファイルを取得できない"
 Path(folder, "secret.env").write_text("KEY=1")
@@ -599,12 +645,28 @@ assert pick(spaces, "box", "/far/app/pkg/src") == "workspace:3", "最も近い�
 assert pick(spaces, "box", "/far/app") == "workspace:2"
 assert pick(spaces, "box", "/elsewhere") in ("workspace:2", "workspace:3"), "場所が一致しないときに、接続先のワークスペースを選んでいない"
 assert pick(spaces, "nobody", "/far/app") is None, "接続していない接続先の URL に、ほかのワークスペースを選んだ"
+first = {"url": "http://localhost:5000/tok-en_1AAAAAAAAAAAAAA/a%20b.png", "cwd": "/far/app/pkg", "at": time.time()}
 Path(os.environ["SHOW_FEED"]).write_text(
-    json.dumps({"url": "http://localhost:5000/tok-en_1AAAAAAAAAAAAAA/a%20b.png", "cwd": "/far/app/pkg"}) + "\n"
+    json.dumps(first) + "\n"
     + "not json\n"
     + json.dumps({"url": "https://example.com/", "cwd": "/far/app"}) + "\n")
 show["listen"]("box", once=True)
 assert log.read_text().split("\n")[:-1] == ["browser", "open", "http://localhost:5000/tok-en_1AAAAAAAAAAAAAA/a%20b.png", "--workspace", "workspace:3"], log.read_text()
+# 接続し直すと、接続していないあいだの依頼を含む末尾の行を読み直す。開いた依頼は、常駐プロセスを再起動しても二度開かない
+log.unlink()
+late = dict(first, url="http://localhost:5000/lateAAAAAAAAAAAAAAAAAA/late.png")
+stale = dict(first, url="http://localhost:5000/staleAAAAAAAAAAAAAAAAA/old.png", at=time.time() - show["IDLE_SECONDS"] - 60)
+Path(os.environ["SHOW_FEED"]).write_text("".join(json.dumps(one) + "\n" for one in (stale, first, late)))
+runpy.run_path("remote/show")["listen"]("box", once=True)
+assert [line for line in log.read_text().split("\n") if line.startswith("http")] == [late["url"]], f"未処理の依頼だけを開いていない: {log.read_text()}"
+# 開けなかった依頼は、次に接続したときに再試行する
+log.unlink()
+unopened = dict(first, url="http://localhost:5000/retryAAAAAAAAAAAAAAAAA/r.png")
+Path(os.environ["SHOW_FEED"]).write_text(json.dumps(unopened) + "\n")
+show["listen"]("nobody", once=True)
+assert not log.exists(), log.read_text()
+show["listen"]("box", once=True)
+assert unopened["url"] in log.read_text(), "開けなかった依頼を再試行していない"
 # 以前 show で開いたブラウザがあれば、分割を増やさずに、そのブラウザに表示する
 Path(os.environ["SHOW_TREE"]).write_text(json.dumps({"windows": [{"workspaces": [{"panes": [{"surfaces": [
     {"ref": "surface:7", "type": "terminal", "url": None},
@@ -612,11 +674,11 @@ Path(os.environ["SHOW_TREE"]).write_text(json.dumps({"windows": [{"workspaces": 
     {"ref": "surface:9", "type": "browser", "url": "http://localhost:4000/old-tokAAAAAAAAAAAAAAA/x.png"},
 ]}]}]}]}))
 log.unlink()
-Path(os.environ["SHOW_FEED"]).write_text(json.dumps({"url": "http://localhost:5000/tokAAAAAAAAAAAAAAAAAAA/b.png", "cwd": "/far/app"}) + "\n")
+Path(os.environ["SHOW_FEED"]).write_text(json.dumps({"url": "http://localhost:5000/tokAAAAAAAAAAAAAAAAAAA/b.png", "cwd": "/far/app", "at": time.time()}) + "\n")
 show["listen"]("box", once=True)
 assert log.read_text().split("\n")[:-1] == ["browser", "surface:9", "navigate", "http://localhost:5000/tokAAAAAAAAAAAAAAAAAAA/b.png"] * 2, f"再試行を求められたときに、同じブラウザで再試行していない: {log.read_text()}"
 ssh = Path(str(log) + ".ssh").read_text()
-assert "box" in ssh and "tail -n 0 -F .cache/show/requests" in ssh, ssh
+assert "box" in ssh and "-F .cache/show/requests" in ssh and "tail -n 0 " not in ssh, ssh
 print("ok")
 PY
 
@@ -1249,6 +1311,15 @@ checkout="$home/Workspace/tachibanayu24/.dotfiles"
 assert_link "$home/.zshrc" "$checkout/.zshrc"
 assert_link "$home/.claude/CLAUDE.md" "$checkout/agents/AGENTS.md"
 [ ! -e "$home/.config/ghostty" ] || die "標準入力からの実行で --headless が引き継がれていない"
+
+# --check は、リポジトリが無ければ取得せずに、確認できないことを伝えて失敗する
+home="$TMP/pipe-check"
+mkdir -p "$home"
+if HOME="$home" PATH="$STUB:$SAFE_PATH" /bin/bash -s -- --check < install.sh > "$TMP/pipe-check.log" 2>&1; then
+    die "リポジトリが無いのに --check の終了コードが 0"
+fi
+[ -z "$(ls -A "$home")" ] || die "標準入力から実行した --check がファイルを作成した"
+grep -q "リポジトリがありません" "$TMP/pipe-check.log" || die "リポジトリが無いことを報告していない"
 
 # 既に古いバージョンが存在したら、それを実行せずに中止する
 home="$TMP/pipe-old"

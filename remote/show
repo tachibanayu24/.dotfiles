@@ -13,6 +13,7 @@
     - IDLE_SECONDS のあいだアクセスが無ければ終了する
 - 手元の常駐プロセス（--listen）は、接続先（REMOTE_DEV_HOST）の REQUESTS を SSH 越しに読み続け、書き込まれた URL を、
   その接続先に接続している cmux のワークスペースのブラウザで開く（そのブラウザは接続先の側から通信する）
+    - 接続していないあいだに書き込まれた URL は、接続したときに開く。同じ URL を二度開かないように、開いた URL を OPENED に記録する
     - 接続先の cmux のプログラムからタブを作る方法（cmux-tui tab create browser）は、cmux 0.65.2 では
       タブが作り直され続けて内容が表示されなかったので使わない
 """
@@ -34,6 +35,8 @@ IDLE_SECONDS = 1800
 CMUX = "cmux"
 # 開いてほしい URL を、1 行に 1 つの JSON で追記するファイル。ホームディレクトリからの相対パスで、SSH 越しにも同じ名前で読み取る
 REQUESTS = ".cache/show/requests"
+BACKLOG = 20  # 接続したときに読み直す、REQUESTS の末尾の行数
+OPENED = os.path.expanduser("~/.cache/show/opened")
 LOCK = os.path.expanduser("~/.cache/show/listen.lock")
 RETRY_SECONDS = 5
 OWNER_SECONDS = 5  # 自分を起動した cmux が動作中かを確認する間隔
@@ -151,8 +154,8 @@ def show_far(path):
     os.chmod(os.path.dirname(requests), 0o700)
     with open(os.open(requests, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a") as out:
         os.fchmod(out.fileno(), 0o600)
-        out.write(json.dumps({"url": url, "cwd": os.getcwd()}) + "\n")
-    print(f"本人の手元の cmux に、ファイルを開くよう依頼しました: {path}")
+        out.write(json.dumps({"url": url, "cwd": os.getcwd(), "at": time.time()}) + "\n")
+    print(f"本人の手元の cmux に、ファイルを開くよう依頼しました（手元が未接続なら、{IDLE_SECONDS // 60} 分以内に接続したときに開きます）: {path}")
     return 0
 
 
@@ -188,32 +191,59 @@ def shown_surface(tree):
     return None
 
 
+def opened_urls():
+    """既に開いた URL を、古い順に返す。"""
+    try:
+        with open(OPENED) as record:
+            return record.read().split()
+    except (OSError, UnicodeError):
+        return []
+
+
+def remember(url):
+    """開いた URL を記録する。読み直す行数の分だけを残す。URL にはトークンが含まれるので、ほかのユーザーに読まれないようにする。"""
+    kept = [*opened_urls(), url][-BACKLOG:]
+    os.makedirs(os.path.dirname(OPENED), mode=0o700, exist_ok=True)
+    with open(os.open(OPENED, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as record:
+        record.write("\n".join(kept) + "\n")
+
+
 def open_here(host, line):
-    """接続先が書き込んだ 1 行を読み、cmux のブラウザで開く。開いたら True。"""
+    """接続先が書き込んだ 1 行を読み、cmux のブラウザで開く。開いたら True。既に開いた URL と、配信が終了した古い URL は開かない。"""
     try:
         request = json.loads(line)
         url, cwd = request["url"], str(request.get("cwd") or "")
         if not isinstance(url, str) or not re.fullmatch(SHOWN, url):
             return False
-        listed = subprocess.run([CMUX, "workspace", "list", "--json"], capture_output=True, text=True, timeout=10)
-        space = workspace_for(json.loads(listed.stdout)["workspaces"], host, cwd)
-        if not space:
+        if time.time() - request["at"] > IDLE_SECONDS or url in opened_urls():
             return False
-        # 以前開いたブラウザがあれば、そのブラウザに表示する（show のたびに分割を増やさない）
-        try:
-            tree = subprocess.run([CMUX, "tree", "--workspace", space, "--json"], capture_output=True, text=True, timeout=10)
-            surface = shown_surface(json.loads(tree.stdout))
-        except (ValueError, OSError, subprocess.SubprocessError):
-            surface = None
-        # cmux 0.65.2 は、別のポートの URL へ移動するとき、1 回目に stale_state（Retry the command）を返す。再試行すると成功する
-        for _ in range(NAVIGATE_TRIES if surface else 0):
-            if subprocess.run([CMUX, "browser", surface, "navigate", url], stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=20).returncode == 0:
-                return True
-        return subprocess.run([CMUX, "browser", "open", url, "--workspace", space],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode == 0
+        if not open_url(host, url, cwd):
+            return False
+        remember(url)
+        return True
     except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError):
         return False
+
+
+def open_url(host, url, cwd):
+    """host に接続しているワークスペースのブラウザで URL を開く。開いたら True。"""
+    listed = subprocess.run([CMUX, "workspace", "list", "--json"], capture_output=True, text=True, timeout=10)
+    space = workspace_for(json.loads(listed.stdout)["workspaces"], host, cwd)
+    if not space:
+        return False
+    # 以前開いたブラウザがあれば、そのブラウザに表示する（show のたびに分割を増やさない）
+    try:
+        tree = subprocess.run([CMUX, "tree", "--workspace", space, "--json"], capture_output=True, text=True, timeout=10)
+        surface = shown_surface(json.loads(tree.stdout))
+    except (ValueError, OSError, subprocess.SubprocessError):
+        surface = None
+    # cmux 0.65.2 は、別のポートの URL へ移動するとき、1 回目に stale_state（Retry the command）を返す。再試行すると成功する
+    for _ in range(NAVIGATE_TRIES if surface else 0):
+        if subprocess.run([CMUX, "browser", surface, "navigate", url], stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, timeout=20).returncode == 0:
+            return True
+    return subprocess.run([CMUX, "browser", "open", url, "--workspace", space],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode == 0
 
 
 def cmux_pid():
@@ -281,7 +311,7 @@ def watch_owner(owner, current, pause=OWNER_SECONDS, leave=os._exit):
 def listen(host, once=False, current=None):
     """接続先の REQUESTS を読み続ける。切断されたら再接続する。現在の接続を current に保持する（watch_owner が切断する）。"""
     current = {} if current is None else current
-    command = f"mkdir -p -m 700 {os.path.dirname(REQUESTS)} && touch {REQUESTS} && chmod 600 {REQUESTS} && exec tail -n 0 -F {REQUESTS}"
+    command = f"mkdir -p -m 700 {os.path.dirname(REQUESTS)} && touch {REQUESTS} && chmod 600 {REQUESTS} && exec tail -n {BACKLOG} -F {REQUESTS}"
     while True:
         try:
             with subprocess.Popen([*SSH, host, command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

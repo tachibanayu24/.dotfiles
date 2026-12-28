@@ -207,40 +207,65 @@ fi
 
 # >>> guards（scripts/test-guards.zsh がこの範囲を読み込む）
 
+# words の先頭に並ぶオプションを取り除く。$1 は、次の単語を引数に取るオプションのパターン
+_drop_options() {
+  while [[ $words[1] == -* ]]; do
+    [[ -n $1 && $words[1] == ${~1} ]] && shift words
+    (( $#words )) && shift words
+  done
+}
+
+# words（git のコマンド）が、保護したいブランチへの直接の push なら 0 を返す
+_pushes_protected_branch() {
+  local -a args
+  local w ref
+  shift words
+  _drop_options '(-[Cc]|--git-dir|--work-tree|--namespace|--config-env)'
+  [[ $words[1] == push ]] || return 1
+  shift words
+  # オプションは、リポジトリや refspec の後ろにも書ける
+  while (( $#words )); do
+    if [[ $words[1] == -* ]]; then
+      _drop_options '(-o|--push-option|--repo|--receive-pack|--exec|--recurse-submodules)'
+    else
+      args+=(${(Q)words[1]})
+      shift words
+    fi
+  done
+  [[ $args[1] == origin ]] || return 1
+  # refspec は [+]<送信元>[:<宛先>]。宛先を省略すると、送信元と同じ名前のブランチになる
+  for w in ${args[2,-1]}; do
+    ref=${${w#+}##*:}
+    [[ ${ref#refs/heads/} == (master|main|develop|staging|HEAD) ]] && return 0
+  done
+  return 1
+}
+
 # 単純コマンド 1 つ（単語の配列）がブロックの対象なら 0 を返す
 _is_dangerous_simple_command() {
   emulate -L zsh
   local -a words
   words=("$@")
 
-  # 前に付く代入、sudo、command などを取り除き、実際に実行されるコマンドを先頭にする
+  # 前に付く予約語、代入、sudo、command などを取り除き、実際に実行されるコマンドを先頭にする
   while (( $#words )); do
-    if [[ $words[1] =~ '^[A-Za-z_][A-Za-z0-9_]*=' ]]; then
-      shift words
-    elif [[ $words[1] == sudo ]]; then
-      shift words
-      while (( $#words )) && [[ $words[1] == -* ]]; do
-        # 引数を取るオプションは、その引数ごと取り除く
-        if [[ $words[1] == -[ughpCDRTU] ]]; then
-          shift words
-        fi
-        (( $#words )) && shift words
-      done
-    elif [[ $words[1] == (command|noglob|nocorrect|time|nohup|env|exec) ]]; then
-      shift words
-    else
-      break
-    fi
+    case $words[1] in
+      if|then|elif|else|while|until|do|'!'|'{') shift words ;;
+      [A-Za-z_]*=*) shift words ;;
+      sudo) shift words; _drop_options '-[ughpCDRTU]' ;;
+      env) shift words; _drop_options '-[uCPS]' ;;
+      exec) shift words; _drop_options '-a' ;;
+      command|noglob|nocorrect|time|nohup) shift words; _drop_options ;;
+      *) break ;;
+    esac
   done
   (( $#words )) || return 1
+  # 先頭に \ を付けたコマンドはブロックしない（パスで指定したコマンドも同じ）
+  [[ $words[1] == \\* ]] && return 1
 
-  case $words[1] in
+  case ${words[1]:t} in
     git)
-      # 保護したいブランチへの直接の push
-      case "${words[*]}" in
-        'git push origin master'|'git push origin main'|'git push origin develop'|'git push origin staging'|'git push origin HEAD')
-          return 0 ;;
-      esac
+      _pushes_protected_branch && return 0
       ;;
     rm)
       # ルートやホームディレクトリ全体を削除する再帰削除
@@ -269,6 +294,8 @@ _is_dangerous_simple_command() {
         else
           quoting=none; v=$w
         fi
+        # 連続する / は、1 つの / と同じ場所を指す
+        while [[ $v == *//* ]]; do v=${v//\/\//\/}; done
 
         # ルート
         [[ $v == / ]] && return 0
@@ -304,7 +331,7 @@ _is_dangerous_simple_command() {
   return 1
 }
 
-# コマンドの全文を ; && || | で区切り、ブロックの対象になる単純コマンドが 1 つでもあれば 0 を返す
+# コマンドの全文を ; && || | ( ) などで区切り、ブロックの対象になる単純コマンドが 1 つでもあれば 0 を返す
 _is_dangerous_command() {
   emulate -L zsh
   local -a words segment
@@ -312,7 +339,7 @@ _is_dangerous_command() {
   words=(${(z)1} ';')
   for w in $words; do
     case $w in
-      ';'|'&&'|'||'|'|'|'|&'|'&'|'&!'|'&|')
+      ';'|'&&'|'||'|'|'|'|&'|'&'|'&!'|'&|'|'('|')'|';;'|';&'|';|')
         if (( $#segment )) && _is_dangerous_simple_command $segment; then
           return 0
         fi
@@ -486,16 +513,18 @@ _remote_type() {
     (( i == ${REMOTE_READY_SECONDS:-20} )) && return 1
     sleep 1
   done
-  command cmux send --workspace $1 "$2" < /dev/null > /dev/null 2>&1 || return 1
+  # --paste を付けないと、cmux が文字列の中の \n を Enter に変換し、途中で実行される
+  command cmux send --workspace $1 --paste "$2" < /dev/null > /dev/null 2>&1 || return 1
   command cmux send-key --workspace $1 enter < /dev/null > /dev/null 2>&1
 }
 
 # rrestore [-n]: 接続先が再起動したあとに、再起動の前に実行中だった Claude Code のセッションをまとめて復元する。
 # 接続先の agent-sessions が記録した場所とセッション ID を読み、1 つずつ rshell と同じ形のワークスペースで再開する。
-# -n は、ワークスペースを開かずに一覧だけを表示する。既に実行中のセッションは対象にならないので、何度実行してもよい
+# -n は、ワークスペースを開かずに一覧だけを表示する。既に実行中のセッションは対象にならないので、何度実行してもよい。
+# 復元できなかったセッションがあれば、終了コード 1 で終了する
 rrestore() {
   _remote_dev_host || return 1
-  local listing cwd id name opened count=0
+  local listing cwd id name opened count=0 failed=0
   listing=$(command ssh -o BatchMode=yes -o ConnectTimeout=5 "$REMOTE_DEV_HOST" '~/.local/bin/agent-sessions --lost') || {
     print -u2 "接続先からセッションの一覧を取得できませんでした: $REMOTE_DEV_HOST"; return 1
   }
@@ -505,23 +534,29 @@ rrestore() {
     count=$((count + 1))
     print -r -- "${cwd:t}  ${name:-$id}"
     [[ "$1" == -n ]] && continue
-    # 再起動の直後は、cmux の最初の接続が失敗して空のワークスペースが残ることがある。失敗したら 1 回だけ再試行する
+    # 再起動の直後は、cmux の最初の接続が失敗することがある。失敗したら 1 回だけ再試行する
     opened=$(_remote_resume "$cwd" "$id") || { sleep 3; opened=$(_remote_resume "$cwd" "$id") } || {
-      print -u2 "  セッションを復元できませんでした: ${cwd:t}"; continue
+      print -u2 "  セッションを復元できませんでした: ${cwd:t}"; failed=1; continue
     }
     # --name が効かず、連番の名前になることがある（cmux 0.65.2）。開いたあとに名前を設定し直す
     [[ "$opened" =~ 'workspace:[0-9]+' ]] && command cmux rename-workspace --workspace "$MATCH" "${cwd:t}" < /dev/null > /dev/null 2>&1
   done <<< "$listing"
   (( count )) || print "復元するセッションはありません"
+  return $failed
 }
 
-# 接続先の場所 $1 をワークスペースで開き、そのシェルに claude --resume $2 を入力する
+# 接続先の場所 $1 をワークスペースで開き、そのシェルに claude --resume $2 を入力する。
+# 入力できなければ、開いたワークスペースを閉じる（再試行のたびに、使われないワークスペースを増やさない）
 _remote_resume() {
-  local opened
+  local opened space
   opened=$(command cmux ssh "$REMOTE_DEV_HOST" --name "${1:t}" --no-focus \
     --command "cd ${(q)1} && exec zsh -li" < /dev/null 2> /dev/null) || return 1
   [[ "$opened" =~ 'workspace:[0-9]+' ]] || return 1
-  _remote_type $MATCH "claude --resume $2" || return 1
+  space=$MATCH
+  _remote_type $space "claude --resume $2" || {
+    command cmux close-workspace --workspace $space < /dev/null > /dev/null 2>&1
+    return 1
+  }
   print -r -- "$opened"
 }
 

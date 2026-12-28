@@ -45,7 +45,13 @@ function parse(src) {
         else if (c === ")" && (depth -= 1) === 0) break;
       }
     }
-    commands.push(...parse(src.slice(start, end)));
+    // コマンド置換はサブシェルで実行されるので、( ) と同じ区切りで囲む
+    const inner = parse(src.slice(start, end));
+    if (inner.length) {
+      inner[0].op = `(${inner[0].op}`;
+      commands.push(...inner);
+      op += ")";
+    }
     add(SUBST, q);
     i = end + 1;
   };
@@ -98,6 +104,9 @@ function parse(src) {
         }
       }
       heredocs = [];
+    } else if ((c === "&" && (/[<>]/.test(src[i - 1] ?? "") || src[i + 1] === ">")) || (c === "|" && src[i - 1] === ">")) {
+      add(c, "");    // 2>&1、&>、>| はリダイレクトで、コマンドの区切りではない
+      i += 1;
     } else if (";&|()".includes(c)) {
       endCommand(c);
       i += 1;
@@ -115,19 +124,57 @@ function parse(src) {
 
 const text = (word) => word.map((x) => x.c).join("");
 
-// 先頭の代入とキーワードを除き、コマンド名と引数に分ける。代入は assigned に記録する。
-// 本体が値を追跡するのは、コマンドより前に並んだ代入だけなので、何かを実行した後の代入は記録しない
-function split(words, assigned) {
+// rm の引数を展開するシェルに残っている代入を、先頭のコマンドから順に追跡する。
+// サブシェルとコマンド置換（( ) の中）、バックグラウンド（& の前）、パイプ（| の前後）の代入は、外のシェルには残らない
+class Assignments {
+  values = new Map();
+  outer = [];                // ( の外側の状態
+  list = this.values;        // 直前の ; や改行の時点の値。& で区切られたら、この時点に戻す
+  pipeline = this.values;    // 直前の && や || も含めた区切りの時点の値。| で区切られたら、この時点に戻す
+  piped = false;
+  ran = false;
+
+  separate(op) {
+    for (const [mark] of op.matchAll(/&&|\|\||\|&|[;&|()\n]/g)) {
+      const pipe = mark === "|" || mark === "|&";
+      if (pipe) this.values = this.pipeline;
+      else if (mark === "&") this.values = this.list;
+      else if (mark === "(") this.outer.push([this.values, this.list, this.pipeline, this.piped]);
+      else if (mark === ")" && this.outer.length) {
+        [this.values, this.list, this.pipeline, this.piped] = this.outer.pop();
+        continue;
+      }
+      this.piped = pipe;
+      if (!pipe) this.pipeline = this.values;
+      if (!pipe && mark !== "&&" && mark !== "||") this.list = this.values;
+    }
+  }
+
+  // 本体が値を追跡するのは、コマンドより前に並んだ代入だけなので、何かを実行した後の代入は値が分からないものとして扱う
+  set(name, value) {
+    this.values = new Map(this.values).set(name, this.ran || this.piped ? null : value);
+  }
+}
+
+// 先頭の代入とキーワードを除き、コマンド名と引数に分ける。rm の引数を展開する時点の代入を assigned に入れる
+function split(words, state) {
+  state.separate(words.op);
+  const own = [];
   let n = 0;
   for (; n < words.length; n += 1) {
     const t = text(words[n]);
     const m = /^([A-Za-z_]\w*)=(.*)$/s.exec(t);
-    if (m) { if (!assigned.closed) assigned.set(m[1], m[2]); }
+    if (m) own.push([m[1], m[2]]);
     else if (!PREFIXES.has(t)) break;
   }
   const name = n < words.length ? text(words[n]) : "";
-  if (name) assigned.closed = true;
-  return { op: words.op, name, args: words.slice(n + 1) };
+  const args = words.slice(n + 1);
+  // D=x command の形の代入は、そのコマンドの環境変数になるだけで、同じ行の $D の展開には使われない
+  if (!name) for (const [key, value] of own) state.set(key, value);
+  else state.ran = true;
+  if (["unset", "read"].includes(name)) for (const arg of args) state.set(text(arg), null);
+  if (name === "for" && args.length) state.set(text(args[0]), null);
+  return { op: words.op, name, args, assigned: state.values };
 }
 
 // 引用符の中の * や $ を、展開されない文字として "_" に置き換えた文字列
@@ -140,7 +187,7 @@ function unsafeTarget(target, movesDirectory, assigned) {
   const m = /^\$(?:(\w+)|\{(\w+)\})\/([^/]*)\/?$/.exec(target);
   if (m && (m[3] === "" || /[*?[$]/.test(m[3]))) {
     const value = assigned.get(m[1] ?? m[2]);
-    if (!value || /[$\u0000]/.test(value)) return "variable";
+    if (!value || /[$\u0000]/.test(value) || (value.startsWith("/") && resolve(value) === "/")) return "variable";
   }
   return null;
 }
@@ -154,15 +201,15 @@ function followsKnownDirectory([first, ...rest], cwd) {
 }
 
 function inspect(command, cwd) {
-  const assigned = new Map();
+  const state = new Assignments();
   const parsed = parse(command);
   for (const word of parsed.flat()) {
     const m = /\$\{\([^)]*\)/.exec(active(word));
     if (m) return { why: "zshFlags", target: `${m[0]}…}` };
   }
-  const commands = parsed.map((words) => split(words, assigned));
+  const commands = parsed.map((words) => split(words, state));
   const moves = commands.filter(({ name }) => ["cd", "pushd", "popd"].includes(name)).length;
-  for (const [n, { name, args }] of commands.entries()) {
+  for (const [n, { name, args, assigned }] of commands.entries()) {
     if (!/^(?:.*\/)?(?:rm|rmdir)$/.test(name)) continue;
     const movesDirectory = moves > 0 && !(moves === 1 && followsKnownDirectory(commands.slice(0, n + 1), cwd));
     for (const arg of args) {
@@ -176,7 +223,7 @@ function inspect(command, cwd) {
 const REASONS = {
   zshFlags: "zsh 固有の展開フラグは、Claude Code 本体が解釈を確定できず、本人に確認を求めます。フラグを使わない書き方（行ごとに渡すなら | xargs や while IFS= read -r）に書き直してください。",
   cd: "rm の対象です。同じコマンドに cd があり、相対パスがどこを指すか実行前に確定できません。対象のディレクトリを確認し、変数を使わない絶対パスで rm を書き直してください。",
-  variable: "rm の対象です。変数が空だと / の直下を削除する形です（コマンドを実行した後に代入した変数は、Claude Code 本体が値を追跡しません）。変数を使わない絶対パスで書くか、\"${VAR:?}\"/* のように空ならエラーで停止する形に書き直してください。",
+  variable: "rm の対象です。変数が空か / だと、/ の直下を削除する形です（コマンドを実行した後や、サブシェル、パイプ、バックグラウンドの中で代入した変数は、Claude Code 本体が値を追跡しません）。変数を使わない絶対パスで書くか、\"${VAR:?}\"/* のように空ならエラーで停止する形に書き直してください。",
 };
 
 try {
