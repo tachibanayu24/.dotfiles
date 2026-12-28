@@ -25,6 +25,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from datetime import datetime, timedelta, timezone
 
 MARK = "@sys "
@@ -39,7 +40,8 @@ DOCKER_TOP = 30  # 内訳を渡すプロジェクトの数の上限。説明文�
 REMOTE_INTERVAL = 15  # 別のマシンの状態を再取得する間隔
 REMOTE_MAX_AGE = 60
 REMOTE_TIMEOUT = 30
-PROBE_PATIENCE = 8  # 接続先で docker の応答を待つ秒数。2 回待っても REMOTE_TIMEOUT に収まるようにする
+PROBE_SECONDS = 20  # 接続先での収集の締め切り。間に合わなかった値は省く。接続の時間を足しても REMOTE_TIMEOUT に収まるようにする
+PROBE_PATIENCE = 8  # 接続先で docker の応答を待つ秒数。2 回待っても PROBE_SECONDS に収まるようにする
 # パスワードの入力を求めず、接続できない相手は早めに諦める。取得のたびに接続し直さないよう、接続を再利用する
 # 再利用している接続が切れていたら（スリープ、回線の切り替え）、15 秒で検出して再接続する
 SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
@@ -49,6 +51,8 @@ PROBE_PATH = ("/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/.loca
 RESOLVE_SECONDS = 60  # 書き込み先を探し直す間隔
 GIVE_UP = 6  # cmux への接続にこの回数続けて失敗したら終了する
 TAKEOVER_SECONDS = 15  # 前の cmux が起動したプロセスの終了を待つ秒数
+LOG = os.path.expanduser("~/.cache/cmux-sidebar-feed.log")  # 集計の不具合の記録
+LOG_LIMIT = 100_000  # これを超えたら、書き直す（バイト）
 LOCK = os.path.expanduser("~/.cache/cmux-sidebar-feed.lock")
 CMUX = shutil.which("cmux") or "/Applications/cmux.app/Contents/Resources/bin/cmux"
 
@@ -374,27 +378,55 @@ def docker_usage(disk=True, patience=None):
             "more": max(0, len(ranked) - DOCKER_TOP), "disk": disk}
 
 
+def gather(jobs, seconds):
+    """{名前: 関数} を同時に実行し、seconds 秒以内に取得できた値を返す。間に合わなかったものと、失敗したものは含めない。"""
+    found = {}
+
+    def work(name, job):
+        try:
+            value = job()
+        except (OSError, UnicodeError, subprocess.TimeoutExpired):
+            return
+        found[name] = value
+
+    # プロセスの終了時に、間に合わなかったスレッドを待たないようにする
+    threads = [threading.Thread(target=work, args=one, daemon=True) for one in jobs.items()]
+    deadline = time.monotonic() + seconds
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(max(0, deadline - time.monotonic()))
+    return dict(found)
+
+
+def net_rate():
+    before, before_at = counters(), time.time()
+    time.sleep(1)
+    after, after_at = counters(), time.time()
+    return rate(before, after, after_at - before_at)
+
+
 def probe(directories):
     """このマシンの状態と、渡された場所のブランチを返す。別のマシンから SSH 越しに、このファイルごと渡して実行する（remote_status）。"""
     # SSH の非対話シェルは PATH が最小限なので、Homebrew と自作のコマンドの場所を追加する
     os.environ["PATH"] = os.pathsep.join((os.environ.get("PATH", ""), *PROBE_PATH))
-    cores = int(sh("sysctl", "-n", "hw.ncpu") or 0)
-    total = int(sh("sysctl", "-n", "hw.memsize") or 0)
-    before, before_at = counters(), time.time()
-    time.sleep(1)
-    after, after_at = counters(), time.time()
-    found = {"cpu": cpu(cores), "mem": memory(total), "disk": disk(), "net": rate(before, after, after_at - before_at)}
-    agents = agent_states()
+    # Docker や Git の応答が遅くても、ほかの値は締め切りまでに返す（返さないと、マシンごと停止しているように見える）
+    got = gather({
+        "cpu": lambda: cpu(int(sh("sysctl", "-n", "hw.ncpu") or 0)),
+        "mem": lambda: memory(int(sh("sysctl", "-n", "hw.memsize") or 0)),
+        "disk": disk,
+        "net": net_rate,
+        "agents": agent_states,
+        "docker": lambda: docker_usage(disk=False, patience=PROBE_PATIENCE),
+        **{("git", directory): lambda directory=directory: git_state(directory) for directory in directories},
+    }, PROBE_SECONDS)
+    found = {name: got.get(name) for name in ("cpu", "mem", "disk", "net")}
+    agents, containers = got.get("agents"), got.get("docker")
     if agents is not None:
         found["agents"] = {"run": sum(1 for row in agents if row["phase"] == "busy"), "all": len(agents)}
-    try:
-        containers = docker_usage(disk=False, patience=PROBE_PATIENCE)
-    except (OSError, UnicodeError, subprocess.TimeoutExpired):
-        containers = None  # Docker が応答しなくても、ほかの値は返す
     if containers is not None:
         found["docker"] = {key: containers[key] for key in ("n", "cpu", "mem", "cap") if key in containers}
-    states = {directory: git_state(directory) for directory in directories}
-    found["git"] = {directory: state for directory, state in states.items() if state}
+    found["git"] = {directory: got[("git", directory)] for directory in directories if got.get(("git", directory))}
     return found
 
 
@@ -430,6 +462,17 @@ def remote_status(host):
     return {"name": host, "up": True, **found, "git": {space: branches[place] for space, place in spaces.items() if place in branches}}
 
 
+def record(failure):
+    """集計の不具合をログに残す。このプロセスの標準エラーは捨てられるので、残さないと「表示されない」ことしか分からない。"""
+    try:
+        full = os.path.exists(LOG) and os.path.getsize(LOG) > LOG_LIMIT
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        with open(LOG, "w" if full else "a") as out:
+            out.write(time.strftime("%Y-%m-%d %H:%M:%S ") + failure + "\n")
+    except OSError:
+        pass
+
+
 class Feed:
     """時間のかかる集計を、別のスレッドで一定の間隔で再実行する。古くなった値と、取得できなかった値は渡さない。"""
 
@@ -439,13 +482,17 @@ class Feed:
         self.lock = threading.Lock()
         self.value = None
         self.updated_at = 0
+        self.failure = None  # 直前の集計の不具合。同じ不具合を繰り返し記録しないために保持する
 
     def run(self):
         while True:
             try:
-                value = self.collect()
+                value, failure = self.collect(), None
             except Exception:  # 想定外の形式の応答でスレッドが終了すると、その値が二度と更新されなくなる
-                value = None
+                value, failure = None, traceback.format_exc()
+            if failure and failure != self.failure:
+                record(failure)
+            self.failure = failure
             with self.lock:
                 if value is not None:
                     self.value = value
