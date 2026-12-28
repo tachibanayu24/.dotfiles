@@ -80,7 +80,7 @@ def sent_file(host, folder):
 
 
 def recall(host, folder):
-    """前回送信したファイルの表（listing と同じ形）を返す。記録が無ければ空。"""
+    """前回の同期の時点で送信済みのファイルとフォルダの表（listing と同じ形）を返す。記録が無ければ空。"""
     try:
         with open(sent_file(host, folder)) as source:
             found = json.load(source)

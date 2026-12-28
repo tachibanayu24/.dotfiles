@@ -64,10 +64,10 @@ function mix(hex, target, t) {
 
 const tintOf = (w) => (w && rgb(w.color) ? "#" + /^#?([0-9a-f]{6})/i.exec(w.color)[1] : null);
 
-// 行の塗り。選択していない行は色を透過させて目立たなくし、選択中は同じ色を明るくする
 // ブランチ名の色。main などの基幹ブランチ以外なら青。選択中の行は背景が明るいので、一段明るい文字にする
 const branchColor = (w) => (offTrunk(w) ? "#7aa2f7" : isSelected(w) ? SUBTEXT : FAINT);
 
+// 行の塗り。選択していない行は色を透過させて目立たなくし、選択中は同じ色を明るくする
 function rowFill(w, selected, hovered) {
   const tint = tintOf(w);
   if (!tint) return selected ? NEUTRAL : (hovered ? "#7f7f7f24" : "#7f7f7f12");
@@ -834,7 +834,7 @@ const buildEntries = (ws) => {
   return [...pinned, ...rest];
 };
 
-// COMMAND CENTER（Cmd+0 で開く全セッションの一覧画面。factory の board/home.py）のワークスペース。
+// COMMAND CENTER（Cmd+0 で開く全セッションの一覧画面。`agent-home` が提供する）のワークスペース。
 // 一覧には含めず、一覧の上に「0」の行として表示する。cmux の設定のアクションが、この名前で作成する
 const HOME_TITLE = "COMMAND CENTER";
 const isHome = (w) => !!w && w.title === HOME_TITLE;
@@ -1146,7 +1146,7 @@ const mascotOf = (w) => mascots().get(w?.id) ?? "";
 function workspaceRow(w, entry) {
   // 行の内容は 3 行。1 行目は状態の点とタイトル、2 行目は場所の情報（ブランチ、プルリクエスト、ポート）と稼働のグラフ、
   // 3 行目は負荷（CPU とメモリ）。
-  // 未読の数、ピン、閉じるボタンは右端に重ねて表示する（専用の幅を取らない）。
+  // 未読の数とピンは右端に重ねて表示する（専用の幅を取らない）。
   // 番号は行の上下の中央に、未読の数などは右上に配置するので、ZStack を 2 段にする
   return ZStack({ alignment: "trailing" }, [
     // Cmd+数字で移動できる番号。行の背景に大きく表示する。高さを固定して、行の高さを押し広げないようにする
