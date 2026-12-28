@@ -318,6 +318,10 @@ const dials = (nodes) => texts(nodes).filter((text) => /^\/\d+$/.test(text));
 const localOnly = listed.filter((one) => one.remote?.target !== "box").flatMap((one) => one.agents ?? []).length;
 assert.deepEqual(dials(drawn), ["/" + localOnly, "/4"], "稼働計がマシンごとに分かれていない");
 assert.equal(fleet().cap, localOnly + 4, "全体の数が、2 つの稼働計の合計と一致しない");
+// マシンごとの稼働計は、目盛りの上限を全体の数にする（実行中が 1、全体が 2 なら、針は中央を指す）
+const { dialOf, angleOf } = vm.runInContext("({dialOf, angleOf})", ctx);
+assert.equal(angleOf(dialOf(1, 2).run, dialOf(1, 2).max), 0);
+assert.equal(dialOf(0, 0).max, 1);
 // 接続先から数を収集できていないあいだは、接続したワークスペースのエージェントを数える
 machine({ name: "box", up: true, disk: { pct: 10 } }, undefined);
 assert.deepEqual(dials(draw()), ["/" + localOnly, "/2"]);

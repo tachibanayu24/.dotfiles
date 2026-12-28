@@ -336,7 +336,8 @@ const fleet = computed(() => {
 });
 
 // 稼働計をマシンごとに分けるときの、それぞれの数
-const dialOf = (run, cap) => ({ run, cap, max: Math.max(cap, 4), peak: run });
+// 目盛りの上限は全体の数にする。数字（実行中 / 全体）と、針の位置が一致する
+const dialOf = (run, cap) => ({ run, cap, max: Math.max(cap, 1), peak: run });
 const tally = (agents, counted = null) => {
   const live = agents.filter((a) => a.status !== "ended");
   return dialOf(live.filter((a) => a.status === "working").length + (counted?.run ?? 0), live.length + (counted?.all ?? 0));
@@ -371,7 +372,7 @@ function segment(k, read, lit) {
 }
 
 // 稼働計。read は { run, cap, max, peak } を返す。lit は、実行中の数までの目盛りと数字の色。
-// icon を渡すと、どのマシンの計器かが分かるように、中心の上に表示する
+// icon を渡すと、どのマシンの計器かが分かるように、中心の上に表示する（針と重なってよい。本人、2026-12-29）
 function tachometer(read = fleet, lit = RUN_COLOR, icon = null) {
   const needle = 27;
   return ZStack({}, [
