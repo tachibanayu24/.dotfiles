@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """手元のマシンの掃除。
 
-    cleanup.py scan [--root DIR]...        調べるだけ。消せるものの一覧を出し、計画として保存する
-    cleanup.py apply ID...                 そのまま消せる項目を消す
-    cleanup.py apply --confirmed ID...     確認が要る項目を消す（本人が番号を挙げて承認したものだけ）
+    cleanup.py scan [--root DIR]...        調査だけを行う。削除できるものの一覧を表示し、計画として保存する
+    cleanup.py apply ID...                 そのまま削除できる項目を削除する
+    cleanup.py apply --confirmed ID...     確認が必要な項目を削除する（本人が番号を挙げて承認したものだけ）
 
-apply は、計画に書かれた名前を手がかりに条件を確かめ直してから消す。条件が変わっていたら残す。
-実行するコマンドはこのファイルに書かれたものだけで、計画からは取らない。
+apply は、計画に書かれた名前をもとに条件を再確認してから削除する。条件が変わっていたら削除せずに残す。
+実行するコマンドはこのファイルに書かれたものだけで、計画ファイルからは読み込まない。
 """
 import argparse
 import json
@@ -19,9 +19,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-# 消してよい生成物の名前。これに一致し、Git が無視していて、追跡されたファイルを含まないものだけを消す
+# 削除してよい生成物の名前。この名前に一致し、Git が無視していて、追跡されたファイルを含まないものだけを削除する
 ARTIFACT_NAMES = ("node_modules", ".next", "dist", "target", ".venv", ".turbo")
-STALE_DAYS = 30          # これより長く触っていないリポジトリの生成物と、これより古い stash を対象にする
+STALE_DAYS = 30          # これより長く更新していないリポジトリの生成物と、これより古い stash を対象にする
 PLAN_TTL = 30 * 60       # 計画の有効期間（秒）
 REPO_DEPTH = 4           # リポジトリを探す深さ
 ARTIFACT_DEPTH = 5       # リポジトリの中で生成物を探す深さ
@@ -33,8 +33,8 @@ SUBPROCESS_ENV = {
     "HOMEBREW_NO_AUTO_UPDATE": "1",
 }
 
-# 中身を測るディレクトリと、消すコマンド。
-# (種類, コマンド, 場所を聞く引数, 場所の下の階層, 消す引数, 表示, 消えるのが使われていない分だけか)
+# サイズを測るディレクトリと、削除するコマンド。
+# (種類, コマンド, 場所を取得する引数, 場所の下の階層, 削除する引数, 表示名, 削除されるのが使われていない分だけか)
 DIR_CACHES = (
     ("npm-cache", "npm", ("config", "get", "cache"), "_cacache", ("cache", "clean", "--force"), "npm のキャッシュ", False),
     ("pnpm-store", "pnpm", ("store", "path"), "", ("store", "prune"), "pnpm の store", True),
@@ -44,7 +44,7 @@ DIR_CACHES = (
 
 
 def run(cmd, cwd=None, timeout=60):
-    """(終了コード, 標準出力, 標準エラー) を返す。起動できないときと時間切れは、終了コードが None"""
+    """(終了コード, 標準出力, 標準エラー) を返す。起動できないときとタイムアウトのときは、終了コードが None"""
     try:
         done = subprocess.run([str(c) for c in cmd], cwd=cwd, timeout=timeout, capture_output=True, text=True,
                               errors="replace", stdin=subprocess.DEVNULL, env={**os.environ, **SUBPROCESS_ENV})
@@ -82,7 +82,7 @@ def human(kb):
 
 
 def parse_size_kb(text):
-    """docker が出す "433.3MB"、"405.5kB" を KB にする"""
+    """docker が出す "433.3MB"、"405.5kB" を KB に変換する"""
     match = re.match(r"\s*([\d.]+)\s*([kKMGT]?)i?B", text or "")
     if not match:
         return None
@@ -100,7 +100,7 @@ def days_ago(epoch):
 
 
 def process_cwds():
-    """動いているプロセスの作業ディレクトリ。調べられなければ None（そのときは、どこも使用中として扱う）"""
+    """実行中のプロセスの作業ディレクトリを返す。取得できなければ None（そのときは、すべての場所を使用中として扱う）"""
     _, out, _ = run(["lsof", "-a", "-d", "cwd", "-Fn"], timeout=30)
     paths = [os.path.realpath(line[1:]) for line in out.splitlines() if line.startswith("n/")]
     return paths or None
@@ -114,7 +114,7 @@ def is_busy(path, cwds):
 
 
 def item(tier, kind, title, data, size_kb=None, size_text=None, detail=(), upper=False):
-    """upper は、size_kb が全体の大きさで、実際に消えるのはその一部であることを表す"""
+    """upper は、size_kb が全体の大きさで、実際に削除されるのはその一部であることを表す"""
     return {"tier": tier, "kind": kind, "title": title, "data": data,
             "size_kb": size_kb, "size_text": size_text, "size_upper": upper, "detail": list(detail)}
 
@@ -130,7 +130,7 @@ def find_repos(roots):
                 repos.append(dirpath)
                 dirnames[:] = []
             elif ".git" in filenames:
-                dirnames[:] = []    # worktree とサブモジュール。本体のリポジトリの側から調べる
+                dirnames[:] = []    # worktree とサブモジュール。本体のリポジトリの側で調査する
             elif dirpath.count(os.sep) - root.count(os.sep) >= REPO_DEPTH:
                 dirnames[:] = []
             else:
@@ -139,7 +139,7 @@ def find_repos(roots):
 
 
 def base_ref(repo):
-    """マージ済みかを比べる相手と、既定のブランチ名"""
+    """マージ済みかどうかを比較する対象と、既定のブランチ名を返す"""
     code, out, _ = git(repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
     ref = out.strip()
     if code == 0 and ref and git(repo, "rev-parse", "--verify", "--quiet", ref)[0] == 0:
@@ -182,7 +182,7 @@ def list_worktrees(repo):
 
 
 def merged_prs(repo):
-    """マージされた PR を (ブランチ名, 先頭のコミット) で引けるようにする。GitHub でなければ空、聞けなければ None"""
+    """マージされた PR を (ブランチ名, 先頭のコミット) で引ける辞書を返す。GitHub でなければ空、取得できなければ None"""
     _, out, _ = git(repo, "remote", "get-url", "origin")
     if "github.com" not in out:
         return {}
@@ -208,7 +208,7 @@ def pr_still_merged(repo, number, sha):
 
 
 def worktree_status(path):
-    """(未コミットや未追跡があるか, 一緒に消える無視されたファイルのうち生成物でないもの)。調べられなければ None"""
+    """(未コミットの変更や未追跡のファイルがあるか, 一緒に削除される無視されたファイルのうち生成物でないもの) を返す。取得できなければ None"""
     code, out, _ = git(path, "status", "--porcelain", "--ignored", "-z")
     if code != 0:
         return None
@@ -226,7 +226,7 @@ def worktree_status(path):
 
 
 def last_activity(workdir):
-    """作業ツリーを最後に触った時刻。分からなければ None（そのときは、触っているものとして扱う）"""
+    """作業ツリーを最後に更新した時刻を返す。分からなければ None（そのときは、最近更新したものとして扱う）"""
     code, out, _ = git(workdir, "rev-parse", "--absolute-git-dir")
     if code != 0:
         return None
@@ -259,7 +259,7 @@ def find_artifacts(workdir):
     found = []
     for dirpath, dirnames, filenames in os.walk(workdir):
         if dirpath != workdir and (".git" in dirnames or ".git" in filenames):
-            dirnames[:] = []    # 別のリポジトリや worktree。それぞれ単独で調べる
+            dirnames[:] = []    # 別のリポジトリや worktree。それぞれ単独で調査する
             continue
         descend = []
         for name in dirnames:
@@ -273,7 +273,7 @@ def find_artifacts(workdir):
 
 
 def artifact_ok(workdir, path):
-    """消してよい生成物か。名前、場所、Git の扱いをすべて満たすものだけ"""
+    """削除してよい生成物かを判定する。名前、場所、Git の扱いの条件をすべて満たすものだけを対象にする"""
     if os.path.basename(path) not in ARTIFACT_NAMES:
         return False
     if os.path.islink(path) or not os.path.isdir(path) or os.path.lexists(os.path.join(path, ".git")):
@@ -297,7 +297,7 @@ def scan_artifacts(workdir, stale_days, cwds):
     detail = [f"{human(sizes[path])}  {os.path.relpath(path, workdir)}" for path in largest[:3]]
     if len(paths) > 3:
         detail.append(f"ほか {len(paths) - 3} 個")
-    title = f"{short(workdir)} の生成物（{days_ago(last_activity(workdir))} 日触っていない）"
+    title = f"{short(workdir)} の生成物（{days_ago(last_activity(workdir))} 日更新なし）"
     return [item("safe", "artifacts", title, {"workdir": workdir, "paths": paths},
                  size_kb=sum(sizes.values()), detail=detail)]
 
@@ -306,13 +306,13 @@ def scan_repo(repo, stale_days, cwds):
     items, notes = [], []
     branches, worktrees = list_branches(repo), list_worktrees(repo)
     if branches is None or worktrees is None:
-        return items, [f"{short(repo)}: Git で読めなかったので調べていない"]
+        return items, [f"{short(repo)}: Git の情報を取得できなかったため、調査していません"]
     base, default = base_ref(repo)
-    prs = None    # 必要になったときだけ GitHub に聞く
+    prs = None    # 必要になったときだけ GitHub に問い合わせる
     asked = False
 
     def merge_state(name, sha):
-        """'merged'、マージされた PR、None（消してよい根拠が無い）のどれか"""
+        """'merged'、マージされた PR、None（削除してよい根拠が無い）のいずれかを返す"""
         nonlocal prs, asked
         if base is None or name == default:
             return None
@@ -324,7 +324,7 @@ def scan_repo(repo, stale_days, cwds):
             asked = True
             prs = merged_prs(repo)
             if prs is None:
-                notes.append(f"{short(repo)}: GitHub に聞けなかったので、squash merge されたブランチは調べていない")
+                notes.append(f"{short(repo)}: GitHub に問い合わせできなかったため、squash merge されたブランチは調査していません")
         return (prs or {}).get((name, sha))
 
     kept, merged = 0, []
@@ -337,18 +337,18 @@ def scan_repo(repo, stale_days, cwds):
         elif state:
             items.append(item("confirm", "git-branch-squashed", f"{short(repo)} のブランチ {name}（PR はマージ済み）",
                               {"repo": repo, "branch": name, "sha": sha, "pr": state["number"]},
-                              detail=[f"{state['url']} の先頭と同じコミット。git branch -D で消す"]))
+                              detail=[f"{state['url']} の先頭と同じコミット。git branch -D で削除します"]))
         else:
             kept += 1
     if merged:
         items.append(item("safe", "git-branches", f"{short(repo)} のマージ済みブランチ {len(merged)} 本",
                           {"repo": repo, "branches": merged}, detail=[", ".join(b["branch"] for b in merged)]))
     if kept:
-        notes.append(f"{short(repo)}: マージを確かめられないブランチ {kept} 本は対象にしていない")
+        notes.append(f"{short(repo)}: マージ済みと確認できないブランチ {kept} 本は対象外にしました")
 
     if any(entry.get("prunable") for entry in worktrees[1:]):
         gone = [short(entry["path"]) for entry in worktrees[1:] if entry.get("prunable")]
-        items.append(item("safe", "git-worktree-prune", f"{short(repo)} の、実体が無い worktree の登録 {len(gone)} 件",
+        items.append(item("safe", "git-worktree-prune", f"{short(repo)} の実体が無い worktree の登録 {len(gone)} 件",
                           {"repo": repo}, detail=gone))
     for entry in worktrees[1:]:
         path = entry["path"]
@@ -361,9 +361,9 @@ def scan_repo(repo, stale_days, cwds):
             continue
         detail = [f"ブランチ {name}" if name else "detached HEAD"]
         if state != "merged":
-            detail.append(f"{state['url']} の先頭と同じコミット。ブランチは git branch -D で消す")
+            detail.append(f"{state['url']} の先頭と同じコミット。ブランチは git branch -D で削除します")
         if status[1]:
-            detail.append("一緒に消える、Git が無視しているファイル: " + ", ".join(status[1][:8]))
+            detail.append("一緒に削除される、Git が無視しているファイル: " + ", ".join(status[1][:8]))
         items.append(item("confirm", "git-worktree", f"worktree {short(path)}（マージ済み、未コミットなし）",
                           {"repo": repo, "path": path, "branch": name, "sha": entry.get("HEAD"),
                            "pr": None if state == "merged" else state["number"]},
@@ -388,7 +388,7 @@ def scan_docker():
     if not shutil.which("docker"):
         return [], []
     if run(["docker", "info", "--format", "{{.ServerVersion}}"], timeout=15)[0] != 0:
-        return [], ["Docker: デーモンが動いていないので調べていない（起動もしていない）"]
+        return [], ["Docker: デーモンが起動していないため、調査していません（デーモンの起動もしていません）"]
     items = []
     _, out, _ = run(["docker", "system", "df", "--format", "{{json .}}"], timeout=120)
     for line in out.splitlines():
@@ -406,7 +406,7 @@ def scan_docker():
     except ValueError:
         usage = None
     if usage is None:
-        return items, ["Docker: 使用量の内訳を読めなかったので、イメージ、コンテナ、volume は調べていない"]
+        return items, ["Docker: 使用量の内訳を取得できなかったため、イメージ、コンテナ、volume は調査していません"]
 
     dangling = [image for image in usage.get("Images") or [] if image.get("Repository") == "<none>"
                 and image.get("Containers") == "0"]
@@ -421,7 +421,7 @@ def scan_docker():
     for container in usage.get("Containers") or []:
         if container.get("State") in STOPPED:
             items.append(item("confirm", "docker-container",
-                              f"止まっているコンテナ {container.get('Names')}（{container.get('Image')}、{container.get('Status')}）",
+                              f"停止しているコンテナ {container.get('Names')}（{container.get('Image')}、{container.get('Status')}）",
                               {"id": container["ID"]}, size_kb=parse_size_kb(container.get("Size"))))
     for volume in usage.get("Volumes") or []:
         if volume.get("Links") == "0":
@@ -449,7 +449,7 @@ def scan_caches():
         _, out, _ = run(["brew", "autoremove", "-n"], timeout=180)
         names = [line.strip() for line in out.splitlines() if line.strip() and not line.startswith("==>")]
         if names:
-            items.append(item("confirm", "brew-autoremove", f"Homebrew の、依存として入って今は不要な formula {len(names)} 個",
+            items.append(item("confirm", "brew-autoremove", f"Homebrew の依存関係としてインストールされ、現在は不要な formula {len(names)} 個",
                               {}, detail=[", ".join(names)]))
     for kind, command, where, sub, _, label, partial in DIR_CACHES:
         if not shutil.which(command):
@@ -457,7 +457,7 @@ def scan_caches():
         code, out, _ = run([command, *where])
         path = os.path.join(out.strip(), sub) if sub else out.strip()
         if code == 0 and os.path.isabs(path) and os.path.isdir(path):
-            title = f"{label}（消えるのは、使われていない分）" if partial else label
+            title = f"{label}（削除されるのは使われていない分だけ）" if partial else label
             items.append(item("safe", kind, f"{title} {short(path)}", {}, size_kb=du_kb(path), upper=partial))
     return items
 
@@ -469,7 +469,7 @@ def cmd_scan(args):
     cwds = process_cwds()
     items, notes = [], []
     if cwds is None:
-        notes.append("動いているプロセスを調べられなかったので、生成物と worktree は対象にしていない")
+        notes.append("実行中のプロセスを取得できなかったため、生成物と worktree は対象外にしました")
     with ThreadPoolExecutor(max_workers=8) as pool:
         docker, caches = pool.submit(scan_docker), pool.submit(scan_caches)
         for repo_items, repo_notes in pool.map(lambda repo: scan_repo(repo, args.stale_days, cwds), find_repos(roots)):
@@ -490,11 +490,11 @@ def cmd_scan(args):
                                     ensure_ascii=False, indent=1))
 
     free = shutil.disk_usage(Path.home())
-    print(f"空き {human(free.free // 1024)} / 全体 {human(free.total // 1024)}（調べた場所: {', '.join(short(r) for r in roots)}）")
-    for tier, heading in (("safe", "そのまま消せるもの（作り直せる）"), ("confirm", "確認が要るもの（戻せない、または入れ直しが要る）")):
+    print(f"空き {human(free.free // 1024)} / 全体 {human(free.total // 1024)}（調査した場所: {', '.join(short(r) for r in roots)}）")
+    for tier, heading in (("safe", "そのまま削除できるもの（作り直せる）"), ("confirm", "確認が必要なもの（元に戻せない、または再インストールや再取得が必要）")):
         entries = [entry for entry in items if entry["tier"] == tier]
         total = sum(entry["size_kb"] or 0 for entry in entries if not entry["size_upper"])
-        print(f"\n## {heading}: {len(entries)} 件、測れた分で {human(total)}（≤ の付く項目は含めていない）")
+        print(f"\n## {heading}: {len(entries)} 件、サイズが分かる項目の合計 {human(total)}（≤ の付く項目は含みません）")
         for entry in entries:
             size = human(entry["size_kb"]) if entry["size_kb"] is not None else (entry["size_text"] or "-")
             size = f"≤ {size}" if entry["size_upper"] else size
@@ -502,21 +502,21 @@ def cmd_scan(args):
             for line in entry["detail"]:
                 print(f"{'':17}{line}")
     if notes:
-        print("\n## 調べなかったもの、対象にしなかったもの")
+        print("\n## 調査しなかったもの、対象外にしたもの")
         for note in sorted(notes):
             print(f"- {note}")
-    print(f"\n計画: {PLAN_PATH}（{PLAN_TTL // 60} 分のあいだ有効。何も消していない）")
+    print(f"\n計画: {PLAN_PATH}（{PLAN_TTL // 60} 分間有効です。まだ何も削除していません）")
     return 0
 
 
 # ---------- apply ----------
-# それぞれ (消したか, 本人に見せる 1 行) を返す
+# それぞれ (削除したか, 本人に見せる 1 行) を返す
 
 def delete_branch(repo, name, sha, force):
     code, out, err = git(repo, "branch", "-D" if force else "-d", name)
     if code == 0:
-        return True, f"ブランチ {name} を消した（戻すには git branch {name} {sha[:12]}）"
-    return False, f"ブランチ {name} は git が消さなかった: {last_line(err or out)}"
+        return True, f"ブランチ {name} を削除しました（元に戻すには git branch {name} {sha[:12]}）"
+    return False, f"ブランチ {name} は git が削除を拒否しました: {last_line(err or out)}"
 
 
 def apply_branches(data, ctx):
@@ -528,9 +528,9 @@ def apply_branches(data, ctx):
         name, sha = entry["branch"], entry["sha"]
         now = current.get(name)
         if now is None or now[0] != sha or now[1] or name == default or base is None:
-            results.append((False, f"ブランチ {name} は調べたときから変わっているので残した"))
+            results.append((False, f"ブランチ {name} は調査後に変更されたため、削除しませんでした"))
         elif not is_ancestor(repo, sha, base):
-            results.append((False, f"ブランチ {name} はマージ済みと確かめられなかったので残した"))
+            results.append((False, f"ブランチ {name} はマージ済みと確認できなかったため、削除しませんでした"))
         else:
             results.append(delete_branch(repo, name, sha, force=False))
     return all(done for done, _ in results), f"{short(repo)}\n" + "\n".join(f"      {message}" for _, message in results)
@@ -540,15 +540,15 @@ def apply_branch_squashed(data, ctx):
     repo, name, sha = data["repo"], data["branch"], data["sha"]
     current = (list_branches(repo) or {}).get(name)
     if current is None or current[0] != sha or current[1] or name == base_ref(repo)[1]:
-        return False, f"ブランチ {name} は調べたときから変わっているので残した"
+        return False, f"ブランチ {name} は調査後に変更されたため、削除しませんでした"
     if not pr_still_merged(repo, data["pr"], sha):
-        return False, f"ブランチ {name} は、PR がマージ済みで先頭が同じだと確かめられなかったので残した"
+        return False, f"ブランチ {name} は、PR がマージ済みで先頭のコミットが同じだと確認できなかったため、削除しませんでした"
     return delete_branch(repo, name, sha, force=True)
 
 
 def apply_worktree_prune(data, ctx):
     code, out, err = git(data["repo"], "worktree", "prune", "--verbose")
-    return code == 0, f"{short(data['repo'])}: 実体が無い worktree の登録を消した" if code == 0 else last_line(err or out)
+    return code == 0, f"{short(data['repo'])}: 実体が無い worktree の登録を削除しました" if code == 0 else last_line(err or out)
 
 
 def apply_worktree(data, ctx):
@@ -557,19 +557,19 @@ def apply_worktree(data, ctx):
     base, default = base_ref(repo)
     if entry is None or entry.get("HEAD") != sha or entry.get("locked") or entry.get("prunable") \
             or entry.get("branch", "").replace("refs/heads/", "", 1) != (name or "") or name == default or base is None:
-        return False, f"worktree {short(path)} は調べたときから変わっているので残した"
+        return False, f"worktree {short(path)} は調査後に変更されたため、削除しませんでした"
     status = worktree_status(path)
     if status is None or status[0]:
-        return False, f"worktree {short(path)} に未コミットか未追跡のファイルがあるので残した"
+        return False, f"worktree {short(path)} に未コミットか未追跡のファイルがあるため、削除しませんでした"
     if is_busy(path, ctx["cwds"]):
-        return False, f"worktree {short(path)} で動いているプロセスがあるので残した"
+        return False, f"worktree {short(path)} で実行中のプロセスがあるため、削除しませんでした"
     merged = is_ancestor(repo, sha, base)
     if not merged and not (data.get("pr") and pr_still_merged(repo, data["pr"], sha)):
-        return False, f"worktree {short(path)} のブランチは、マージ済みと確かめられなかったので残した"
+        return False, f"worktree {short(path)} のブランチがマージ済みと確認できなかったため、worktree を削除しませんでした"
     code, out, err = git(repo, "worktree", "remove", path)
     if code != 0:
-        return False, f"worktree {short(path)} は git が消さなかった: {last_line(err or out)}"
-    message = f"worktree {short(path)} を消した"
+        return False, f"worktree {short(path)} は git が削除を拒否しました: {last_line(err or out)}"
+    message = f"worktree {short(path)} を削除しました"
     if name:
         message += "。" + delete_branch(repo, name, sha, force=not merged)[1]
     return True, message
@@ -580,19 +580,19 @@ def apply_stash(data, ctx):
     code, out, _ = git(repo, "stash", "list", "--format=%H")
     stashes = out.split() if code == 0 else []
     if sha not in stashes:
-        return False, f"{short(repo)} の stash {sha[:12]} は、もう無い"
+        return False, f"{short(repo)} の stash {sha[:12]} は既にありません"
     code, out, err = git(repo, "stash", "drop", f"stash@{{{stashes.index(sha)}}}")
     if code != 0:
-        return False, f"stash は git が消さなかった: {last_line(err or out)}"
-    return True, f"{short(repo)} の stash を消した（しばらくは git -C {short(repo)} stash apply {sha[:12]} で戻せる）"
+        return False, f"stash は git が削除を拒否しました: {last_line(err or out)}"
+    return True, f"{short(repo)} の stash を削除しました（しばらくは git -C {short(repo)} stash apply {sha[:12]} で元に戻せます）"
 
 
 def apply_artifacts(data, ctx):
     workdir = data["workdir"]
     if not is_stale(workdir, ctx["stale_days"]):
-        return False, f"{short(workdir)} は調べた後に触られているので、生成物を残した"
+        return False, f"{short(workdir)} は調査後に更新されたため、生成物を削除しませんでした"
     if is_busy(workdir, ctx["cwds"]):
-        return False, f"{short(workdir)} で動いているプロセスがあるので、生成物を残した"
+        return False, f"{short(workdir)} で実行中のプロセスがあるため、生成物を削除しませんでした"
     removed, kept = [], []
     for path in data["paths"]:
         if not artifact_ok(workdir, path):
@@ -603,35 +603,35 @@ def apply_artifacts(data, ctx):
             removed.append(path)
         except OSError:
             kept.append(path)
-    message = f"{short(workdir)} の生成物を {len(removed)} 個消した"
+    message = f"{short(workdir)} の生成物を {len(removed)} 個削除しました"
     if kept:
-        message += "。条件を満たさなくなったか、消せなかったので残した: " + ", ".join(short(path) for path in kept)
+        message += "。条件を満たさなくなったか、削除に失敗したため残したもの: " + ", ".join(short(path) for path in kept)
     return bool(removed) and not kept, message
 
 
 def command(*cmd, label, timeout=1800):
     def handler(data, ctx):
         code, out, err = run(cmd, timeout=timeout)
-        return code == 0, f"{label}: {last_line(out) or '完了'}" if code == 0 else f"{label}: 失敗した（{last_line(err or out)}）"
+        return code == 0, f"{label}: {last_line(out) or '完了しました'}" if code == 0 else f"{label}: 失敗しました（{last_line(err or out)}）"
     return handler
 
 
 def apply_container(data, ctx):
     code, out, _ = run(["docker", "inspect", "-f", "{{.State.Status}}", data["id"]])
     if code != 0 or out.strip() not in STOPPED:
-        return False, f"コンテナ {data['id']} は止まっていると確かめられなかったので残した"
+        return False, f"コンテナ {data['id']} は停止していると確認できなかったため、削除しませんでした"
     code, out, err = run(["docker", "rm", data["id"]])
-    return code == 0, f"コンテナ {data['id']} を消した" if code == 0 else f"コンテナ {data['id']}: {last_line(err or out)}"
+    return code == 0, f"コンテナ {data['id']} を削除しました" if code == 0 else f"コンテナ {data['id']}: {last_line(err or out)}"
 
 
 def apply_volume(data, ctx):
     code, out, err = run(["docker", "volume", "rm", data["name"]])
-    return code == 0, f"volume {data['name']} を消した" if code == 0 else f"volume {data['name']}: {last_line(err or out)}"
+    return code == 0, f"volume {data['name']} を削除しました" if code == 0 else f"volume {data['name']}: {last_line(err or out)}"
 
 
 def apply_image(data, ctx):
     code, out, err = run(["docker", "image", "rm", data["ref"]], timeout=300)
-    return code == 0, f"イメージ {data['ref']} を消した" if code == 0 else f"イメージ {data['ref']}: {last_line(err or out)}"
+    return code == 0, f"イメージ {data['ref']} を削除しました" if code == 0 else f"イメージ {data['ref']}: {last_line(err or out)}"
 
 
 APPLY = {
@@ -654,7 +654,7 @@ APPLY = {
 
 
 def refuse(message):
-    print(f"何も消していない: {message}", file=sys.stderr)
+    print(f"何も削除していません: {message}", file=sys.stderr)
     return 2
 
 
@@ -662,19 +662,19 @@ def cmd_apply(args):
     try:
         plan = json.loads(PLAN_PATH.read_text())
     except (OSError, ValueError):
-        return refuse("計画が無い。先に scan を流す")
+        return refuse("計画がありません。先に scan を実行してください")
     if time.time() - plan["created"] > PLAN_TTL:
-        return refuse("計画が古い。scan を流し直して、一覧を本人に見せ直す")
+        return refuse("計画の有効期間が過ぎています。scan を再実行して、一覧をもう一度本人に見せてください")
     known = {entry["id"]: entry for entry in plan["items"]}
     unknown = [wanted for wanted in args.ids if wanted not in known or known[wanted]["kind"] not in APPLY]
     if unknown:
-        return refuse(f"計画に無い番号: {', '.join(unknown)}")
+        return refuse(f"計画に無い番号です: {', '.join(unknown)}")
     tier = "confirm" if args.confirmed else "safe"
     wrong = [wanted for wanted in args.ids if known[wanted]["tier"] != tier]
     if wrong and args.confirmed:
-        return refuse(f"--confirmed は確認が要る項目（c）だけに使う: {', '.join(wrong)}")
+        return refuse(f"--confirmed は確認が必要な項目（c）だけに使ってください: {', '.join(wrong)}")
     if wrong:
-        return refuse(f"確認が要る項目は、本人が番号を挙げて承認してから --confirmed で渡す: {', '.join(wrong)}")
+        return refuse(f"確認が必要な項目は、本人が番号を挙げて承認してから --confirmed で渡してください: {', '.join(wrong)}")
 
     before = shutil.disk_usage(Path.home()).free
     ctx = {"cwds": process_cwds(), "stale_days": plan["stale_days"]}
@@ -685,7 +685,7 @@ def cmd_apply(args):
         failed += not done
         print(f"{'✓' if done else '×'} {wanted}  {message}")
     after = shutil.disk_usage(Path.home()).free
-    print(f"\n空き {human(before // 1024)} → {human(after // 1024)}（{human(max(after - before, 0) // 1024)} 増えた）")
+    print(f"\n空き {human(before // 1024)} → {human(after // 1024)}（{human(max(after - before, 0) // 1024)} 増えました）")
     return 1 if failed else 0
 
 

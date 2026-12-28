@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""cmux.json に、cmux がこのマシンで書き足した再開コマンドの承認（terminal.resumeCommands）を引き継ぐ。
+"""cmux.json に、cmux がこのマシンで書き込んだ再開コマンドの承認（terminal.resumeCommands）を引き継ぐ。
 
-cmux は承認を記録するとき、リンクを実ファイルに置き換える。承認はマシンごとのもので、リポジトリには置けない。
+cmux は承認を記録するとき、リンクを実ファイルに置き換える。承認はマシンごとの設定で、リポジトリには含められない。
 
     merge-config.py state <リポジトリの cmux.json> <手元の cmux.json>
         link   引き継ぐ承認が無い（リンクしてよい）
-        same   承認のほかは、リポジトリと同じ
-        merge  承認があり、ほかの設定がリポジトリと違う
+        same   承認以外は、リポジトリと同じ
+        merge  承認があり、ほかの設定がリポジトリと異なる
     merge-config.py write <リポジトリの cmux.json> <手元の cmux.json>
-        リポジトリの設定に手元の承認を足したもので、手元のファイルを置き換える
+        リポジトリの設定に手元の承認を追加した内容で、手元のファイルを置き換える
 """
 
 import json
@@ -19,7 +19,7 @@ import tempfile
 
 
 def load(path):
-    """コメントと末尾のカンマを許す JSON を読む。"""
+    """コメントと末尾のカンマを許容する JSON を読み込む。"""
     with open(path, encoding="utf-8") as f:
         text = f.read()
     string = r'"(?:\\.|[^"\\])*"'
@@ -36,7 +36,7 @@ def main():
         print("link" if not approvals else "same" if live == repo else "merge")
         return
     repo.setdefault("terminal", {})["resumeCommands"] = approvals
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".cmux.json.")  # 権限は 600
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".cmux.json.")  # パーミッションは 600
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(repo, f, ensure_ascii=False, indent=2)
         f.write("\n")

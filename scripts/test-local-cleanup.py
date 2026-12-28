@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""local-cleanup スキルのスクリプトを、一時ディレクトリの中のリポジトリと偽のコマンドで検査する。
+"""local-cleanup スキルのスクリプトを、一時ディレクトリの中のリポジトリとスタブのコマンドでテストする。
 
     python3 scripts/test-local-cleanup.py
 """
@@ -68,7 +68,7 @@ class Case(unittest.TestCase):
         }
         self.add_stub("docker")
         self.add_stub("gh")
-        # macOS 標準の pip3 は起動に数秒かかるので、無いものとして扱わせる
+        # macOS 標準の pip3 は起動に数秒かかるので、インストールされていないものとして扱わせる
         (self.stub / "pip3").write_text("#!/bin/sh\nexit 1\n")
         (self.stub / "pip3").chmod(0o755)
 
@@ -104,7 +104,7 @@ class Case(unittest.TestCase):
         return self.git(repo, "rev-parse", name)
 
     def age(self, repo):
-        """リポジトリを、長く触っていない状態にする"""
+        """リポジトリを、長く更新していない状態にする"""
         for path in [repo, *repo.rglob("*")]:
             if not path.is_symlink():
                 os.utime(path, (OLD_EPOCH, OLD_EPOCH))
@@ -136,7 +136,7 @@ class GitBranches(Case):
         self.assertEqual(len(found), 1)
         self.assertEqual([b["branch"] for b in found[0]["data"]["branches"]], ["also", "done"])
         self.assertEqual(found[0]["tier"], "safe")
-        # 調べただけでは何も消えない
+        # 調査だけでは何も削除されない
         self.assertEqual(sorted(self.branches(repo)), ["also", "done", "main", "wip"])
         result = self.run_cleanup("apply", found[0]["id"])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -160,7 +160,7 @@ class GitBranches(Case):
         self.git(repo, "checkout", "-q", "main")
         result = self.run_cleanup("apply", item["id"])
         self.assertEqual(result.returncode, 1)
-        # 動いたブランチだけを残し、ほかは消す
+        # 更新されたブランチだけを残し、ほかは削除する
         self.assertEqual(sorted(self.branches(repo)), ["done", "main"])
 
     def test_squash_merged_branch_needs_confirmation(self):
@@ -176,7 +176,7 @@ class GitBranches(Case):
         found = self.items("git-branch-squashed")
         self.assertEqual([i["data"]["branch"] for i in found], ["squashed"])
         self.assertEqual(found[0]["tier"], "confirm")
-        # 確認の要る項目は、--confirmed を付けないと消えない
+        # 確認が必要な項目は、--confirmed を付けないと削除されない
         result = self.run_cleanup("apply", found[0]["id"])
         self.assertEqual(result.returncode, 2)
         self.assertIn("squashed", self.branches(repo))
@@ -210,7 +210,7 @@ class GitWorktreesAndStashes(Case):
         found = self.items("git-worktree")
         self.assertEqual([i["data"]["branch"] for i in found], ["done"])
         self.assertEqual(found[0]["tier"], "confirm")
-        # 一緒に消える、Git が無視しているファイルを見せる
+        # 一緒に削除される、Git が無視しているファイルを表示する
         self.assertIn(".env", "\n".join(found[0]["detail"]))
         self.assertEqual(self.run_cleanup("apply", found[0]["id"]).returncode, 2)
         result = self.run_cleanup("apply", "--confirmed", found[0]["id"])
@@ -253,7 +253,7 @@ class GitWorktreesAndStashes(Case):
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]["tier"], "confirm")
         self.assertIn("old one", found[0]["title"] + "\n".join(found[0]["detail"]))
-        # 調べた後に stash が増えて、番号がずれる
+        # 調査後に stash が増えて、番号がずれる
         (repo / "a.txt").write_text("newest change\n")
         self.git(repo, "stash", "push", "-q", "-m", "newest one")
         result = self.run_cleanup("apply", "--confirmed", found[0]["id"])
@@ -284,7 +284,7 @@ class Artifacts(Case):
         outside = self.tmp / "outside"
         outside.mkdir()
         (outside / "precious").write_text("precious")
-        (repo / ".venv").symlink_to(outside)                             # 外を指すリンク
+        (repo / ".venv").symlink_to(outside)                             # リポジトリの外を指すリンク
         (repo / ".env").write_text("SECRET=1")                           # 無視されているが生成物ではない
         self.age(repo)
 
@@ -357,7 +357,7 @@ class Plan(Case):
         self.branch(repo, "done", merged=True)
         self.branch(repo, "also", merged=True)
         found = self.items("git-branches")
-        # 1 つでも知らない番号が混じっていたら、何も消さない
+        # 計画に無い番号が 1 つでも含まれていたら、何も削除しない
         self.assertEqual(self.run_cleanup("apply", found[0]["id"], "zz9").returncode, 2)
         self.assertEqual(sorted(self.branches(repo)), ["also", "done", "main"])
         plan_path = self.home / ".cache/local-cleanup/plan.json"
@@ -376,7 +376,7 @@ class Plan(Case):
         precious = self.tmp / "precious"
         precious.mkdir()
         (precious / "file").write_text("precious")
-        (repo / "ignored-dist").mkdir()     # Git は無視しているが、決められた名前ではない
+        (repo / "ignored-dist").mkdir()     # Git は無視しているが、削除の対象となる名前ではない
         (repo / "ignored-dist" / "file").write_text("precious")
         self.age(repo)
         plan_path = self.home / ".cache/local-cleanup/plan.json"

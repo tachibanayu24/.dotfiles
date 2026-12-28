@@ -45,7 +45,7 @@ if (( ${+functions[git-info]} )); then
   add-zsh-hook precmd git-info
 fi
 
-# SSH でつながれた側では、ホスト名のバッジを先頭に出し、入力の記号も同じ色にする（手元のマシンと見分ける）。
+# SSH の接続先では、ホスト名のバッジを先頭に表示し、入力の記号も同じ色にする（手元のマシンと見分けるため）。
 # 色は、cmux のサイドバーで別のマシンに使っている色（cmux/sidebars/fleet.js の REMOTE_COLOR）
 PS1='
 %(!.%B%F{red}%n%f%b in .)${SSH_CONNECTION:+"%K{#7dcfff}%F{#1a1b26}%B %m %b%f%k "}%B%F{cyan}$(prompt-pwd)%f%b${(e)git_info[prompt]}${VIRTUAL_ENV:+" via %B%F{yellow}${VIRTUAL_ENV:t}%f%b"}${duration_info}

@@ -1,9 +1,9 @@
 #!/bin/zsh
-# .zshrc の誤操作防止が、止めるべきものだけを止めるかを確かめる。
+# .zshrc の誤操作防止が、ブロックすべきコマンドだけをブロックするかをテストする。
 # 使い方: zsh -f scripts/test-guards.zsh .zshrc
 #
-# 前半は判定の関数を直接呼ぶ。後半は擬似端末で対話シェルを起動し、
-# preexec フックとして実際に止まるか（エイリアスの展開を含む）を確かめる。
+# 前半は判定の関数を直接呼び出す。後半は擬似端末で対話シェルを起動し、
+# preexec フックとして実際にブロックされるか（エイリアスの展開を含む）を確認する。
 
 src=${1:A}
 guards=$(awk '/^# >>> guards/,/^# <<< guards/' $src)
@@ -11,7 +11,7 @@ guards=$(awk '/^# >>> guards/,/^# <<< guards/' $src)
 eval "$guards"
 
 fail=0
-t() { # 期待(block|allow) コマンド [今いる場所]
+t() { # 期待(block|allow) コマンド [カレントディレクトリ]
   local expect=$1 cmd=$2 r
   local PWD=${3:-/tmp/work}
   if _is_dangerous_command "$cmd"; then r=block; else r=allow; fi
@@ -51,7 +51,7 @@ t block 'command rm -rf ~'
 t block 'ls && rm -rf ~'
 t block 'ls | xargs echo; rm -rf /'
 
-# rm: 止めないもの
+# rm: ブロックしないもの
 t allow 'rm -rf /tmp/foo'
 t allow 'rm -rf ~/Downloads/foo'
 t allow 'rm -rf ./build'
@@ -68,7 +68,7 @@ t allow 'rm -rf *'
 t allow '\rm -rf /'
 t allow 'echo rm -rf /'
 
-# rm: 今いる場所の全部
+# rm: カレントディレクトリの全体
 t block 'rm -rf .' /
 t block 'rm -rf *' /
 t block 'rm -rf *' $HOME
@@ -87,8 +87,8 @@ t allow 'echo "a ; b"'
 (( fail )) && exit 1
 print "guard: 判定 ok"
 
-# ---- 擬似端末で、フックとして止まるかを確かめる ----
-zmodload zsh/zpty || { print "zpty が使えないので、フックの検査を飛ばした"; exit 0 }
+# ---- 擬似端末で、フックとしてブロックされるかを確認する ----
+zmodload zsh/zpty || { print "zpty が使えないため、フックのテストをスキップしました"; exit 0 }
 
 tmp=$(mktemp -d)
 log=$tmp/reached.log
@@ -99,21 +99,21 @@ $guards
 autoload -Uz add-zsh-hook
 add-zsh-hook preexec _block_dangerous_command
 alias g='git'
-# 本物を動かさず、ここまで届いたことだけを記録する
+# 本物のコマンドを実行せず、ブロックされずに到達したことだけを記録する
 git() { print "git \$*" >> $log }
 rm() { print "rm \$*" >> $log }
 PS1='> '
 RC
 
 zpty hook env ZDOTDIR=$tmp LOGF=$log TERM=dumb zsh -i
-# 後始末は、擬似端末を作ったあとに仕掛ける。先に仕掛けると、擬似端末の側のプロセスにも引き継がれ、
-# 中のシェルが終わりきる前に zpty -d で止められたとき、そちらが $tmp を消してしまう（結果を読む前に消える）
+# 後始末の trap は、擬似端末を作成したあとに設定する。先に設定すると、擬似端末の側のプロセスにも引き継がれ、
+# 擬似端末の中のシェルが終了しきる前に zpty -d で停止されたとき、そのシェルが $tmp を削除してしまう（結果を読む前に消える）
 trap 'rm -rf $tmp' EXIT
 
-# 端末の出力を読み捨てる（溜めたままにすると中のシェルが止まる）
+# 端末の出力を読み捨てる（溜まったままにすると、擬似端末の中のシェルが停止する）
 drain() { local chunk; while zpty -r -t hook chunk 2>/dev/null; do :; done }
 
-# コマンドを 1 つ送り、中のシェルが次のコマンドを受け付けるところまで待つ
+# コマンドを 1 つ送り、擬似端末の中のシェルが次のコマンドを受け付けるまで待つ
 n=0
 send() {
   local i
@@ -126,19 +126,19 @@ send() {
     grep -qx "SYNC$n" $log && return 0
     sleep 0.1
   done
-  print "FAIL: 中のシェルが応答しない: $1"
+  print "FAIL: 擬似端末の中のシェルが応答しない: $1"
   exit 1
 }
 
 sleep 0.5; drain
-send 'git push origin main'          # 止まる
-send 'g push origin main'            # エイリアス経由でも止まる
-send 'true && g push origin main'    # つないだ後ろでも止まる
-send 'rm -rf ~'                      # 止まる
-send 'git push origin feature/x'     # 通る
-send 'g status'                      # 通る
-send '\git push origin main'         # \ を付ければ通る
-send 'rm -rf ./build'                # 通る
+send 'git push origin main'          # ブロックされる
+send 'g push origin main'            # エイリアス経由でもブロックされる
+send 'true && g push origin main'    # && に続くコマンドでもブロックされる
+send 'rm -rf ~'                      # ブロックされる
+send 'git push origin feature/x'     # 実行される
+send 'g status'                      # 実行される
+send '\git push origin main'         # \ を付ければ実行される
+send 'rm -rf ./build'                # 実行される
 zpty -w hook 'exit'
 sleep 0.3
 zpty -d hook 2>/dev/null
@@ -146,7 +146,7 @@ zpty -d hook 2>/dev/null
 expected=$'git push origin feature/x\ngit status\ngit push origin main\nrm -rf ./build'
 actual=$(grep -v '^SYNC' $log)
 if [[ $actual != $expected ]]; then
-  print "FAIL: フックを通ったコマンドが期待と違う"
+  print "FAIL: ブロックされずに実行されたコマンドが期待と異なる"
   print -r -- "[期待]"; print -r -- $expected
   print -r -- "[実際]"; print -r -- $actual
   exit 1

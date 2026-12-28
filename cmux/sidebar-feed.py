@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""マシンの状態（バッテリー、CPU、メモリ、通信量）を数秒おきに集めて、cmux のサイドバー（sidebars/fleet.js）へ渡す。
+"""マシンの状態（バッテリー、CPU、メモリ、通信量）を数秒おきに収集して、cmux のサイドバー（sidebars/fleet.js）へ渡す。
 
-カスタムサイドバーは、ファイルもコマンドも読めない。受け取れるのは cmux が渡すワークスペースの情報だけなので、
-グループのアンカー（見出しの裏にあって、行としては出ないワークスペース）の説明文に `@sys {JSON}` を書いて渡す。
+カスタムサイドバーは、ファイルもコマンドも読めない。参照できるのは cmux が渡すワークスペースの情報だけなので、
+グループのアンカー（見出しに対応する、行としては表示されないワークスペース）の説明文に `@sys {JSON}` を書き込んで渡す。
 人が書いた説明文は上書きしない。
 
-通信量は、OS が数えている送受信のバイト数の差分から出す。計測のための通信はしない。
+通信量は、OS が記録している送受信のバイト数の差分から計算する。計測のための通信はしない。
 
-別のマシンで開発するときの接続先（REMOTE_DEV_HOST）が決めてあれば、その状態と、そこにつないだワークスペースの
-ブランチも渡す。接続先には何も置かず、このファイルを SSH 越しに接続先の python3 へ流して（--probe）、結果を受け取る。
+別のマシンで開発するときの接続先（REMOTE_DEV_HOST）が設定されていれば、その状態と、接続先に接続したワークスペースの
+ブランチも渡す。接続先には何もインストールせず、このファイルを SSH 越しに接続先の python3 へ渡して実行し（--probe）、結果を受け取る。
 
-cmux は、自分の中で起動したプロセスからの接続しか受けない。そのため launchd からは動かせず、cmux の中で開いた
-シェル（.zshrc）が起こす。同時に動くのは 1 つだけで、2 つ目はすぐ終わる。起こした cmux が終わったら自分も終わり、
-起動し直した cmux のシェルが、新しいものを起こす。
+cmux は、cmux の中で起動したプロセスからの接続しか受け付けない。そのため launchd からは実行できず、cmux の中で開いた
+シェル（.zshrc）が起動する。同時に動作するのは 1 つだけで、2 つ目はすぐ終了する。起動元の cmux が終了したら自分も終了し、
+再起動した cmux のシェルが、新しいプロセスを起動する。
 """
 
 import fcntl
@@ -28,26 +28,26 @@ import time
 from datetime import datetime, timedelta, timezone
 
 MARK = "@sys "
-INTERVAL = 5  # 集めて書く間隔（秒）
+INTERVAL = 5  # 収集して書き込む間隔（秒）
 GITHUB_INTERVAL = 5 * 60
 GITHUB_MAX_AGE = 30 * 60
 DOCKER_INTERVAL = 30
 DOCKER_MAX_AGE = 2 * 60
 DOCKER_DISK_INTERVAL = 5 * 60  # ディスクの使用量は増減がゆっくりなので、間隔を空ける
-DOCKER_TOP = 30  # 内訳を渡すプロジェクトの数の上限。説明文を膨らませすぎないための歯止めで、ふつうは全部渡る
-REMOTE_INTERVAL = 15  # 別のマシンの状態を取り直す間隔
+DOCKER_TOP = 30  # 内訳を渡すプロジェクトの数の上限。説明文が長くなりすぎるのを防ぐための上限で、通常はすべて渡される
+REMOTE_INTERVAL = 15  # 別のマシンの状態を再取得する間隔
 REMOTE_MAX_AGE = 60
 REMOTE_TIMEOUT = 30
-PROBE_PATIENCE = 8  # 接続先で docker の応答を待つ長さ。2 回待っても REMOTE_TIMEOUT に収まるようにする
-# パスワードを聞かせず、つながらない相手は早く諦める。取り直すたびにつなぎ直さないよう、接続を使い回す
-# 使い回している接続が切れていたら（スリープ、回線の切り替え）、15 秒で気づいてつなぎ直す
+PROBE_PATIENCE = 8  # 接続先で docker の応答を待つ秒数。2 回待っても REMOTE_TIMEOUT に収まるようにする
+# パスワードの入力を求めず、接続できない相手は早めに諦める。取得のたびに接続し直さないよう、接続を再利用する
+# 再利用している接続が切れていたら（スリープ、回線の切り替え）、15 秒で検出して再接続する
 SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
                "-o", "ControlMaster=auto",
                "-o", "ControlPath=" + os.path.expanduser("~/.cache/cmux-sidebar-feed-%C.sock"), "-o", "ControlPersist=60")
 PROBE_PATH = ("/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/.local/bin"))
-RESOLVE_SECONDS = 60  # 書き先を探し直す間隔
-GIVE_UP = 6  # cmux に続けてこの回数届かなければ終わる
-TAKEOVER_SECONDS = 15  # 前の cmux が起こしたものが終わるのを待つ長さ
+RESOLVE_SECONDS = 60  # 書き込み先を探し直す間隔
+GIVE_UP = 6  # cmux への接続にこの回数続けて失敗したら終了する
+TAKEOVER_SECONDS = 15  # 前の cmux が起動したプロセスの終了を待つ秒数
 LOCK = os.path.expanduser("~/.cache/cmux-sidebar-feed.lock")
 CMUX = shutil.which("cmux") or "/Applications/cmux.app/Contents/Resources/bin/cmux"
 
@@ -61,14 +61,14 @@ def sh(*cmd, timeout=10):
 
 
 def battery():
-    """残量と、給電中かどうか。バッテリーの無いマシンでは None。"""
+    """残量と、給電中かどうかを返す。バッテリーの無いマシンでは None。"""
     out = sh("pmset", "-g", "batt")
     found = re.search(r"(\d+)%", out)
     return {"pct": int(found.group(1)), "ac": "AC Power" in out} if found else None
 
 
 def memory(total):
-    """使っている割合。アクティビティモニタの「使用済みメモリ」と同じ数え方（アプリ、固定、圧縮）。"""
+    """使用率を返す。アクティビティモニタの「使用済みメモリ」と同じ数え方（アプリ、固定、圧縮）。"""
     stat = sh("vm_stat")
     page = re.search(r"page size of (\d+)", stat)
     pages = {name.strip(): int(count) for name, count in re.findall(r"^(.+?):\s+(\d+)\.", stat, re.M)}
@@ -82,13 +82,13 @@ def memory(total):
 
 
 def cpu(cores):
-    """全プロセスの使用率の合計を、コア数で割った概算。"""
+    """全プロセスの使用率の合計をコア数で割った概算値を返す。"""
     shares = sh("ps", "-A", "-o", "%cpu=").split()
     return {"pct": min(100, round(sum(float(x) for x in shares) / cores))} if shares and cores else None
 
 
 def counters():
-    """既定の経路のインターフェースと、その受信、送信の累計バイト数。"""
+    """既定の経路のインターフェースと、その受信、送信の累計バイト数を返す。"""
     route = re.search(r"interface: (\S+)", sh("route", "-n", "get", "default"))
     if not route:
         return None
@@ -100,7 +100,7 @@ def counters():
 
 
 def rate(before, after, seconds):
-    """2 回の累計の差から、いま流れている通信量（ビット毎秒）。インターフェースが変わっていれば None。"""
+    """2 回の累計の差から、現在の通信量（ビット毎秒）を計算する。インターフェースが変わっていれば None。"""
     if not before or not after or before[0] != after[0] or seconds <= 0:
         return None
     # 再起動などで累計が戻ったときは 0 にする
@@ -108,7 +108,7 @@ def rate(before, after, seconds):
 
 
 def disk():
-    """起動ディスクの、使っている割合。同じコンテナのほかのボリュームが使っている分も入れる。"""
+    """起動ディスクの使用率を返す。同じコンテナのほかのボリュームが使っている分も含める。"""
     lines = sh("df", "-k", "/System/Volumes/Data").splitlines()
     fields = lines[-1].split() if len(lines) > 1 else []
     try:
@@ -119,8 +119,8 @@ def disk():
 
 
 def git_state(directory):
-    """ブランチ名（切り離されていればコミットの短い ID）と、コミットしていない変更があるか。作業ツリーでなければ None。"""
-    # 見るだけなので、索引の錠を取らない（そこで作業しているエージェントの git とぶつからないように）
+    """ブランチ名（detached HEAD ならコミットの短い ID）と、未コミットの変更があるかを返す。作業ツリーでなければ None。"""
+    # 参照するだけなので、index のロックを取らない（同じ場所で作業しているエージェントの git と競合しないように）
     git = ("git", "--no-optional-locks", "-C", directory)
     branch = (sh(*git, "symbolic-ref", "--short", "-q", "HEAD", timeout=5).strip()
               or sh(*git, "rev-parse", "--short", "HEAD", timeout=5).strip())
@@ -130,7 +130,7 @@ def git_state(directory):
 
 
 def tty_workspaces():
-    """端末の tty から、それが属するワークスペースの ID（小文字）を引く表。cmux に聞けなければ None。"""
+    """端末の tty から、所属するワークスペースの ID（小文字）を引く表を返す。cmux から取得できなければ None。"""
     try:
         windows = json.loads(sh(CMUX, "tree", "--all", "--json"))["windows"]
     except (ValueError, KeyError, TypeError):
@@ -149,11 +149,11 @@ def tty_workspaces():
 
 
 def workspace_load(owners, table=None):
-    """ワークスペースごとの、CPU の使用率（1 コアが 100）と、メモリの使用量（MB）。
+    """ワークスペースごとの、CPU の使用率（1 コアが 100）と、メモリの使用量（MB）を返す。
 
-    端末のプロセスと、その子孫を足す。エージェントが起こしたコマンドは端末から切り離されているので、
-    tty ではなく親子の関係でたどる。メモリは RSS の合計で、共有している分は重ねて数える。
-    親から切り離されて常駐したもの（親が launchd）と、コンテナの中のプロセスは入らない。
+    端末のプロセスとその子孫を合計する。エージェントが起動したコマンドは端末から切り離されているので、
+    tty ではなく親子関係でたどる。メモリは RSS の合計で、共有メモリは重複して数える。
+    親プロセスから切り離されて常駐しているプロセス（親が launchd）と、コンテナの中のプロセスは含まない。
     """
     if table is None:
         table = sh("ps", "-Ao", "pid=,ppid=,tty=,%cpu=,rss=")
@@ -195,13 +195,13 @@ def workspace_load(owners, table=None):
 
 # 自分で内部用のポートを開くエージェントの、実行ファイルの名前
 PORT_OWNING_AGENTS = ("claude",)
-AGENT_PORTS_SECONDS = 30  # エージェントのポートを調べ直す間隔
+AGENT_PORTS_SECONDS = 30  # エージェントのポートを再取得する間隔
 
 
 def agent_ports(listing=None, command_of=None):
-    """エージェント自身が待ち受けているポート。開発用のサーバーと区別して、サイドバーに出さないために渡す。
+    """エージェント自身がリッスンしているポートを返す。開発用のサーバーと区別して、サイドバーに表示しないために渡す。
 
-    調べられなければ None。
+    取得できなければ None。
     """
     if listing is None:
         listing = sh("lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn")
@@ -248,12 +248,12 @@ def github_counts():
     def urls(kind, *filters):
         rows = json.loads(sh("gh", "search", kind, *filters, "--state=open", "--archived=false", "--limit", "200", "--json", "url"))
         if not isinstance(rows, list):
-            raise ValueError("検索結果が配列ではない")
+            raise ValueError("検索結果が配列ではありません")
         result = set()
         for row in rows:
             url = row["url"]
             if not isinstance(url, str) or not url:
-                raise ValueError("検索結果に URL が無い")
+                raise ValueError("検索結果に URL がありません")
             result.add(url)
         return result
 
@@ -261,7 +261,7 @@ def github_counts():
         login = sh("gh", "api", "user", "-q", ".login").strip()
         if not login:
             return None
-        # 動きの無い古い Issue は数えない。直近 1 年に更新されたものだけにする
+        # 更新の無い古い Issue は数えない。直近 1 年に更新されたものだけを対象にする
         recent = (">=" + (datetime.now(timezone.utc).date() - timedelta(days=365)).isoformat(),)
         reviews = urls("prs", "--review-requested=@me")
         authored = urls("prs", "--author=@me")
@@ -278,7 +278,7 @@ SIZE_UNITS = {"B": 1, "kB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12, "KiB": 2**10,
 
 
 def megabytes(text):
-    """docker が書く大きさ（227.3MiB など）を MB にする。読めなければ None。"""
+    """docker が出力するサイズ（227.3MiB など）を MB に変換する。解析できなければ None。"""
     found = re.fullmatch(r"([\d.]+)\s*([A-Za-z]+)", text.strip())
     if not found or found.group(2) not in SIZE_UNITS:
         return None
@@ -292,9 +292,9 @@ _DOCKER_DISK = {"at": 0.0, "value": None}
 
 
 def docker_disk(now=None):
-    """イメージ、コンテナ、ボリューム、ビルドキャッシュが使っているディスクの合計と、そのうち消せる量（MB）。
+    """イメージ、コンテナ、ボリューム、ビルドキャッシュが使っているディスクの合計と、そのうち削除できる量（MB）を返す。
 
-    取れなければ None。前に取ってから DOCKER_DISK_INTERVAL が経つまでは、覚えておいた値を返す。
+    取得できなければ None。前回の取得から DOCKER_DISK_INTERVAL が経過するまでは、保持している値を返す。
     """
     now = time.time() if now is None else now
     if _DOCKER_DISK["value"] is not None and 0 <= now - _DOCKER_DISK["at"] < DOCKER_DISK_INTERVAL:
@@ -306,7 +306,7 @@ def docker_disk(now=None):
     used, spare = 0.0, 0.0
     for line in listing.stdout.splitlines():
         size, _, reclaimable = line.partition("\t")
-        # 消せる量は「18.42GB (72%)」のように、割合が付くことがある
+        # 削除できる量は「18.42GB (72%)」のように、割合が付くことがある
         size, reclaimable = megabytes(size), megabytes((reclaimable.split() or [""])[0])
         if size is None or reclaimable is None:
             return None
@@ -317,10 +317,10 @@ def docker_disk(now=None):
 
 
 def docker_usage(disk=True, patience=None):
-    """動いているコンテナの数、CPU、メモリ、ディスクと、compose のプロジェクトごとの内訳。Docker に聞けなければ None。
+    """実行中のコンテナの数、CPU、メモリ、ディスクと、compose のプロジェクトごとの内訳を返す。Docker から取得できなければ None。
 
     メモリの上限は、コンテナに制限が無ければ VM に割り当てた量になる。内訳はメモリの多い順。
-    ディスクは調べるのに時間がかかるので、disk=False で省ける。patience は、応答を待つ長さの上限（秒）。
+    ディスクは取得に時間がかかるので、disk=False で省略できる。patience は、応答を待つ時間の上限（秒）。
     """
     if not shutil.which("docker"):
         return None
@@ -366,8 +366,8 @@ def docker_usage(disk=True, patience=None):
 
 
 def probe(directories):
-    """このマシンの状態と、渡された場所のブランチ。別のマシンから SSH 越しに、このファイルごと流して使う（remote_status）。"""
-    # SSH の非対話のシェルは PATH が最小限なので、Homebrew と自分のコマンドの場所を足す
+    """このマシンの状態と、渡された場所のブランチを返す。別のマシンから SSH 越しに、このファイルごと渡して実行する（remote_status）。"""
+    # SSH の非対話シェルは PATH が最小限なので、Homebrew と自作のコマンドの場所を追加する
     os.environ["PATH"] = os.pathsep.join((os.environ.get("PATH", ""), *PROBE_PATH))
     cores = int(sh("sysctl", "-n", "hw.ncpu") or 0)
     total = int(sh("sysctl", "-n", "hw.memsize") or 0)
@@ -381,7 +381,7 @@ def probe(directories):
     try:
         containers = docker_usage(disk=False, patience=PROBE_PATIENCE)
     except (OSError, UnicodeError, subprocess.TimeoutExpired):
-        containers = None  # Docker が固まっていても、ほかの値は返す
+        containers = None  # Docker が応答しなくても、ほかの値は返す
     if containers is not None:
         found["docker"] = {key: containers[key] for key in ("n", "cpu", "mem", "cap") if key in containers}
     states = {directory: git_state(directory) for directory in directories}
@@ -390,7 +390,7 @@ def probe(directories):
 
 
 def remote_spaces(host):
-    """host につないでいるワークスペースの ID（小文字）と、向こうでの場所。"""
+    """host に接続しているワークスペースの ID（小文字）と、接続先での場所を返す。"""
     try:
         spaces = json.loads(sh(CMUX, "workspace", "list", "--json"))["workspaces"]
         return {space["id"].lower(): space["current_directory"] for space in spaces
@@ -400,10 +400,10 @@ def remote_spaces(host):
 
 
 def remote_status(host):
-    """別のマシン（SSH の接続先）の状態と、そこにつないでいるワークスペースのブランチ。
+    """別のマシン（SSH の接続先）の状態と、そのマシンに接続しているワークスペースのブランチを返す。
 
-    向こうには何も置かず、このファイルを標準入力から python3 に流して、probe の結果を受け取る。
-    つながらなければ、止まっていると分かる値を返す。
+    接続先には何もインストールせず、このファイルを標準入力から python3 に渡して実行し、probe の結果を受け取る。
+    接続できなければ、停止中だと分かる値を返す。
     """
     spaces = remote_spaces(host)
     command = " ".join(["/usr/bin/python3", "-", "--probe", *(shlex.quote(place) for place in sorted(set(spaces.values())))])
@@ -422,11 +422,11 @@ def remote_status(host):
 
 
 class Feed:
-    """時間のかかる集計を、別のスレッドで決まった間隔で取り直す。古くなった値と、取れなかった値は渡さない。"""
+    """時間のかかる集計を、別のスレッドで一定の間隔で再実行する。古くなった値と、取得できなかった値は渡さない。"""
 
     def __init__(self, collect, interval, max_age, keep_last=True):
         self.collect, self.interval, self.max_age = collect, interval, max_age
-        self.keep_last = keep_last  # 取れなかったときに、前の値を期限まで使い続けるか
+        self.keep_last = keep_last  # 取得できなかったときに、前回の値を期限まで使い続けるか
         self.lock = threading.Lock()
         self.value = None
         self.updated_at = 0
@@ -435,7 +435,7 @@ class Feed:
         while True:
             try:
                 value = self.collect()
-            except Exception:  # 想定していない形の応答でスレッドが死ぬと、その値が二度と更新されない
+            except Exception:  # 想定外の形式の応答でスレッドが終了すると、その値が二度と更新されなくなる
                 value = None
             with self.lock:
                 if value is not None:
@@ -453,7 +453,7 @@ class Feed:
 
 
 def carrier():
-    """cmux に届いたかどうかと、書き先のアンカー。説明文が空か、前に自分が書いたものだけを選ぶ。無ければ None。"""
+    """cmux に接続できたかどうかと、書き込み先のアンカーを返す。説明文が空か、以前自分が書いたものだけを選ぶ。無ければ None。"""
     try:
         groups = json.loads(sh(CMUX, "workspace-group", "list", "--json"))["groups"]
         spaces = json.loads(sh(CMUX, "workspace", "list", "--json"))["workspaces"]
@@ -468,7 +468,7 @@ def carrier():
 
 
 def cmux_pid():
-    """自分を起こした cmux 本体のプロセス。親をたどって探す。見つからなければ None。"""
+    """自分を起動した cmux 本体の PID を、親プロセスをたどって返す。見つからなければ None。"""
     pid = os.getpid()
     for _ in range(32):
         parent, _, command = sh("ps", "-o", "ppid=,comm=", "-p", str(pid)).strip().partition(" ")
@@ -491,10 +491,10 @@ def alive(pid):
 
 
 def take_lock(host):
-    """1 つだけ動くための錠。取れたらそのファイルを返す。同じ cmux のものがもう動いていれば None。
+    """同時に 1 つだけ動作させるためのロックを取る。取れたらそのファイルを返す。同じ cmux のプロセスが既に動作していれば None。
 
-    錠には、持ち主を起こした cmux のプロセス番号を書いておく。別の cmux（起動し直す前のもの）が起こした
-    持ち主は、その cmux が終わったのに気づいて終わるので、それを待って引き継ぐ。
+    ロックファイルには、所有者を起動した cmux のプロセス番号を書いておく。別の cmux（再起動する前のもの）が起動した
+    所有者は、その cmux の終了を検出して終了するので、それを待って引き継ぐ。
     """
     os.makedirs(os.path.dirname(LOCK), exist_ok=True)
     lock = open(LOCK, "a+")
@@ -518,17 +518,17 @@ def take_lock(host):
 def main():
     host = cmux_pid()
     if not host:
-        return  # cmux の外で起こされた。接続を受けてもらえない
+        return  # cmux の外で起動された場合は、cmux が接続を受け付けない
     lock = take_lock(host)
     if not lock:
         return
 
     github = Feed(github_counts, GITHUB_INTERVAL, GITHUB_MAX_AGE)
     threading.Thread(target=github.run, daemon=True).start()
-    # Docker を止めたら、すぐに表示から消す
+    # Docker が停止したら、すぐに表示を消す
     docker = Feed(docker_usage, DOCKER_INTERVAL, DOCKER_MAX_AGE, keep_last=False)
     threading.Thread(target=docker.run, daemon=True).start()
-    # 別のマシンで開発するときの接続先（.zshrc の rshell と同じ）。決めていないマシンでは何もしない
+    # 別のマシンで開発するときの接続先（.zshrc の rshell と同じ）。設定していないマシンでは何もしない
     far = os.environ.get("REMOTE_DEV_HOST")
     remote = Feed(lambda: remote_status(far), REMOTE_INTERVAL, REMOTE_MAX_AGE, keep_last=False) if far else None
     if remote:
@@ -577,7 +577,7 @@ def main():
             payload["load"] = workspace_load(owners)
         note = MARK + json.dumps(payload, separators=(",", ":"))
         if not sh(CMUX, "workspace-action", "--workspace", target, "--action", "set-description", "--description", note):
-            target = None  # 書き先が消えた。次の周期で探し直す
+            target = None  # 書き込み先が無くなった。次の周期で探し直す
 
 
 if __name__ == "__main__":
