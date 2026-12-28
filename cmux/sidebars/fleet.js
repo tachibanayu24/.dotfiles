@@ -6,7 +6,8 @@
 //     直近 30 分の稼働率と最高値
 //   - その下に、マシンの状態（バッテリー、CPU、メモリ、通信量）と GitHub の件数。数値は cmux/sidebar-feed.py が渡す
 //   - 別のマシンで開発するときの接続先（REMOTE_DEV_HOST）があれば、その下に区切って、接続先の状態を表示する
-//     （実行中のエージェントとコンテナの数、CPU、メモリ、ディスク、通信量）。接続できなければ OFFLINE
+//     （コンテナの数、CPU、メモリ、ディスク、通信量）。接続できなければ OFFLINE。接続先があるときは、稼働計をマシンごとに
+//     1 つずつ並べる（左がこのマシン、右が接続先）
 //   - 一覧の下に、Docker の使用状況（全体と、compose のプロジェクトごとの内訳）。接続先にコンテナがあれば、その下に、接続先の分を
 //     マシンの名前を付けて表示する
 //   - 行の塗りはワークスペースの色。選択中の行は明るくする
@@ -323,6 +324,25 @@ const fleet = computed(() => {
   return { t, run, cap, max, peak, util: sumCap ? sumRun / sumCap : 0, streak };
 });
 
+// 稼働計をマシンごとに分けるときの、それぞれの数。手元の分は、接続先に接続したワークスペースを除いて数える。
+// 接続先の分は、接続先から収集した数を使う（接続したワークスペースが無いセッションも含まれる）。収集できていなければ、
+// 接続したワークスペースのエージェントを数える
+const dialOf = (run, cap) => ({ run, cap, max: Math.max(cap, 4), peak: run });
+const tally = (agents) => {
+  const live = agents.filter((a) => a.status !== "ended");
+  return dialOf(live.filter((a) => a.status === "working").length, live.length);
+};
+const hereLoad = computed(() => {
+  tick();
+  return tally([...list(data.workspaces()).filter((w) => !remoteOf(w)).flatMap(agentsOf), ...(boardAgents()?.get(null) ?? [])]);
+});
+const farLoad = computed(() => {
+  tick();
+  const counted = sysData()?.remote?.up ? sysData().remote.agents : null;
+  if (num(counted?.run) !== null && num(counted?.all) !== null) return dialOf(counted.run, counted.all);
+  return tally(list(data.workspaces()).filter(remoteOf).flatMap(agentsOf));
+});
+
 const DIAL = 76;
 const SWEEP = 240; // 針が振れる角度。左下の -120 度から右下の +120 度まで
 const SEGMENTS = 25;
@@ -335,12 +355,12 @@ const valueAt = (k, max) => (k / (SEGMENTS - 1)) * max;
 const isWhole = (k, max) => Math.abs(valueAt(k, max) - Math.round(valueAt(k, max))) * (SEGMENTS - 1) < max / 2;
 const segmentOf = (value, max) => Math.min(SEGMENTS - 1, Math.round((value / max) * (SEGMENTS - 1)));
 
-function segment(k) {
-  const major = () => isWhole(k, fleet().max);
+function segment(k, read, lit) {
+  const major = () => isWhole(k, read().max);
   const color = () => {
-    const f = fleet();
+    const f = read();
     if (f.peak > f.run && segmentOf(f.peak, f.max) === k) return TEXT;
-    return f.run > 0 && k <= segmentOf(f.run, f.max) ? RUN_COLOR : major() ? FAINT : GHOST;
+    return f.run > 0 && k <= segmentOf(f.run, f.max) ? lit : major() ? FAINT : GHOST;
   };
   // 棒の上端だけに色を付け、残りは透明にして、中心を軸に回転させる
   return VStack({ spacing: 0 }, [
@@ -349,20 +369,23 @@ function segment(k) {
   ]).rotation(-SWEEP / 2 + (SWEEP * k) / (SEGMENTS - 1));
 }
 
-function tachometer() {
+// 稼働計。read は { run, cap, max, peak } を返す。lit は、実行中の数までの目盛りと数字の色。
+// icon を渡すと、どのマシンの計器かが分かるように、中心の上に表示する
+function tachometer(read = fleet, lit = RUN_COLOR, icon = null) {
   const needle = 27;
   return ZStack({}, [
     Circle({ size: DIAL }).fill("#16161e"),
-    ...Array.from({ length: SEGMENTS }, (_, k) => segment(k)),
+    ...Array.from({ length: SEGMENTS }, (_, k) => segment(k, read, lit)),
+    ...(icon ? [Image(icon).font(9).color(lit).opacity(0.8).paddingBottom(34)] : []),
     VStack({ spacing: 0 }, [
-      Capsule({ width: 1.5, height: needle }).fill(() => (fleet().run > 0 ? TEXT : STOP_COLOR)),
+      Capsule({ width: 1.5, height: needle }).fill(() => (read().run > 0 ? TEXT : STOP_COLOR)),
       Rectangle({ width: 1.5, height: needle }).fill("clear"),
-    ]).rotation(() => angleOf(fleet().run, fleet().max)),
-    Circle({ size: 5 }).fill(() => (fleet().run > 0 ? TEXT : STOP_COLOR)),
+    ]).rotation(() => angleOf(read().run, read().max)),
+    Circle({ size: 5 }).fill(() => (read().run > 0 ? TEXT : STOP_COLOR)),
     // 針が振れない下側に、同じ値を数字で表示する
     HStack({ spacing: 1 }, [
-      Text(() => String(fleet().run)).font(13).monospaced().weight("bold").color(() => (fleet().run > 0 ? RUN_COLOR : STOP_COLOR)).fixedSize(),
-      Text(() => "/" + fleet().cap).font(8).monospaced().color(FAINT).fixedSize(),
+      Text(() => String(read().run)).font(13).monospaced().weight("bold").color(() => (read().run > 0 ? lit : STOP_COLOR)).fixedSize(),
+      Text(() => "/" + read().cap).font(8).monospaced().color(FAINT).fixedSize(),
     ]).paddingTop(46),
   ]).frame({ width: DIAL, height: DIAL });
 }
@@ -380,6 +403,10 @@ const readout = (label, value, color) =>
     Spacer({ minLength: 2 }),
     Text(value).font(10).monospaced().weight("bold").color(color).lineLimit(1).fixedSize(),
   ]);
+
+// 実行中のエージェントがいる状態、または 1 つもいない状態が続いている時間
+const streakReadout = () => readout(() => (fleet().run > 0 ? "RUN" : "STOP"),
+  () => (fleet().streak ? spanText(fleet().t - fleet().streak.since) : ""), () => (fleet().run > 0 ? RUN_COLOR : STOP_COLOR));
 
 // --- マシンの状態 -------------------------------------------------------------------
 // バッテリー、CPU、メモリ、通信量。サイドバー自身は取得できないので、外部の常駐プロセス（cmux/sidebar-feed.py）が
@@ -558,19 +585,14 @@ function sysPanel() {
 }
 
 // 別のマシンの状態。手元のマシンのメーターの下に、名前の見出しで区切って表示する。数値は cmux/sidebar-feed.py が SSH 越しに収集する
-const runText = (agents) => (num(agents?.run) === null || num(agents?.all) === null ? "--" : agents.run + "/" + agents.all);
 function remotePanel(remote) {
   const up = () => remote()?.up === true;
   const far = (key) => (d) => (d.remote?.up ? d.remote[key] ?? null : null);
   const net = () => (up() ? remote().net ?? null : null);
   return VStack({ spacing: 4, alignment: "leading" }, [
     machineHeading("server.rack", () => String(remote()?.name ?? ""), () => (up() ? REMOTE_COLOR : LOAD_HIGH), [
-      // 実行中のエージェントの数 / 全体の数と、コンテナの数。接続できないときは、OFFLINE だけを表示する
+      // コンテナの数。実行中のエージェントの数は、上の稼働計に表示している。接続できないときは、OFFLINE だけを表示する
       ForEach({ items: () => (up() ? [] : ["down"]), key: (k) => k }, () => sysValue("OFFLINE", LOAD_HIGH)),
-      ForEach({ items: () => (up() && remote().agents ? ["run"] : []), key: (k) => k }, () => HStack({ spacing: 4 }, [
-        sysLabel("RUN"),
-        sysValue(() => runText(remote()?.agents), () => (remote()?.agents?.run ? RUN_COLOR : SUBTEXT)),
-      ])),
       ForEach({ items: () => (up() && remote().docker ? ["docker"] : []), key: (k) => k }, () => HStack({ spacing: 4 }, [
         Image("shippingbox").font(8).color(FAINT),
         sysValue(() => String(remote()?.docker?.n ?? 0), () => (remote()?.docker?.n ? DOCKER_BLUE : FAINT)),
@@ -595,15 +617,32 @@ function remotePanel(remote) {
 
 function header() {
   return VStack({ spacing: 5, alignment: "leading" }, [
-    HStack({ spacing: 8 }, [
+    // 接続先が無ければ、稼働計は 1 つで、右に時計と全体の値を表示する
+    ForEach({ items: () => (sysData()?.remote ? [] : ["one"]), key: (k) => k }, () => HStack({ spacing: 8 }, [
       tachometer(),
       VStack({ spacing: 5, alignment: "leading" }, [
         Text(() => data.clock()?.time ?? "").font(11).monospaced().weight("bold").color(TEXT).lineLimit(1).fixedSize(),
-        readout(() => (fleet().run > 0 ? "RUN" : "STOP"), () => (fleet().streak ? spanText(fleet().t - fleet().streak.since) : ""), () => (fleet().run > 0 ? RUN_COLOR : STOP_COLOR)),
+        streakReadout(),
         readout("UTIL", () => Math.round(fleet().util * 100) + "%", SUBTEXT),
         readout("PEAK", () => String(fleet().peak), SUBTEXT),
       ]).frame({ maxWidth: "infinity" }),
-    ]),
+    ])),
+    // 接続先があれば、稼働計をマシンごとに並べる（左がこのマシン、右が接続先。色は、下のメーターの見出しと同じ）。
+    // 幅を稼働計に使うので、時計は表示せず、全体の値は稼働計の下に 1 行で表示する
+    ForEach({ items: () => (sysData()?.remote ? ["two"] : []), key: (k) => k }, () => VStack({ spacing: 5 }, [
+      HStack({ spacing: 0 }, [
+        Spacer({ minLength: 0 }),
+        tachometer(hereLoad, RUN_COLOR, "laptopcomputer"),
+        Spacer({ minLength: 0 }),
+        tachometer(farLoad, REMOTE_COLOR, "server.rack"),
+        Spacer({ minLength: 0 }),
+      ]).frame({ maxWidth: "infinity" }),
+      HStack({ spacing: 12 }, [
+        streakReadout(),
+        readout("UTIL", () => Math.round(fleet().util * 100) + "%", SUBTEXT),
+        readout("PEAK", () => String(fleet().peak), SUBTEXT),
+      ]).frame({ maxWidth: "infinity" }),
+    ])),
     sysPanel(),
     ForEach({ items: () => (sysData()?.remote ? [sysData().remote] : []), key: () => "remote" }, remotePanel),
     // GitHub の件数は特定のマシンに属さないので、マシンの区画の下に配置する

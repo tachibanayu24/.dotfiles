@@ -133,7 +133,7 @@ const { tabCount } = vm.runInContext("({tabCount})", ctx);
 assert.equal(tabCount({ tabs: [{}, {}, {}] }), 3);
 assert.equal(tabCount({}), 0);
 // 別のマシンに接続したワークスペース。接続先の名前を表示し、ブランチは cmux が渡さないので、接続先から取得した値を使う
-const { remoteOf, branchOf, dirtyOf, offTrunk, runText } = vm.runInContext("({remoteOf, branchOf, dirtyOf, offTrunk, runText})", ctx);
+const { remoteOf, branchOf, dirtyOf, offTrunk } = vm.runInContext("({remoteOf, branchOf, dirtyOf, offTrunk})", ctx);
 anchor.description = "@sys " + JSON.stringify({ at: 1999, remote: { name: "box", up: true, git: { [id.toLowerCase()]: ["feat/x", true] } } });
 const far = { id, remote: { target: "box", state: "connected", connected: true } };
 assert.equal(remoteOf(far).target, "box");
@@ -164,8 +164,6 @@ assert.equal(branchOf({ ...far, branch: "main", dirty: false }), "main");
 assert.equal(dirtyOf({ ...far, branch: "main", dirty: false }), false);
 assert.equal(branchOf({ id: "unknown", remote: far.remote }), "");
 // 接続先で実行中のエージェントの数
-assert.equal(runText({ run: 1, all: 3 }), "1/3");
-assert.equal(runText(undefined), "--");
 
 // COMMAND CENTER の位置。cmux が番号を割り当てない位置（9 行目以降で、最後ではない行）に配置する
 const { homePlace } = vm.runInContext("({homePlace})", ctx);
@@ -294,7 +292,7 @@ listed = [
     pr: { number: 7, status: "open", url: "https://example.com/7" }, agents: [{ kind: "codex", status: "needs_input", surfaceId: "pane" }] },
   { id: "anchor", title: "work", group: "g", description: "" },
   { id: "m1", title: "member one", group: "g", pinned: true },
-  { id: "m2", title: "member two", group: "g", remote: { target: "box", connected: false, state: "lost" } },
+  { id: "m2", title: "member two", group: "g", remote: { target: "box", connected: false, state: "lost" }, agents: [{ kind: "claude", status: "idle" }] },
   { id: "b", title: "beta" },
 ];
 selected = "a";
@@ -305,11 +303,23 @@ const machine = (remote, docker) => {
 machine({ name: "box", up: true, disk: { pct: 10 }, agents: { run: 1, all: 3 }, docker: { n: 2 }, net: { down: 1, up: 2 } },
   { n: 3, cpu: 12, mem: 2148, cap: 8192, disk: [35687, 23864], top: [["app", 2, 2048], ["lonely", 1, 100]], more: 4 });
 let drawn = draw();
+// 接続先に接続したワークスペースのエージェントの数（終了したものを除く）
+const farAgents = listed.filter((one) => one.remote?.target).flatMap((one) => one.agents ?? []).filter((a) => a.status !== "ended").length;
+assert.ok(farAgents > 0, "接続先のワークスペースにエージェントがいない（テストの前提）");
 for (const text of ["COMMAND CENTER", "alpha", "WAIT", "feat/y", "#7", ":3000+", "240%", "8.8G", "WORK", "member one", "member two", "lost", "beta",
-  "here", "50%+", "1/3", "DOCKER", "3 containers", "app", "×2", "+4 more", "Close", "Rename Group"]) {
+  "here", "50%+", "DOCKER", "3 containers", "app", "×2", "+4 more", "Close", "Rename Group"]) {
   assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
 }
 assert.ok(!texts(drawn).includes("OFFLINE"));
+// 接続先があるときは、稼働計をマシンごとに 1 つずつ並べる。接続先の分は、接続先から収集した数（実行中 1、全体 3）を表示する。
+// 手元の分には、接続先に接続したワークスペースのエージェントを含めない
+const dials = (nodes) => texts(nodes).filter((text) => /^\/\d+$/.test(text));
+assert.deepEqual(dials(drawn), ["/" + (fleet().cap - farAgents), "/3"], "稼働計がマシンごとに分かれていない");
+assert.ok(!texts(drawn).includes("12:00"), "稼働計を 2 つ並べるときは、時計を表示しない");
+assert.ok(!texts(drawn).includes("1/3"), "接続先の実行中の数を、稼働計と見出しの両方に表示している");
+machine(undefined, { n: 3, cpu: 12, mem: 2148, cap: 8192, top: [["app", 2, 2048], ["lonely", 1, 100]], more: 4 });
+assert.deepEqual(dials(draw()), ["/" + fleet().cap], "接続先が無いのに、稼働計を 2 つ表示している");
+assert.ok(texts(draw()).includes("12:00"));
 // 接続先のコンテナは、手元のものとは別の区画に、マシンの名前を付けて表示する。接続先にコンテナが無ければ、区画を表示しない
 machine({ name: "box", up: true, disk: { pct: 10 }, docker: { n: 1, cpu: 3, mem: 512, cap: 16384, top: [["voice", 1, 512]], more: 0 } },
   { n: 3, cpu: 12, mem: 2148, cap: 8192, top: [["app", 2, 2048]], more: 0 });
