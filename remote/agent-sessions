@@ -50,7 +50,7 @@ def live(ended=None):
             with open(path) as source:
                 one = json.load(source)
             # 端末で開いた対話セッションだけを対象にする。Remote Control が起動したセッション（entrypoint が sdk-cli）は、
-            # 常駐のサーバーが自分で再起動するので対象にしない
+            # 常駐のサーバーがそのセッションを起動し直すので、対象にしない
             if one.get("kind") != "interactive" or one.get("entrypoint", "cli") != "cli":
                 continue
             if not alive(one.get("pid")) or one["sessionId"] == ended:
