@@ -155,6 +155,16 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "^request_user_input$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -e ~/.claude/hooks/cc-notifier-hook.mjs ] || node ~/.claude/hooks/cc-notifier-hook.mjs codex",
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "hooks": [
           {
             "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'codex' 'PreToolUse' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
