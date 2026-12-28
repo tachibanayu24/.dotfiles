@@ -437,9 +437,9 @@ rdev() {
   command cmux ssh "$REMOTE_DEV_HOST" --name "${dir:t}" --command "cd $there && exec zsh -li"
 }
 
-# rcc [claude の引数]: 接続先の、今いるのと同じ場所をワークスペースで開き、そこで Claude Code を起こす。
-# rcc --continue は直近のセッションの続き、rcc --resume は選んで再開、引数なしは新しいセッション
-rcc() {
+# rclaude [claude の引数]: 接続先の、今いるのと同じ場所をワークスペースで開き、そこで Claude Code を起こす。
+# rclaude --continue は直近のセッションの続き、rclaude --resume は選んで再開、引数なしは新しいセッション
+rclaude() {
   _remote_dev_host || return 1
   local dir=${PWD:A} there opened
   there=$(_remote_place $dir) || return 1
@@ -452,7 +452,7 @@ rcc() {
 # rtidy [-n]: 接続先の cmux に残った、使われていない端末とワークスペースを閉じる（-n は一覧だけ）。
 # 手元でワークスペースを閉じても、接続先には端末が残ってたまる。閉じるのは、終了した端末、どの画面にも出ていなくて
 # シェルが待っているだけの端末、端末が残らないワークスペース（選び方は remote/tidy）。何かが動いている端末は閉じない。
-# rdev、rcc、rrestore は、開く前にこれを流す
+# rdev、rclaude、rrestore は、開く前にこれを流す
 rtidy() {
   _remote_dev_host || return 1
   command ssh -o BatchMode=yes -o ConnectTimeout=5 "$REMOTE_DEV_HOST" "~/.local/bin/remote-tidy${1:+ ${(q)1}}" < /dev/null
