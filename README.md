@@ -101,6 +101,8 @@ Claude Code は、`/config` やモデルの切り替え、プラグインの有�
 
 `claude/hooks/rm-rewrite.mjs` は、消す場所を実行前に確定できない `rm`（`cd` と同じコマンドにある相対パスの `dir/*`、空かもしれない変数の直下の `$VAR/*`）と、zsh 固有の `${(f)…}` のような展開フラグを拒否し、Claude に書き直させる。Claude Code はこの形に yolo モードでも確認を出すので、それを本人に回さないためのもの。
 
+`claude/hooks/chrome-profile.mjs` は、Claude in Chrome の最初の操作の前に、Chrome のプロファイルを確認させる。セッションごとに、`https://myaccount.google.com/` を開いてログイン中の Google アカウントを読むまで、ほかのページの操作を拒否する（ブラウザを切り替えると、もう一度確認させる）。アカウントが話題に合うかどうかの判断は、エージェントへの指示（`agents/AGENTS.md` の「ブラウザ」）に従って Claude がする。
+
 ほかのフックは [cc-notifier](https://github.com/tachibanayu24/cc-notifier) のスクリプトを呼ぶ。手番の終わりと確認待ちを Android へ通知し、ウィジェットにセッションの状態を出すためのもの。新しいマシンでは、cc-notifier を clone して `~/.claude/hooks/cc-notifier-hook.mjs` から `hooks/cc-notifier-hook.mjs` へ、`~/.local/bin/cc-notify` から `hooks/cc-notify.mjs` へリンクを張り、送り先と共有シークレットを `~/.config/cc-notifier/env` に書く（このリポジトリには入れない）。`cc-notify` は、LLM が本人を呼ぶためのコマンドで、呼ぶ基準は `agents/AGENTS.md` にある。そのファイルが無いマシンでは、フックは何も送らない。
 
 ## Codex の設定

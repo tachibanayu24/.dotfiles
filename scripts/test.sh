@@ -63,6 +63,12 @@ if command -v node >/dev/null 2>&1; then
     node scripts/test-rm-rewrite.mjs
 fi
 
+echo "== Chrome のプロファイルを確認させるフック =="
+if command -v node >/dev/null 2>&1; then
+    node scripts/test-chrome-profile.mjs
+fi
+python3 -c 'import json,sys; m=[g.get("matcher") for g in json.load(open("claude/settings.json"))["hooks"]["PreToolUse"]]; sys.exit("mcp__claude-in-chrome__.*" not in m)' || die "Chrome のプロファイルを確認させるフックが settings.json に登録されていない"
+
 echo "== 掃除のスキル =="
 /usr/bin/python3 scripts/test-local-cleanup.py 2> "$TMP/cleanup.log" || { cat "$TMP/cleanup.log" >&2; die "掃除のスキルのテストが落ちた"; }
 # 公開されるので、このマシンだけのパスを入れない
@@ -944,6 +950,7 @@ for mode in desktop headless; do
     assert_link "$home/.claude/statusline.sh" "$ROOT/claude/statusline.sh"
     assert_link "$home/.claude/settings.json" "$ROOT/claude/settings.json"
     assert_link "$home/.claude/hooks/rm-rewrite.mjs" "$ROOT/claude/hooks/rm-rewrite.mjs"
+    assert_link "$home/.claude/hooks/chrome-profile.mjs" "$ROOT/claude/hooks/chrome-profile.mjs"
     assert_link "$home/.codex/hooks.json" "$ROOT/codex/hooks.json"
     assert_link "$home/.claude/skills/local-cleanup" "$ROOT/agents/skills/local-cleanup"
     assert_link "$home/.agents/skills/local-cleanup" "$ROOT/agents/skills/local-cleanup"
