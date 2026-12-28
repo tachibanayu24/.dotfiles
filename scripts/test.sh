@@ -947,6 +947,22 @@ with patch.dict(g, counters=lambda: next(ticks), cpu=lambda cores: {"pct": 3}, m
      patch("time.sleep"), patch("time.time", side_effect=[10.0, 12.0]):
     found = feed["probe"]([])
 assert found["cpu"] == {"pct": 3} and "docker" not in found, found
+# 接続先の Git が遅くても、締め切りまでに取得できた値は返す
+import threading, time
+never = threading.Event()
+def git_state(directory):
+    if directory == "/slow":
+        never.wait(30)
+    return ["main", False]
+started = time.monotonic()
+with patch.dict(g, PROBE_SECONDS=1.5, counters=lambda: None, cpu=lambda cores: {"pct": 3}, memory=lambda total: {"pct": 40},
+                agent_states=lambda: None, docker_usage=lambda disk=True, patience=None: None, git_state=git_state):
+    found = feed["probe"](["/slow", "/fast"])
+never.set()
+assert time.monotonic() - started < 5, "遅い Git を締め切りのあとも待った"
+assert found["cpu"] == {"pct": 3} and found["git"] == {"/fast": ["main", False]}, found
+# 締め切りは、接続にかかる時間を足しても、手元の待ち時間の上限より短い
+assert feed["PROBE_SECONDS"] + 5 < feed["REMOTE_TIMEOUT"], feed["PROBE_SECONDS"]
 # 接続先では、手元の待ち時間の上限（REMOTE_TIMEOUT）より短い時間で諦める
 waits = []
 def slow(cmd, **kwargs):
@@ -965,6 +981,25 @@ with patch.dict(g, sh=lambda *cmd, **kwargs: seen.append(cmd) or "x\n"):
 assert all("--no-optional-locks" in cmd for cmd in seen), seen
 # 切れた接続を再利用し続けない
 assert "ServerAliveInterval=5" in feed["SSH_OPTIONS"], feed["SSH_OPTIONS"]
+
+# 集計の不具合は、続けて起きても 1 回だけログに残し、集計は続ける
+class Stop(BaseException):
+    pass
+def fails():
+    raise KeyError("壊れた集計")
+rounds = iter([None, None, Stop()])
+def pause(seconds):
+    step = next(rounds)
+    if step:
+        raise step
+log = Path(os.environ["HOME"]) / "feed.log"
+with patch.dict(g, LOG=str(log)), patch("time.sleep", side_effect=pause):
+    try:
+        feed["Feed"](fails, 1, 1).run()
+    except Stop:
+        pass
+text = log.read_text()
+assert text.count("KeyError") == 1 and "in fails" in text, text
 
 # 接続先を設定しているマシンでだけ、説明文に含める
 notes = []

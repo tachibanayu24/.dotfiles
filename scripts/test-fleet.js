@@ -10,9 +10,52 @@ let epoch = 100;
 let focused;
 let listed = [w, anchor];
 const sent = [];
+let groups = [];
+let selected = null;
+let root;
+
+// サイドバーの部品のスタブ。cmux と同じように、値を返す関数を評価し、子の要素を描画する。
+// 描画した結果は { type, texts, children, on } の木になる（on はタップなどの操作）
+function element(type, args) {
+  const node = { type, texts: [], children: [], on: {} };
+  const take = (value) => {
+    if (typeof value === "function") return take(value());
+    if (Array.isArray(value)) return value.forEach(take);
+    if (value?.node) node.children.push(value.node);
+    else if (typeof value === "string") node.texts.push(value);
+    else if (value && typeof value === "object") Object.values(value).forEach((v) => { if (typeof v === "function") v(); });
+  };
+  if (type === "ForEach" || type === "Reorderable") {
+    const [{ items, key, onMove }, render] = args;
+    if (onMove) node.on.onMove = onMove;
+    for (const one of items()) take(render(() => one, key(one)));
+  } else if (type === "Button") {
+    take(args[0]);
+    node.on.onTap = args[1];
+  } else if (type === "TextField") {
+    take(args[0]);
+    Object.assign(node.on, args[1]);
+  } else args.forEach(take);
+  const chain = new Proxy({ node }, {
+    get: (target, name) => {
+      if (name === "node") return node;
+      return (...given) => {
+        if (String(name).startsWith("on")) node.on[name] = given[0];
+        else if (name === "contextMenu") node.menu = element("Menu", given).node;
+        else given.forEach((v) => { if (typeof v === "function") v(); });
+        return chain;
+      };
+    },
+  });
+  return chain;
+}
+const parts = Object.fromEntries(["Button", "Capsule", "Circle", "Divider", "ForEach", "HStack", "Image", "Menu", "Rectangle", "Reorderable",
+  "Spacer", "Text", "TextField", "VStack", "ZStack"].map((type) => [type, (...args) => element(type, args)]));
+
 const ctx = vm.createContext({
-  data: { workspaces: () => listed, groups: () => [], clock: () => ({ epoch }) },
-  computed: (read) => read, signal: (v) => [() => v, () => {}], sidebar: () => {},
+  ...parts,
+  data: { workspaces: () => listed, groups: () => groups, clock: () => ({ epoch, time: "12:00" }), selectedId: () => selected },
+  computed: (read) => read, signal: (v) => [() => v, (next) => { v = next; }], sidebar: (render) => { root = render; }, openURL: () => {},
   cmux: (verb, params) => { focused = [verb, params.surface_id, params.workspace_id]; sent.push([verb, params]); },
 });
 vm.runInContext(fs.readFileSync("cmux/sidebars/fleet.js", "utf8"), ctx);
@@ -161,14 +204,21 @@ assert.equal(moves().length, 1); // 本体の反映を待つあいだは、指�
 listed = [...plainRows.slice(0, 9), center, plainRows[9]];
 epoch = 3010; keepHome();
 assert.equal(moves().length, 1); // 既にその位置にあれば移動しない
-// ドラッグの直後。描画中の並びが本体と異なるあいだは、何秒経過しても移動しない
+// ドラッグの直後。描画中の並びが本体と異なるあいだは移動しない
+epoch = 3020;
 setOrderOverride(["r9", ...plainRows.slice(0, 9).map((x) => x.id), "m-home"]);
-for (epoch = 3020; epoch < 3030; epoch += 1) keepHome();
+for (; epoch < 3023; epoch += 1) keepHome();
 assert.equal(moves().length, 1);
 // 本体の並びが一致したら、移動先が確定するのを待ってから移動する
 listed = [plainRows[9], ...plainRows.slice(0, 9), center];
 for (epoch = 3030; epoch < 3034; epoch += 1) keepHome();
 assert.deepEqual(moves()[1], ["r9", ...plainRows.slice(0, 8).map((x) => x.id), "m-home", "r8"]);
+// 本体に反映されなければ、同じ指示の再送は回数を限る。並びが変われば、もう一度移動する
+for (epoch = 3040; epoch < 3140; epoch += 1) keepHome();
+assert.equal(moves().length, 4, "反映されない移動を再送し続けた");
+listed = [{ id: "r10" }, ...listed];
+for (; epoch < 3143; epoch += 1) keepHome();
+assert.equal(moves().length, 5, "並びが変わったのに、移動し直していない");
 // 同じタイトルのワークスペースが 2 つあっても、並びによらず同じものを対象にする
 const twin = { id: "a-home", title: "COMMAND CENTER" };
 listed = [center, twin];
@@ -186,13 +236,13 @@ listed = [{ id: "x3" }, { id: "x2" }, { id: "x1" }];
 assert.deepEqual(plain(visibleWorkspaces().map((x) => x.id)), ["x3", "x2", "x1"]);
 // 閉じる操作では、行を先に非表示にする。本体が確認を表示して取り消されたとき（ピン留め、実行中のプロセス）は、
 // ワークスペースが残るので、行を再び表示する。表示しないと、開いているのにサイドバーから消えたままになる
-const { closeWorkspace, CLOSE_WAIT } = vm.runInContext("({closeWorkspace, CLOSE_WAIT})", ctx);
+const { closeWorkspace, OVERRIDE_WAIT } = vm.runInContext("({closeWorkspace, OVERRIDE_WAIT})", ctx);
 const shown = () => plain(visibleWorkspaces().map((x) => x.id));
 listed = [{ id: "k1", pinned: true }, { id: "k2" }];
 closeWorkspace("k1");
 assert.deepEqual(plain(sent.at(-1)), ["workspace.close", { workspace_id: "k1" }]);
 assert.deepEqual(shown(), ["k2"]);
-epoch += CLOSE_WAIT - 1;
+epoch += OVERRIDE_WAIT - 1;
 assert.deepEqual(shown(), ["k2"]);
 epoch += 1;
 assert.deepEqual(shown(), ["k1", "k2"], "閉じられなかったワークスペースの行が再び表示されていない");
@@ -204,3 +254,101 @@ listed = [{ id: "k1", pinned: true }, { id: "k2" }];
 assert.deepEqual(shown(), ["k1", "k2"]);
 // 行に閉じるボタンを配置しない（誤って押しやすい。閉じる操作は右クリックのメニューから行う）
 assert.ok(!/Image\("xmark"\)[\s\S]{0,300}closeWorkspace/.test(fs.readFileSync("cmux/sidebars/fleet.js", "utf8")));
+
+// 先に描画した状態は、本体が反映しなければ期限で消え、本体の状態に戻る
+const { isSelected, selectWorkspace, displayTitle, titles, isCollapsed, toggleCollapse } =
+  vm.runInContext("({isSelected, selectWorkspace, displayTitle, titles, isCollapsed, toggleCollapse})", ctx);
+const pair = [{ id: "s1", title: "one", selected: true }, { id: "s2", title: "two" }];
+const folder = { id: "g1", name: "work", anchorId: "ga", collapsed: false };
+listed = pair;
+selected = "s1";
+selectWorkspace("s2");
+titles.set("s2", "renamed");
+toggleCollapse(folder);
+setOrderOverride(["s2", "s1"]);
+const state = () => [isSelected(pair[0]), isSelected(pair[1]), displayTitle(pair[1]), isCollapsed(folder), shown().join()];
+assert.deepEqual(state(), [false, true, "renamed", true, "s2,s1"]);
+epoch += OVERRIDE_WAIT;
+assert.deepEqual(state(), [true, false, "two", false, "s1,s2"], "反映されなかった操作の表示が残った");
+// 本体が反映したら、期限を待たずに本体の状態を使う
+selectWorkspace("s2");
+selected = "s2";
+assert.equal(isSelected({ id: "s2", selected: true }), true);
+selected = "s1";
+assert.equal(isSelected(pair[1]), false, "反映された選択が、次の選択を上書きした");
+
+// 切断中のワークスペースのエージェントは、終了しても通知が届かない。「実行中」として扱わない
+const lost = (connected) => ({ id: "l1", remote: { target: "box", connected }, agents: [{ kind: "claude", status: "working" }] });
+assert.equal(lead(lost(true))?.status, "working");
+assert.equal(lead(lost(false)), null, "切断中のワークスペースのエージェントを実行中と判定した");
+
+// 描画。すべての種類の行と区画を描画し、本人が操作する部品から正しい命令が送られることを確認する
+const walk = (node) => [node, ...node.children.flatMap(walk), ...(node.menu ? walk(node.menu) : [])];
+const draw = () => walk(root().node);
+const texts = (nodes) => nodes.flatMap((n) => n.texts);
+const withText = (nodes, text, action) => nodes.filter((n) => n.on[action] && texts(walk({ ...n, menu: undefined })).includes(text));
+groups = [{ id: "g", name: "work", anchorId: "anchor", collapsed: false }];
+listed = [
+  { id: "home", title: "COMMAND CENTER" },
+  { id: "a", title: "alpha", color: "#3c4a6f", selected: true, unread: 12, branch: "feat/y", dirty: true, ports: [3000, 3001], tabs: [{}, {}],
+    pr: { number: 7, status: "open", url: "https://example.com/7" }, agents: [{ kind: "codex", status: "needs_input", surfaceId: "pane" }] },
+  { id: "anchor", title: "work", group: "g", description: "" },
+  { id: "m1", title: "member one", group: "g", pinned: true },
+  { id: "m2", title: "member two", group: "g", remote: { target: "box", connected: false, state: "lost" } },
+  { id: "b", title: "beta" },
+];
+selected = "a";
+const machine = (remote, docker) => {
+  listed[2].description = "@sys " + JSON.stringify({ at: epoch, name: "here", bat: { pct: 50, ac: true }, cpu: { pct: 95 }, mem: { pct: 75 },
+    net: { down: 2e6, up: 3e3 }, github: { rev: 1, pr: 2, failed: 1, iss: 0 }, load: { a: [240, 9000] }, remote, docker });
+};
+machine({ name: "box", up: true, disk: { pct: 10 }, agents: { run: 1, all: 3 }, docker: { n: 2 }, net: { down: 1, up: 2 } },
+  { n: 3, cpu: 12, mem: 2148, cap: 8192, disk: [35687, 23864], top: [["app", 2, 2048], ["lonely", 1, 100]], more: 4 });
+let drawn = draw();
+for (const text of ["COMMAND CENTER", "alpha", "WAIT", "feat/y", "#7", ":3000+", "240%", "8.8G", "WORK", "member one", "member two", "lost", "beta",
+  "here", "50%+", "1/3", "DOCKER", "3 containers", "app", "×2", "+4 more", "Close", "Rename Group"]) {
+  assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
+}
+assert.ok(!texts(drawn).includes("OFFLINE"));
+machine({ name: "box", up: false });
+drawn = draw();
+assert.ok(texts(drawn).includes("OFFLINE"), "接続できないマシンを OFFLINE と表示していない");
+assert.ok(!texts(drawn).includes("DOCKER"));
+
+sent.length = 0;
+withText(drawn, "beta", "onDoubleTap")[0].on.onTap({});
+assert.deepEqual(plain(sent.pop()), ["workspace.select", { workspace_id: "b" }]);
+withText(drawn, "WAIT", "onTap").at(-1).on.onTap();
+assert.deepEqual(plain(sent.pop()), ["surface.focus", { surface_id: "pane", workspace_id: "a" }]);
+withText(drawn, "beta", "onDoubleTap")[0].on.onDoubleTap();
+draw().find((n) => n.type === "TextField").on.onSubmit(" gamma ");
+assert.deepEqual(plain(sent.pop()), ["workspace.action", { action: "rename", workspace_id: "b", title: "gamma" }]);
+drawn = draw();
+assert.ok(texts(drawn).includes("gamma") && !texts(drawn).includes("beta"), "変更した名前を先に描画していない");
+drawn.find((n) => n.type === "Button" && n.texts.includes("Rename Group")).on.onTap();
+draw().find((n) => n.type === "TextField").on.onSubmit("team");
+assert.deepEqual(plain(sent.pop()), ["workspace.group.rename", { group_id: "g", name: "team" }]);
+
+// ドラッグでの並べ替え。index は、ドラッグした行を除いた一覧（グループの見出しを含む）での位置
+epoch += OVERRIDE_WAIT;
+listed = [{ id: "a" }, { id: "anchor", group: "g" }, { id: "m1", group: "g" }, { id: "m2", group: "g" }, { id: "b" }, { id: "c" }];
+const drag = (moved, index, extra) => {
+  sent.length = 0;
+  draw().find((n) => n.type === "Reorderable").on.onMove(moved, index, extra);
+  epoch += OVERRIDE_WAIT;    // 先に描画した並びを、次の操作に持ち越さない
+  return plain(sent).map(([verb, p]) => [verb, p.workspace_ids ? JSON.parse(p.workspace_ids).join() : p]);
+};
+// 一覧: a, [g], m1, m2, b, c
+assert.deepEqual(drag("a", 5), [["workspace.reorder", { workspace_id: "a", index: 5 }]], "最後へ移動できない");
+assert.deepEqual(drag("c", 0), [["workspace.reorder", { workspace_id: "c", index: 0 }]], "先頭へ移動できない");
+assert.deepEqual(drag("b", 3), [["workspace.group.add", { group_id: "g", workspace_id: "b" }], ["workspace.reorder", { workspace_id: "b", index: 3 }]],
+  "グループの中へ移動できない");
+assert.deepEqual(drag("m1", 3, { side: "below" }),
+  [["workspace.group.remove", { workspace_id: "m1" }], ["workspace.reorder", { workspace_id: "m1", index: 3 }]], "グループの外へ移動できない");
+assert.deepEqual(drag("h:g", 3, { block: true }), [["workspace.reorder_many", "a,b,c,anchor,m1,m2"]], "グループ全体を移動できない");
+// 複数選択した行は、まとめて移動する
+for (const title of ["a", "c"]) {
+  const { handleRowClick } = vm.runInContext("({handleRowClick})", ctx);
+  handleRowClick(listed.find((x) => x.id === title), { cmd: true });
+}
+assert.deepEqual(drag("a", 4, { side: "below" }), [["workspace.reorder_many", "anchor,m1,m2,b,a,c"]], "選択した行をまとめて移動できない");

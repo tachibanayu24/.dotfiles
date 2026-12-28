@@ -119,11 +119,13 @@ const boardAgents = computed(() => {
 // Claude 以外は cmux 本体の状態をそのまま使う。終了を通知しないまま停止すると「実行中」のまま残るので、
 // 長く更新の無いエージェントは除外する
 const STUCK = 600;
+// 切断中のワークスペースのエージェントは、終了しても通知が届かない。「実行中」のまま残るので除外する
+const cutOff = (w, a) => a.status === "working" && remoteOf(w)?.connected === false;
 const stuck = (a) => a.kind !== "claude" && a.status === "working"
   && num(a.lastActivityAt) !== null && now() - a.lastActivityAt > STUCK;
 
 function agentsOf(w) {
-  const native = list(w?.agents).filter((a) => !stuck(a));
+  const native = list(w?.agents).filter((a) => !stuck(a) && !cutOff(w, a));
   const board = boardAgents();
   // agent-board が把握しているのは、このマシンで実行中のセッションだけ。別のマシンのワークスペースは cmux の状態を使う
   if (!board || !w || w.remote?.target) return native;
@@ -612,70 +614,68 @@ function header() {
 // Every user action flips local state the same frame; the cmux command runs
 // behind it and the authoritative data context (which refreshes about once a
 // second) reconciles: each override clears itself as soon as the data agrees.
-let selectOverride = null;
-const [selectTick, setSelectTick] = signal(0);
+// 本体が操作を反映しないこともある（確認で取り消された、値が変換された）。OVERRIDE_WAIT 秒たっても一致しなければ、本体の値に戻す
+const OVERRIDE_WAIT = 3;
+function overrides() {
+  const kept = new Map(); // キー -> { value, at: 操作した時刻 }
+  const [changed, setChanged] = signal(0);
+  return {
+    set(key, value) {
+      kept.set(key, { value, at: now() });
+      setChanged(changed() + 1);
+    },
+    // 先に描画する値。無ければ undefined。agrees は、本体の値が追いついたかを返す
+    get(key, agrees) {
+      changed();
+      const one = kept.get(key);
+      if (!one) return undefined;
+      // 時計を参照するのは、先に描画する値があるあいだだけ（参照すると、1 秒ごとに再描画される）
+      if (!agrees(one.value) && now() - one.at < OVERRIDE_WAIT) return one.value;
+      kept.delete(key);
+      return undefined;
+    },
+    keys: () => (changed(), Array.from(kept.keys())),
+  };
+}
 
+const selections = overrides(); // キーは "id" だけ
 function isSelected(w) {
-  selectTick();
   if (!w) return false;
-  if (selectOverride) {
-    if (data.selectedId() === selectOverride) selectOverride = null; // caught up
-    else return w.id === selectOverride;
-  }
-  return !!w.selected;
+  const wanted = selections.get("id", (id) => data.selectedId() === id);
+  return wanted === undefined ? !!w.selected : w.id === wanted;
 }
 
 function selectWorkspace(id) {
   if (!id) return;
-  selectOverride = id;
-  setSelectTick(selectTick() + 1);
+  selections.set("id", id);
   cmux("workspace.select", { workspace_id: id });
 }
 
-// 閉じる操作で先に非表示にした行（ID -> 非表示にした時刻）。本体が確認を表示して取り消されると、ワークスペースは残る。
-// CLOSE_WAIT 秒たっても残っていれば、行を戻す
-const closedOverride = new Map();
-const CLOSE_WAIT = 3;
-const [closeTick, setCloseTick] = signal(0);
+// 閉じる操作で先に非表示にした行。本体が確認を表示して取り消されると、ワークスペースは残るので、期限が過ぎたら行を戻す
+const closings = overrides();
 
 // Optimistic tabs order: a bulk drop rearranges rows locally the same frame
-// (reorder_many echoes ~1s later); clears itself once the data agrees.
-let orderOverride = null;
-const [orderTick, setOrderTick] = signal(0);
-
-function setOrderOverride(ids) {
-  orderOverride = ids;
-  setOrderTick(orderTick() + 1);
-}
+// (reorder_many echoes ~1s later).
+const orders = overrides(); // キーは "ids" だけ
+const setOrderOverride = (ids) => orders.set("ids", ids);
 
 function visibleWorkspaces() {
-  closeTick();
-  orderTick();
-  let ws = data.workspaces() ?? [];
-  for (const [id, at] of Array.from(closedOverride)) {
-    // 時計を参照するのは、非表示にした行があるあいだだけ（参照すると、1 秒ごとに再描画される）
-    if (!ws.some((w) => w.id === id) || now() - at >= CLOSE_WAIT) closedOverride.delete(id);
-  }
-  ws = ws.filter((w) => !closedOverride.has(w.id));
-  if (orderOverride) {
-    // 先に描画した並びに無いワークスペース（あとから増えたもの）は、比較の対象から外す。
-    // 含めるといつまでも一致せず、先に描画した並びが残り続ける
-    const known = new Set(orderOverride);
+  const all = data.workspaces() ?? [];
+  const hidden = new Set(closings.keys().filter((id) => closings.get(id, () => !all.some((w) => w.id === id))));
+  const ws = all.filter((w) => !hidden.has(w.id));
+  const order = orders.get("ids", (ids) => {
+    // 先に描画した並びに無いワークスペース（あとから増えたもの）は、比較の対象から外す。含めるといつまでも一致しない
+    const known = new Set(ids);
     const actual = ws.map((w) => w.id).filter((id) => known.has(id)).join(",");
-    const wanted = orderOverride.filter((id) => ws.some((w) => w.id === id)).join(",");
-    if (actual === wanted) {
-      orderOverride = null; // caught up
-    } else {
-      const rank = new Map(orderOverride.map((id, i) => [id, i]));
-      ws = [...ws].sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9));
-    }
-  }
-  return ws;
+    return actual === ids.filter((id) => ws.some((w) => w.id === id)).join(",");
+  });
+  if (!order) return ws;
+  const rank = new Map(order.map((id, i) => [id, i]));
+  return [...ws].sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9));
 }
 
 function closeWorkspace(id) {
-  closedOverride.set(id, now());
-  setCloseTick(closeTick() + 1);
+  closings.set(id, true);
   cmux("workspace.close", { workspace_id: id });
 }
 
@@ -730,19 +730,8 @@ function bulkIds(w) {
   return w ? [w.id] : [];
 }
 
-const titleOverride = new Map();
-const [titleTick, setTitleTick] = signal(0);
-
-function displayTitle(w) {
-  titleTick();
-  if (!w) return "";
-  if (titleOverride.has(w.id)) {
-    const t = titleOverride.get(w.id);
-    if (w.title === t) titleOverride.delete(w.id); // caught up
-    else return t;
-  }
-  return w.title;
-}
+const titles = overrides();
+const displayTitle = (w) => (w ? titles.get(w.id, (title) => w.title === title) ?? w.title : "");
 
 // --- inline rename -----------------------------------------------------------
 // Double-click a row/header (or its Rename menu item) to edit in place.
@@ -751,23 +740,12 @@ function displayTitle(w) {
 const [editingId, setEditingId] = signal(null);
 
 // --- optimistic collapse -----------------------------------------------------
-const collapseOverride = new Map();
-const [collapseTick, setCollapseTick] = signal(0);
-
-function isCollapsed(g) {
-  collapseTick();
-  if (collapseOverride.has(g.id)) {
-    const v = collapseOverride.get(g.id);
-    if (v === g.collapsed) collapseOverride.delete(g.id); // host caught up
-    else return v;
-  }
-  return g.collapsed;
-}
+const collapses = overrides();
+const isCollapsed = (g) => collapses.get(g.id, (collapsed) => collapsed === g.collapsed) ?? g.collapsed;
 
 function toggleCollapse(g) {
   const next = !isCollapsed(g);
-  collapseOverride.set(g.id, next);
-  setCollapseTick(collapseTick() + 1);
+  collapses.set(g.id, next);
   cmux(next ? "workspace.group.collapse" : "workspace.group.expand", { group_id: g.id });
 }
 
@@ -882,26 +860,30 @@ function homePlace(ws, home, rows) {
 }
 
 // 並びが変わったら HOME を移動し直す。
-//   - ドラッグの直後で、並びを先に描画しているあいだ（orderOverride）は移動しない。描画中の並びを基に移動すると、
-//     本体の並びが描画中の並びと一致しなくなり、いつまでも移動し続けることになる
+//   - ドラッグの直後で、並びを先に描画しているあいだ（orders）は移動しない。描画中の並びを基に移動すると、
+//     本体へ反映される途中のドラッグの結果を上書きする
 //   - 移動先が HOME_SETTLE 秒変わらなかったときにだけ移動する。本体へ反映される途中の並べ替えを、古い並びで上書きしない
-//   - 本体の反映を待つあいだ（HOME_WAIT 秒）は、同じ指示を重ねて送らない
+//   - 本体の反映を待つあいだ（HOME_WAIT 秒）は、同じ指示を重ねて送らない。HOME_TRIES 回送っても
+//     反映されなければ、並びが変わって移動先が変わるまで送らない
 const HOME_SETTLE = 2;
 const HOME_WAIT = 3;
-let homeWanted = null; // { key, since }
+const HOME_TRIES = 3;
+let homeWanted = null; // { key, since, tries }
 let homeMovedAt = -HOME_WAIT;
 const keepHome = computed(() => {
   const home = homeWorkspace();
   const ws = visibleWorkspaces();
-  const place = orderOverride ? null : homePlace(ws, home, flatEntries().filter((e) => e.kind === "ws"));
+  const place = orders.keys().length ? null : homePlace(ws, home, flatEntries().filter((e) => e.kind === "ws"));
   const t = now();
   if (!place) {
     homeWanted = null;
     return 0;
   }
   const key = JSON.stringify(place);
-  if (homeWanted?.key !== key) homeWanted = { key, since: t };
+  if (homeWanted?.key !== key) homeWanted = { key, since: t, tries: 0 };
   if (t - homeWanted.since < HOME_SETTLE || t - homeMovedAt < HOME_WAIT) return 0;
+  if (homeWanted.tries >= HOME_TRIES) return 0;
+  homeWanted.tries += 1;
   homeMovedAt = t;
   if ((home.group ?? null) !== place.group) {
     if (place.group) cmux("workspace.group.add", { group_id: place.group, workspace_id: home.id });
@@ -1306,8 +1288,7 @@ function workspaceEditRow(w, entry) {
       onSubmit: (t) => {
         const title = (t ?? "").trim();
         if (title) {
-          titleOverride.set(w().id, title);
-          setTitleTick(titleTick() + 1);
+          titles.set(w().id, title);
           cmux("workspace.action", { action: "rename", workspace_id: w().id, title });
         } else {
           cmux("workspace.action", { action: "clear_name", workspace_id: w().id });
