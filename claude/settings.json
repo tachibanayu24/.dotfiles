@@ -342,6 +342,15 @@
       {
         "hooks": [
           {
+            "type": "command",
+            "command": "[ ! -e ~/.claude/hooks/cc-notifier-hook.mjs ] || node ~/.claude/hooks/cc-notifier-hook.mjs",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
             "async": true,
             "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'claude' 'PostToolUseFailure' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
             "timeout": 5,
@@ -375,6 +384,15 @@
       }
     ],
     "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -e ~/.claude/hooks/cc-notifier-hook.mjs ] || node ~/.claude/hooks/cc-notifier-hook.mjs",
+            "timeout": 10
+          }
+        ]
+      },
       {
         "hooks": [
           {
@@ -454,6 +472,17 @@
             "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'claude' 'UserPromptExpansion' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
             "timeout": 5,
             "type": "command"
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -e ~/.claude/hooks/cc-notifier-hook.mjs ] || node ~/.claude/hooks/cc-notifier-hook.mjs",
+            "timeout": 10
           }
         ]
       }
