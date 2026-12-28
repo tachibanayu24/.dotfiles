@@ -42,6 +42,9 @@ assert_link() { # リンク 期待するリンク先
     [ -e "$1" ] || die "リンク先が存在しない: $1"
 }
 
+# node が無いときにスキップすると、フックとサイドバーをテストしていないのに成功したように見える
+command -v node >/dev/null 2>&1 || die "node が見つからないため、フックとサイドバーをテストできません。node をインストールしてから再実行してください"
+
 echo "== 構文 =="
 /bin/bash -n install.sh
 /bin/bash -n scripts/test.sh
@@ -59,14 +62,10 @@ plutil -convert json -o /dev/null cmux/dock.json || die "cmux/dock.json が JSON
 if grep -n "/Users/" claude/settings.json codex/hooks.json agents/AGENTS.md; then die "ハードコードしたパスが含まれている"; fi
 
 echo "== rm を書き直させるフック =="
-if command -v node >/dev/null 2>&1; then
-    node scripts/test-rm-rewrite.mjs
-fi
+node scripts/test-rm-rewrite.mjs
 
 echo "== Chrome のプロファイルを確認させるフック =="
-if command -v node >/dev/null 2>&1; then
-    node scripts/test-chrome-profile.mjs
-fi
+node scripts/test-chrome-profile.mjs
 python3 -c 'import json,sys; m=[g.get("matcher") for g in json.load(open("claude/settings.json"))["hooks"]["PreToolUse"]]; sys.exit("mcp__claude-in-chrome__.*" not in m)' || die "Chrome のプロファイルを確認させるフックが settings.json に登録されていない"
 
 echo "== 掃除のスキル =="
@@ -1033,9 +1032,7 @@ assert collect().get("remote") == {"name": "box", "up": True}, "接続先の状�
 PY
 rm "$STUB/ssh" "$STUB/df"
 
-if command -v node >/dev/null 2>&1; then
-    node scripts/test-fleet.js
-fi
+node scripts/test-fleet.js
 
 echo "== 誤操作防止 =="
 zsh -f scripts/test-guards.zsh .zshrc
