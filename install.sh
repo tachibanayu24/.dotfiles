@@ -97,6 +97,11 @@ if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
     SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fi
 if [ -z "$SCRIPT_DIR" ] || [ ! -f "$SCRIPT_DIR/Brewfile" ]; then
+    # --check は何も変更しないので、リポジトリが無ければ取得せずに終了する
+    if [ "$CHECK" -eq 1 ] && [ ! -e "$DEFAULT_DOTPATH" ]; then
+        echo "リポジトリがありません: ${DEFAULT_DOTPATH}（--check を付けずに実行すると取得します）" >&2
+        exit 1
+    fi
     echo "=== リポジトリの取得 ==="
     if [ -e "$DEFAULT_DOTPATH" ]; then
         # 既にあるリポジトリは書き換えない。このスクリプトと同じ使い方ができるバージョンかどうかだけを確認する

@@ -19,6 +19,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -35,13 +36,14 @@ def cmux(*args):
 
 
 def processes():
-    """{PID: (親の PID, 起動してからの秒数, コマンドの名前)}"""
-    out = subprocess.run(["ps", "-axo", "pid=,ppid=,etime=,comm="], capture_output=True, text=True, timeout=20).stdout
+    """{PID: (親の PID, 起動してからの秒数, プロセスグループ, 端末のフォアグラウンドのプロセスグループ, コマンドライン)}"""
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,etime=,pgid=,tpgid=,args="], capture_output=True, text=True,
+                         errors="replace", timeout=20).stdout
     table = {}
     for line in out.splitlines():
-        parts = line.split(None, 3)
-        if len(parts) == 4:
-            table[int(parts[0])] = (int(parts[1]), seconds(parts[2]), os.path.basename(parts[3]).lstrip("-"))
+        parts = line.split(None, 5)
+        if len(parts) == 6:
+            table[int(parts[0])] = (int(parts[1]), seconds(parts[2]), int(parts[3]), int(parts[4]), parts[5])
     return table
 
 
@@ -54,16 +56,34 @@ def seconds(etime):
     return total + int(days or 0) * 86400
 
 
+def shell_kind(line):
+    """コマンドラインが、対話シェルなら "interactive"、-c で渡されたコマンドを実行するシェルなら "command"、それ以外は None を返す。"""
+    command, *arguments = line.split()
+    if os.path.basename(command).lstrip("-") not in SHELLS:
+        return None
+    if any(re.fullmatch(r"-[a-z]*c", a) for a in arguments):
+        return "command"
+    # オプション以外の引数があれば、スクリプトを実行している
+    return "interactive" if all(a.startswith("-") for a in arguments) else None
+
+
 def idle_shell(pid, table):
-    """PID とその子孫がシェルだけで、起動した直後でもなければ True を返す。"""
+    """端末の最初の対話シェルが、何も実行せずに入力を待っていれば True を返す。起動した直後なら False。
+
+    プロセスの名前だけでは、入力を待っているシェルと、実行中のシェルスクリプト（組み込みコマンドの実行中は子孫がシェルだけになる）を
+    区別できない。対話シェル自身がフォアグラウンドにあり、子プロセスが無いことを条件にする。
+    """
     if pid not in table or table[pid][1] < YOUNG_SECONDS:
         return False
-    family, grew = {pid}, True
-    while grew:
-        more = {p for p, (parent, _, _) in table.items() if parent in family} - family
-        family |= more
-        grew = bool(more)
-    return all(table[p][2] in SHELLS for p in family)
+
+    def children(parent):
+        return [p for p, row in table.items() if row[0] == parent]
+
+    # 端末のコマンドが sh -c などで起動されていれば、その下の対話シェルを調べる
+    while shell_kind(table[pid][4]) == "command" and len(children(pid)) == 1:
+        pid = children(pid)[0]
+    _, _, group, foreground, line = table[pid]
+    return shell_kind(line) == "interactive" and group == foreground and not children(pid)
 
 
 def plan(terminals, clients, tabs, screens, workspaces, pid_of, table):

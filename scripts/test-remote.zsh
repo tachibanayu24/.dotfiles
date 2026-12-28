@@ -72,6 +72,7 @@ workspace:7
 send
 --workspace
 workspace:7
+--paste
 claude --resume
 send-key
 --workspace
@@ -80,6 +81,8 @@ enter"
 rm -f $tmp/cmux.all; rclaude --continue; check "rclaude --continue" "$(grep -x 'claude.*' $tmp/cmux.all)" "claude --continue"
 rm -f $tmp/cmux.all; rclaude; check "rclaude だけなら新しいセッション" "$(grep -x 'claude.*' $tmp/cmux.all)" "claude"
 rm -f $tmp/cmux.all; rclaude --resume "a b; rm x"; check "引数は 1 つずつクォートして渡される" "$(grep -x 'claude.*' $tmp/cmux.all)" "claude --resume a\ b\;\ rm\ x"
+rm -f $tmp/cmux.all; rclaude $'a\nb'; check "改行を含む引数は、途中で送信されないよう 1 行のまま貼り付ける" "$(grep -x -A1 -e --paste $tmp/cmux.all)" "--paste
+claude a\$'\\n'b"
 rm -f $tmp/cmux.all; rclaude-yolo --continue; check "rclaude-yolo は権限確認をスキップして起動する" "$(grep -x 'claude.*' $tmp/cmux.all)" "claude --dangerously-skip-permissions --continue"
 rm -f $tmp/cmux.all; touch $tmp/blank
 REMOTE_READY_SECONDS=1 rclaude 2> /dev/null && { print "FAIL: シェルが起動しないのに rclaude が成功した"; fail=1 }
@@ -114,7 +117,7 @@ check "-n は一覧だけを表示する" "$(rrestore -n)" "my app  直す件
 lib  33333333-aaaa-4bbb-8ccc-444444444444"
 check "-n は cmux を呼び出さない" "$(cat $tmp/cmux.all 2> /dev/null)" ""
 check "-n は掃除もしない" "$(grep -c remote-tidy $tmp/ssh.all)" 0
-rrestore > /dev/null
+rrestore > /dev/null || { print "FAIL: すべて復元できたのに rrestore が失敗した"; fail=1 }
 # シェルを開いてからコマンドを入力する（初期コマンドとして起動すると、claude を終了したときにワークスペースごと閉じる）
 check "セッションごとに、その場所のワークスペースを開いて、シェルから再開する" "$(cat $tmp/cmux.all)" "ssh
 box
@@ -129,6 +132,7 @@ workspace:7
 send
 --workspace
 workspace:7
+--paste
 claude --resume 11111111-aaaa-4bbb-8ccc-222222222222
 send-key
 --workspace
@@ -151,6 +155,7 @@ workspace:7
 send
 --workspace
 workspace:7
+--paste
 claude --resume 33333333-aaaa-4bbb-8ccc-444444444444
 send-key
 --workspace
@@ -165,6 +170,15 @@ rm -f $tmp/cmux.all; touch $tmp/blank
 printf '%s\t%s\t%s\n' "/far/Work/lib" "33333333-aaaa-4bbb-8ccc-444444444444" "" > $tmp/lost
 check "シェルが起動しなければ、復元できなかったことを表示する" "$(REMOTE_READY_SECONDS=1 rrestore 2>&1)" "lib  33333333-aaaa-4bbb-8ccc-444444444444
   セッションを復元できませんでした: lib"
+check "復元できなかったワークスペースは閉じてから、1 回だけ再試行する" "$(grep -xE 'ssh|close-workspace|workspace:7' $tmp/cmux.all | uniq)" "ssh
+workspace:7
+close-workspace
+workspace:7
+ssh
+workspace:7
+close-workspace
+workspace:7"
+REMOTE_READY_SECONDS=1 rrestore > /dev/null 2>&1 && { print "FAIL: 復元できなかったセッションがあるのに rrestore が成功した"; fail=1 }
 grep -qx send $tmp/cmux.all && { print "FAIL: プロンプトが表示されていないのにコマンドを入力した"; fail=1 }
 rm -f $tmp/blank
 : > $tmp/lost
