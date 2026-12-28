@@ -23,4 +23,5 @@ cask "the-unarchiver"
 cask "itsycal"
 cask "zoom"
 cask "docker-desktop"   # コンテナ。VM のメモリは install.sh が設定する
+cask "tailscale-app"    # 外部のネットワークから別のマシンへ接続する経路（インストール時に管理者のパスワードを求められる）
 cask "libreoffice"      # Word や PowerPoint のファイルの変換
