@@ -336,7 +336,8 @@ const fleet = computed(() => {
 });
 
 // 稼働計をマシンごとに分けるときの、それぞれの数
-const dialOf = (run, cap) => ({ run, cap, max: Math.max(cap, 4), peak: run });
+// 目盛りの上限は全体の数にする。数字（実行中 / 全体）と、針の位置が一致する
+const dialOf = (run, cap) => ({ run, cap, max: Math.max(cap, 1), peak: run });
 const tally = (agents, counted = null) => {
   const live = agents.filter((a) => a.status !== "ended");
   return dialOf(live.filter((a) => a.status === "working").length + (counted?.run ?? 0), live.length + (counted?.all ?? 0));
@@ -371,13 +372,12 @@ function segment(k, read, lit) {
 }
 
 // 稼働計。read は { run, cap, max, peak } を返す。lit は、実行中の数までの目盛りと数字の色。
-// icon を渡すと、どのマシンの計器かが分かるように、中心の上に表示する
+// icon を渡すと、どのマシンの計器かが分かるように、数字の左に表示する（針が振れない位置）
 function tachometer(read = fleet, lit = RUN_COLOR, icon = null) {
   const needle = 27;
   return ZStack({}, [
     Circle({ size: DIAL }).fill("#16161e"),
     ...Array.from({ length: SEGMENTS }, (_, k) => segment(k, read, lit)),
-    ...(icon ? [Image(icon).font(9).color(lit).opacity(0.8).paddingBottom(34)] : []),
     VStack({ spacing: 0 }, [
       Capsule({ width: 1.5, height: needle }).fill(() => (read().run > 0 ? TEXT : STOP_COLOR)),
       Rectangle({ width: 1.5, height: needle }).fill("clear"),
@@ -385,6 +385,7 @@ function tachometer(read = fleet, lit = RUN_COLOR, icon = null) {
     Circle({ size: 5 }).fill(() => (read().run > 0 ? TEXT : STOP_COLOR)),
     // 針が振れない下側に、同じ値を数字で表示する
     HStack({ spacing: 1 }, [
+      ...(icon ? [Image(icon).font(8).color(lit).opacity(0.8).paddingTrailing(3)] : []),
       Text(() => String(read().run)).font(13).monospaced().weight("bold").color(() => (read().run > 0 ? lit : STOP_COLOR)).fixedSize(),
       Text(() => "/" + read().cap).font(8).monospaced().color(FAINT).fixedSize(),
     ]).paddingTop(46),
