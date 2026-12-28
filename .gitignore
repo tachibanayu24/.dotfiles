@@ -6,7 +6,6 @@
 # Neovim
 nvim/.lazy-lock.json
 nvim/.luarc.json
-nvim/lazy-lock.json
 
 # 一時ファイル
 *.swp

@@ -211,7 +211,7 @@ cp ~/.config/karabiner/karabiner.json karabiner/karabiner.json
 ./install.sh --no-brew
 ```
 
-Neovim のプラグインは初回の起動時にインストールされる。完了したら `:checkhealth` で確認する。
+Neovim のプラグインは初回の起動時に、`nvim/lazy-lock.json` に記録されたバージョンでインストールされる。完了したら `:checkhealth` で確認する。`:Lazy update` で更新すると `nvim/lazy-lock.json` が書き換わるので、動作を確認してからコミットする。ほかのマシンでは、pull したあとに `:Lazy restore` を実行すると同じバージョンになる。
 
 ## テスト
 
