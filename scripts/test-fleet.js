@@ -292,7 +292,9 @@ listed = [
     pr: { number: 7, status: "open", url: "https://example.com/7" }, agents: [{ kind: "codex", status: "needs_input", surfaceId: "pane" }] },
   { id: "anchor", title: "work", group: "g", description: "" },
   { id: "m1", title: "member one", group: "g", pinned: true },
-  { id: "m2", title: "member two", group: "g", remote: { target: "box", connected: false, state: "lost" }, agents: [{ kind: "claude", status: "idle" }] },
+  { id: "m2", title: "member two", group: "g", remote: { target: "box", connected: false, state: "lost" },
+    agents: [{ kind: "claude", status: "idle" }, { kind: "codex", status: "idle" }] },
+  { id: "o", title: "other", remote: { target: "elsewhere", connected: true }, agents: [{ kind: "codex", status: "idle" }] },
   { id: "b", title: "beta" },
 ];
 selected = "a";
@@ -303,9 +305,6 @@ const machine = (remote, docker) => {
 machine({ name: "box", up: true, disk: { pct: 10 }, agents: { run: 1, all: 3 }, docker: { n: 2 }, net: { down: 1, up: 2 } },
   { n: 3, cpu: 12, mem: 2148, cap: 8192, disk: [35687, 23864], top: [["app", 2, 2048], ["lonely", 1, 100]], more: 4 });
 let drawn = draw();
-// 接続先に接続したワークスペースのエージェントの数（終了したものを除く）
-const farAgents = listed.filter((one) => one.remote?.target).flatMap((one) => one.agents ?? []).filter((a) => a.status !== "ended").length;
-assert.ok(farAgents > 0, "接続先のワークスペースにエージェントがいない（テストの前提）");
 for (const text of ["COMMAND CENTER", "alpha", "WAIT", "feat/y", "#7", ":3000+", "240%", "8.8G", "WORK", "member one", "member two", "lost", "beta",
   "here", "50%+", "DOCKER", "3 containers", "app", "×2", "+4 more", "Close", "Rename Group"]) {
   assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
@@ -313,8 +312,18 @@ for (const text of ["COMMAND CENTER", "alpha", "WAIT", "feat/y", "#7", ":3000+",
 assert.ok(!texts(drawn).includes("OFFLINE"));
 // 接続先があるときは、稼働計をマシンごとに 1 つずつ並べる。接続先の分は、接続先から収集した数（実行中 1、全体 3）を表示する。
 // 手元の分には、接続先に接続したワークスペースのエージェントを含めない
+// 接続先の Claude Code は収集した数を使い、それ以外のエージェント（Codex など）は、接続したワークスペースの分を加える。
+// 設定した接続先とは別のマシンに接続したワークスペースは、手元の分に数える。全体の数は、2 つの稼働計の合計と一致する
 const dials = (nodes) => texts(nodes).filter((text) => /^\/\d+$/.test(text));
-assert.deepEqual(dials(drawn), ["/" + (fleet().cap - farAgents), "/3"], "稼働計がマシンごとに分かれていない");
+const localOnly = listed.filter((one) => one.remote?.target !== "box").flatMap((one) => one.agents ?? []).length;
+assert.deepEqual(dials(drawn), ["/" + localOnly, "/4"], "稼働計がマシンごとに分かれていない");
+assert.equal(fleet().cap, localOnly + 4, "全体の数が、2 つの稼働計の合計と一致しない");
+// 接続先から数を収集できていないあいだは、接続したワークスペースのエージェントを数える
+machine({ name: "box", up: true, disk: { pct: 10 } }, undefined);
+assert.deepEqual(dials(draw()), ["/" + localOnly, "/2"]);
+machine({ name: "box", up: true, disk: { pct: 10 }, agents: { run: 1, all: 3 }, docker: { n: 2 }, net: { down: 1, up: 2 } },
+  { n: 3, cpu: 12, mem: 2148, cap: 8192, disk: [35687, 23864], top: [["app", 2, 2048], ["lonely", 1, 100]], more: 4 });
+drawn = draw();
 assert.ok(!texts(drawn).includes("12:00"), "稼働計を 2 つ並べるときは、時計を表示しない");
 assert.ok(!texts(drawn).includes("1/3"), "接続先の実行中の数を、稼働計と見出しの両方に表示している");
 machine(undefined, { n: 3, cpu: 12, mem: 2148, cap: 8192, top: [["app", 2, 2048], ["lonely", 1, 100]], more: 4 });

@@ -283,14 +283,25 @@ const fleetHistory = new Map(); // 列 → { n, run, cap }
 let fleetSampled = -1;
 let streak = null; // { running, since }
 
+// 稼働計に数えるエージェントを、このマシンの分と、接続先（REMOTE_DEV_HOST）の分に分ける。
+// 設定した接続先とは別のマシンに接続したワークスペースは、このマシンの分に数える
+const isFar = (w) => Boolean(remoteOf(w)) && remoteOf(w).target === sysData()?.remote?.name;
+// 接続先から収集した、Claude Code のセッションの数（接続したワークスペースが無いセッションも含まれる）。収集できていなければ null
+const farCounted = () => {
+  const counted = sysData()?.remote?.up ? sysData().remote.agents : null;
+  return num(counted?.run) !== null && num(counted?.all) !== null ? counted : null;
+};
+const hereAgents = () => [...list(data.workspaces()).filter((w) => !isFar(w)).flatMap(agentsOf), ...(boardAgents()?.get(null) ?? [])];
+// 収集した数があれば、Claude Code はその数に含まれているので、ワークスペースからは Claude Code 以外だけを数える
+const farAgents = () => list(data.workspaces()).filter(isFar).flatMap(agentsOf).filter((a) => !farCounted() || a.kind !== "claude");
+
 const fleet = computed(() => {
   const t = tick();
-  let run = 0;
-  let cap = 0;
+  let run = farCounted()?.run ?? 0;
+  let cap = farCounted()?.all ?? 0;
   let lastStop = null;
   let firstStart = null;
-  const agents = list(data.workspaces()).flatMap(agentsOf);
-  for (const a of [...agents, ...(boardAgents()?.get(null) ?? [])]) {
+  for (const a of [...hereAgents(), ...farAgents()]) {
     if (a.status === "ended") continue;
     cap += 1;
     if (a.status === "working") {
@@ -324,24 +335,14 @@ const fleet = computed(() => {
   return { t, run, cap, max, peak, util: sumCap ? sumRun / sumCap : 0, streak };
 });
 
-// 稼働計をマシンごとに分けるときの、それぞれの数。手元の分は、接続先に接続したワークスペースを除いて数える。
-// 接続先の分は、接続先から収集した数を使う（接続したワークスペースが無いセッションも含まれる）。収集できていなければ、
-// 接続したワークスペースのエージェントを数える
+// 稼働計をマシンごとに分けるときの、それぞれの数
 const dialOf = (run, cap) => ({ run, cap, max: Math.max(cap, 4), peak: run });
-const tally = (agents) => {
+const tally = (agents, counted = null) => {
   const live = agents.filter((a) => a.status !== "ended");
-  return dialOf(live.filter((a) => a.status === "working").length, live.length);
+  return dialOf(live.filter((a) => a.status === "working").length + (counted?.run ?? 0), live.length + (counted?.all ?? 0));
 };
-const hereLoad = computed(() => {
-  tick();
-  return tally([...list(data.workspaces()).filter((w) => !remoteOf(w)).flatMap(agentsOf), ...(boardAgents()?.get(null) ?? [])]);
-});
-const farLoad = computed(() => {
-  tick();
-  const counted = sysData()?.remote?.up ? sysData().remote.agents : null;
-  if (num(counted?.run) !== null && num(counted?.all) !== null) return dialOf(counted.run, counted.all);
-  return tally(list(data.workspaces()).filter(remoteOf).flatMap(agentsOf));
-});
+const hereLoad = computed(() => (tick(), tally(hereAgents())));
+const farLoad = computed(() => (tick(), tally(farAgents(), farCounted())));
 
 const DIAL = 76;
 const SWEEP = 240; // 針が振れる角度。左下の -120 度から右下の +120 度まで
