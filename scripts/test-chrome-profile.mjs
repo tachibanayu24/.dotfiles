@@ -1,6 +1,6 @@
 // claude/hooks/chrome-profile.mjs のテスト。フックとして起動し、プロファイルの確認が済むまで操作を拒否することを確認する
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, utimesSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,7 +11,14 @@ const P = "mcp__claude-in-chrome__";
 let failed = 0;
 let count = 0;
 
-const raw = (input) => spawnSync(process.execPath, [HOOK], { input, encoding: "utf8", env: { ...process.env, CHROME_PROFILE_STATE_DIR: dir } });
+// 対応表と Claude Code の状態は、テスト用のファイルを読ませる（本物を読むと、テストを実行するマシンの状態で結果が変わる）
+const BROWSERS = join(dir, "browsers.json");
+const CLAUDE_STATE = join(dir, "claude.json");
+const env = { ...process.env, CHROME_PROFILE_STATE_DIR: dir, CHROME_PROFILE_BROWSERS: BROWSERS, CHROME_PROFILE_CLAUDE_STATE: CLAUDE_STATE };
+const raw = (input) => spawnSync(process.execPath, [HOOK], { input, encoding: "utf8", env });
+const table = (...args) => spawnSync(process.execPath, [HOOK, ...args], { encoding: "utf8", env });
+const reason = (r) => JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason;
+const check = (name, ok) => { count += 1; if (!ok) { failed += 1; console.error(`NG ${name}`); } };
 const call = (session, tool, input = {}) => raw(JSON.stringify({ session_id: session, tool_name: tool === "Bash" || tool.startsWith("mcp__") ? tool : P + tool, tool_input: input }));
 const expect = (name, r, denied) => {
   count += 1;
@@ -70,6 +77,45 @@ allowed("ほかの MCP", call("s4", "mcp__other__navigate", { url: "https://exam
 for (const input of ["", "not json", "{}", JSON.stringify({ tool_name: P + "navigate" }), JSON.stringify({ session_id: "../x", tool_name: P + "navigate" })]) {
   allowed(`解釈できない入力: ${input}`, raw(input));
 }
+
+// このマシンの Chrome の対応表。拒否するときに、選ぶ先を示す
+check("set の終了コード", table("set", "here-work", "work@example.com").status === 0);
+table("set", "here-home", "home@example.com");
+check("対応表のファイルの内容", JSON.parse(readFileSync(BROWSERS, "utf8"))["here-work"] === "work@example.com");
+check("list の出力", table("list").stdout.includes("home@example.com\there-home"));
+check("引数の誤りは終了コード 2", table("set", "only-id").status === 2);
+let r = call("m1", "navigate", { url: "https://example.com/" });
+denied("対応表があるときの確認前の操作", r);
+check("拒否の理由に、対応表の deviceId が出る", reason(r).includes("- work@example.com: here-work"));
+// 対応表にあるブラウザは、アカウントを読めば確認済みになる
+allowed("対応表にあるブラウザを選ぶ", call("m1", "select_browser", { deviceId: "here-work" }));
+allowed("アカウントのページを開く", call("m1", "navigate", { url: "https://myaccount.google.com/", tabId: 1 }));
+allowed("アカウントのページを読む", call("m1", "get_page_text", { tabId: 1 }));
+allowed("対応表にあるブラウザでの操作", call("m1", "navigate", { url: "https://example.com/" }));
+// 対応表に無いブラウザは、別のマシンの Chrome かもしれない。アカウントを読んだあとも、このマシンのサーバー以外の操作を拒否する
+allowed("対応表に無いブラウザを選ぶ", call("m2", "select_browser", { deviceId: "elsewhere" }));
+allowed("アカウントのページを開く", call("m2", "navigate", { url: "https://myaccount.google.com/", tabId: 1 }));
+allowed("アカウントのページを読む", call("m2", "get_page_text", { tabId: 1 }));
+r = call("m2", "navigate", { url: "https://example.com/" });
+denied("対応表に無いブラウザでの操作", r);
+check("拒否の理由に、登録のコマンドが出る", reason(r).includes("chrome-profile.mjs set elsewhere"));
+denied("対応表に無いブラウザでのクリック", call("m2", "computer", { action: "left_click", tabId: 1 }));
+denied("localhost に見せかけた URL", call("m2", "navigate", { url: "https://localhost.example.com/", tabId: 1 }));
+allowed("このマシンのサーバーを開く", call("m2", "navigate", { url: "http://127.0.0.1:8123/word.txt", tabId: 1 }));
+allowed("開いたページを読む", call("m2", "get_page_text", { tabId: 1 }));
+table("set", "elsewhere", "other@example.com");
+allowed("登録したあとの操作", call("m2", "navigate", { url: "https://example.com/" }));
+check("forget で対応表から消える", !table("forget", "elsewhere").stdout.includes("elsewhere"));
+// ブラウザを選んでいないセッションは、最後に選ばれたブラウザ（Claude Code の状態）で判定する
+writeFileSync(CLAUDE_STATE, JSON.stringify({ chromeExtension: { pairedDeviceId: "elsewhere" } }));
+allowed("アカウントのページを開く", call("m3", "navigate", { url: "https://myaccount.google.com/", tabId: 1 }));
+allowed("アカウントのページを読む", call("m3", "get_page_text", { tabId: 1 }));
+denied("最後に選ばれたブラウザが対応表に無い", call("m3", "navigate", { url: "https://example.com/" }));
+// 本人が Chrome の画面で選んだブラウザ（switch_browser）には、対応表を求めない
+allowed("switch_browser", call("m3", "switch_browser"));
+allowed("アカウントのページを開く", call("m3", "navigate", { url: "https://myaccount.google.com/", tabId: 1 }));
+allowed("アカウントのページを読む", call("m3", "get_page_text", { tabId: 1 }));
+allowed("本人が選んだブラウザでの操作", call("m3", "navigate", { url: "https://example.com/" }));
 
 rmSync(dir, { recursive: true, force: true });
 if (failed) process.exit(1);
