@@ -142,6 +142,16 @@
     ],
     "PostToolUse": [
       {
+        "matcher": "mcp__claude-in-chrome__(select|switch)_browser",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -e ~/.claude/hooks/chrome-profile.mjs ] || node ~/.claude/hooks/chrome-profile.mjs",
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "hooks": [
           {
             "type": "command",

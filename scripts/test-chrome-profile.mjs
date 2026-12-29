@@ -19,6 +19,9 @@ const raw = (input) => spawnSync(process.execPath, [HOOK], { input, encoding: "u
 const table = (...args) => spawnSync(process.execPath, [HOOK, ...args], { encoding: "utf8", env });
 const reason = (r) => JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason;
 const check = (name, ok) => { count += 1; if (!ok) { failed += 1; console.error(`NG ${name}`); } };
+// 切り替えは、実行の前と、成功したあとの 2 回フックが呼ばれる
+const done = (session, tool, input = {}) => raw(JSON.stringify({ hook_event_name: "PostToolUse", session_id: session, tool_name: P + tool, tool_input: input }));
+const switched = (session, tool, input = {}) => { const r = call(session, tool, input); done(session, tool, input); return r; };
 const call = (session, tool, input = {}) => raw(JSON.stringify({ session_id: session, tool_name: tool === "Bash" || tool.startsWith("mcp__") ? tool : P + tool, tool_input: input }));
 const expect = (name, r, denied) => {
   count += 1;
@@ -69,7 +72,7 @@ denied("期限が切れたあとの操作", call("s2", "navigate", { url: "https
 // セッションごとに確認する
 denied("別のセッション", call("s3", "navigate", { url: "https://example.com/" }));
 // ブラウザを切り替えたら、もう一度確認させる
-allowed("switch_browser", call("s1", "switch_browser"));
+allowed("switch_browser", switched("s1", "switch_browser"));
 denied("切り替えたあとの操作", call("s1", "navigate", { url: "https://example.com/" }));
 // Chrome 以外のツールと、解釈できない入力には何もしない
 allowed("Bash", call("s4", "Bash", { command: "ls" }));
@@ -88,12 +91,12 @@ let r = call("m1", "navigate", { url: "https://example.com/" });
 denied("対応表があるときの確認前の操作", r);
 check("拒否の理由に、対応表の deviceId が出る", reason(r).includes("- work@example.com: here-work"));
 // 対応表にあるブラウザは、アカウントを読めば確認済みになる
-allowed("対応表にあるブラウザを選ぶ", call("m1", "select_browser", { deviceId: "here-work" }));
+allowed("対応表にあるブラウザを選ぶ", switched("m1", "select_browser", { deviceId: "here-work" }));
 allowed("アカウントのページを開く", call("m1", "navigate", { url: "https://myaccount.google.com/", tabId: 1 }));
 allowed("アカウントのページを読む", call("m1", "get_page_text", { tabId: 1 }));
 allowed("対応表にあるブラウザでの操作", call("m1", "navigate", { url: "https://example.com/" }));
 // 対応表に無いブラウザは、別のマシンの Chrome かもしれない。アカウントを読んだあとも、このマシンのサーバー以外の操作を拒否する
-allowed("対応表に無いブラウザを選ぶ", call("m2", "select_browser", { deviceId: "elsewhere" }));
+allowed("対応表に無いブラウザを選ぶ", switched("m2", "select_browser", { deviceId: "elsewhere" }));
 allowed("アカウントのページを開く", call("m2", "navigate", { url: "https://myaccount.google.com/", tabId: 1 }));
 allowed("アカウントのページを読む", call("m2", "get_page_text", { tabId: 1 }));
 r = call("m2", "navigate", { url: "https://example.com/" });
@@ -101,18 +104,38 @@ denied("対応表に無いブラウザでの操作", r);
 check("拒否の理由に、登録のコマンドが出る", reason(r).includes("chrome-profile.mjs set elsewhere"));
 denied("対応表に無いブラウザでのクリック", call("m2", "computer", { action: "left_click", tabId: 1 }));
 denied("localhost に見せかけた URL", call("m2", "navigate", { url: "https://localhost.example.com/", tabId: 1 }));
-allowed("このマシンのサーバーを開く", call("m2", "navigate", { url: "http://127.0.0.1:8123/word.txt", tabId: 1 }));
-allowed("開いたページを読む", call("m2", "get_page_text", { tabId: 1 }));
+denied("このマシンのサーバーを開く前に読む", call("m2", "get_page_text", { tabId: 1 }));
+denied("タブを指定せずにこのマシンのサーバーを開く", call("m2", "navigate", { url: "http://127.0.0.1:8123/word.txt" }));
+allowed("このマシンのサーバーを開く", call("m2", "navigate", { url: "http://127.0.0.1:8123/word.txt", tabId: 3 }));
+denied("別のタブを読む", call("m2", "get_page_text", { tabId: 1 }));
+allowed("開いたページを読む", call("m2", "get_page_text", { tabId: 3 }));
+denied("読んだあとのほかの操作", call("m2", "computer", { action: "left_click", tabId: 3 }));
 table("set", "elsewhere", "other@example.com");
 allowed("登録したあとの操作", call("m2", "navigate", { url: "https://example.com/" }));
 check("forget で対応表から消える", !table("forget", "elsewhere").stdout.includes("elsewhere"));
+denied("確認したあとに対応表から消されたブラウザ", call("m2", "navigate", { url: "https://example.com/" }));
+// 切り替えに失敗すると PostToolUse が呼ばれない。成功を確認できるまで、対応表にあるブラウザとして扱わない
+allowed("失敗する select_browser", call("m4", "select_browser", { deviceId: "here-work" }));
+allowed("アカウントのページを開く", call("m4", "navigate", { url: "https://myaccount.google.com/", tabId: 1 }));
+allowed("アカウントのページを読む", call("m4", "get_page_text", { tabId: 1 }));
+r = call("m4", "navigate", { url: "https://example.com/" });
+denied("切り替えを確認できていないときの操作", r);
+check("拒否の理由が、切り替えのやり直しを求める", reason(r).includes("成功したことを確認できていません"));
+allowed("やり直した select_browser", switched("m4", "select_browser", { deviceId: "here-work" }));
+allowed("アカウントのページを開く", call("m4", "navigate", { url: "https://myaccount.google.com/", tabId: 1 }));
+allowed("アカウントのページを読む", call("m4", "get_page_text", { tabId: 1 }));
+allowed("切り替えを確認できたあとの操作", call("m4", "navigate", { url: "https://example.com/" }));
+// 選んだブラウザの記録にも期限がある（期限のあとは、最後に選ばれたブラウザで判定する）
+utimesSync(join(dir, "m4.device"), new Date(Date.now() - 13 * 3600 * 1000), new Date(Date.now() - 13 * 3600 * 1000));
+writeFileSync(CLAUDE_STATE, JSON.stringify({ chromeExtension: { pairedDeviceId: "elsewhere" } }));
+denied("選んだブラウザの記録の期限が切れた", call("m4", "navigate", { url: "https://example.com/" }));
 // ブラウザを選んでいないセッションは、最後に選ばれたブラウザ（Claude Code の状態）で判定する
 writeFileSync(CLAUDE_STATE, JSON.stringify({ chromeExtension: { pairedDeviceId: "elsewhere" } }));
 allowed("アカウントのページを開く", call("m3", "navigate", { url: "https://myaccount.google.com/", tabId: 1 }));
 allowed("アカウントのページを読む", call("m3", "get_page_text", { tabId: 1 }));
 denied("最後に選ばれたブラウザが対応表に無い", call("m3", "navigate", { url: "https://example.com/" }));
 // 本人が Chrome の画面で選んだブラウザ（switch_browser）には、対応表を求めない
-allowed("switch_browser", call("m3", "switch_browser"));
+allowed("switch_browser", switched("m3", "switch_browser"));
 allowed("アカウントのページを開く", call("m3", "navigate", { url: "https://myaccount.google.com/", tabId: 1 }));
 allowed("アカウントのページを読む", call("m3", "get_page_text", { tabId: 1 }));
 allowed("本人が選んだブラウザでの操作", call("m3", "navigate", { url: "https://example.com/" }));

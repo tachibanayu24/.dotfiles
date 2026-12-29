@@ -8,6 +8,7 @@
 // 接続されている Chrome は複数のマシンとプロファイルにまたがり、一覧の名前（Browser 1 など）では区別できない。
 // そこで、このマシンの Chrome の対応表（deviceId → Google アカウント）をマシンごとのファイルに持ち、拒否するときに選ぶ先として示す。
 // 対応表に無いブラウザは、別のマシンの Chrome かもしれないので、アカウントを読んだあとも、このマシンのサーバー（localhost）以外の操作を拒否する。
+// ブラウザの切り替えは、実行の前（PreToolUse）に「未確定」として記録し、成功したあと（PostToolUse）に確定する。未確定のあいだは、対応表に無いブラウザと同じに扱う。
 // 対応表は、このスクリプトを直接実行して編集する。
 //   node chrome-profile.mjs list | set <deviceId> <アカウント> | forget <deviceId>
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -52,7 +53,11 @@ const guide = (device) => {
   const current = device && device !== CHOSEN_BY_USER ? `\nいま使われるブラウザ: ${device}（${browsers()[device] ?? "対応表に無い"}）` : "";
   return `\n\n${list}${current}\n話題に合うアカウントのブラウザが対応表にあれば、select_browser でその deviceId を選んでください。`;
 };
-const register = (device) => `このブラウザ（deviceId: ${device}）は、このマシンの Chrome の対応表に無く、別のマシンの Chrome かもしれません（このツールは実行していません）。対応表にあるブラウザを select_browser で選ぶか、このマシンの Chrome だと確かめて登録してください。確かめ方: 合言葉を書いたファイルだけを置いた一時ディレクトリで \`python3 -m http.server <空いているポート> --bind 127.0.0.1\` を起動し、http://127.0.0.1:<ポート>/<ファイル名> をこのブラウザで開いて読む。合言葉が読めたら、\`node ~/.claude/hooks/chrome-profile.mjs set ${device} <https://myaccount.google.com/ で読んだアカウント>\` を実行する。読めなければ別のマシンの Chrome なので、使わない。`;
+const register = (device) => `このブラウザ（deviceId: ${device}）は、このマシンの Chrome の対応表に無く、別のマシンの Chrome かもしれません（このツールは実行していません）。対応表にあるブラウザを select_browser で選ぶか、このマシンの Chrome だと確かめて登録してください。確かめ方: 合言葉を書いたファイルだけを置いた一時ディレクトリで \`python3 -m http.server <空いているポート> --bind 127.0.0.1\` を起動し、http://127.0.0.1:<ポート>/<ファイル名> をtabId を付けた navigate でこのブラウザで開き、同じタブを読む。合言葉が読めたら、\`node ~/.claude/hooks/chrome-profile.mjs set ${device} <https://myaccount.google.com/ で読んだアカウント>\` を実行する。読めなければ別のマシンの Chrome なので、使わない。`;
+
+const PENDING = "ブラウザの切り替えが成功したことを確認できていません（このツールは実行していません）。select_browser か switch_browser をもう一度実行し、切り替えたあとに https://myaccount.google.com/ で Chrome のプロファイルを確認してください。";
+// 対応表に無いブラウザ。probing:<タブ> は、このマシンのサーバーを開いたタブ
+const UNREGISTERED = /^(?:unregistered$|probing:)/;
 
 // 対応表の編集（直接実行したとき）
 const [command, id, account] = process.argv.slice(2);
@@ -86,33 +91,35 @@ const deny = (reason) => console.log(JSON.stringify({
 }));
 
 try {
-  const { session_id: session, tool_name: name = "", tool_input: input = {} } = JSON.parse(readFileSync(0, "utf8"));
+  const { session_id: session, tool_name: name = "", tool_input: input = {}, hook_event_name: event } = JSON.parse(readFileSync(0, "utf8"));
   if (name.startsWith(PREFIX) && /^[\w-]+$/.test(session ?? "")) {
     const tool = name.slice(PREFIX.length);
     const dir = process.env.CHROME_PROFILE_STATE_DIR ?? join(tmpdir(), "claude-chrome-profile");
     const file = join(dir, session);
     // 状態は「verified」か「opened:<アカウントのページを開いたタブの id>」。ファイルが無いか、期限が切れていれば未確認
-    const fresh = Date.now() - (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) < VALID_HOURS * 3600 * 1000;
-    const state = fresh ? readFileSync(file, "utf8").trim() : "";
+    const fresh = (path) => Date.now() - (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0) < VALID_HOURS * 3600 * 1000;
+    let state = fresh(file) ? readFileSync(file, "utf8").trim() : "";
     const set = (next) => { mkdirSync(dir, { recursive: true }); writeFileSync(file, next); };
     // このセッションが使うブラウザ。選んでいなければ、最後に選ばれたブラウザ。分からなければ、対応表を求めない
     const deviceFile = `${file}.device`;
-    let device;
-    try {
-      device = readFileSync(deviceFile, "utf8").trim();
-    } catch {
-      device = readJson(CLAUDE_STATE).chromeExtension?.pairedDeviceId;
-    }
-    const registered = () => !device || device === CHOSEN_BY_USER || Object.hasOwn(browsers(), device);
+    const pendingFile = `${file}.pending`;
+    const device = fresh(deviceFile) ? readFileSync(deviceFile, "utf8").trim() : readJson(CLAUDE_STATE).chromeExtension?.pairedDeviceId;
+    const pending = fresh(pendingFile);
+    const registered = () => !pending && (!device || device === CHOSEN_BY_USER || Object.hasOwn(browsers(), device));
+    // 確認したあとに対応表から消されたブラウザは、対応表に無いブラウザに戻す
+    if (state === "verified" && !registered()) set(state = "unregistered");
     const reads = READ.has(tool) || (tool === "computer" && input.action === "screenshot");
     const tab = input.tabId == null ? "" : String(input.tabId);
     // まとめて実行する操作の中の切り替えは、このフックからは個別に判定できない
     const switchesInside = tool === "browser_batch" && [...SWITCH].some((one) => JSON.stringify(input).includes(one));
 
-    if (SWITCH.has(tool)) {
+    if (event === "PostToolUse") {
+      // 切り替えに成功した。失敗したときは PostToolUse が呼ばれず、未確定のまま残る
+      if (SWITCH.has(tool) && pending) renameSync(pendingFile, deviceFile);
+    } else if (SWITCH.has(tool)) {
       rmSync(file, { force: true });
       mkdirSync(dir, { recursive: true });
-      writeFileSync(deviceFile, tool === "select_browser" && typeof input.deviceId === "string" ? input.deviceId : CHOSEN_BY_USER);
+      writeFileSync(pendingFile, tool === "select_browser" && typeof input.deviceId === "string" ? input.deviceId : CHOSEN_BY_USER);
     }
     else if (switchesInside) {
       deny("browser_batch の中ではブラウザを切り替えられません（このツールは実行していません）。switch_browser か select_browser を単独で呼び出し、切り替えたあとに https://myaccount.google.com/ で Chrome のプロファイルを確認してください。");
@@ -121,10 +128,11 @@ try {
     else if (tool === "navigate" && isAccountPage(input.url ?? "")) {
       deny("Chrome のプロファイルの確認では、タブを指定してください（このツールは実行していません）。tabs_context_mcp か tabs_create_mcp でタブの id を取得し、navigate に tabId を付けて https://myaccount.google.com/ を開いてください。" + guide(device));
     } else if (state.startsWith("opened:") && reads && tab === state.slice("opened:".length)) set(registered() ? "verified" : "unregistered");
-    else if (state === "unregistered" && registered()) set("verified");
-    // このマシンの Chrome かどうかを確かめるための操作（このマシンのサーバーを開く、読む）だけを許可する
-    else if (state === "unregistered" && (reads || (tool === "navigate" && isLocalPage(input.url ?? "")))) { /* 許可する */ }
-    else if (state === "unregistered") deny(register(device));
+    else if (UNREGISTERED.test(state) && registered()) set("verified");
+    // このマシンの Chrome かどうかを確かめるための操作（このマシンのサーバーを開いて、そのタブを読む）だけを許可する
+    else if (UNREGISTERED.test(state) && tool === "navigate" && isLocalPage(input.url ?? "") && tab) set(`probing:${tab}`);
+    else if (state.startsWith("probing:") && reads && tab === state.slice("probing:".length)) { /* 許可する */ }
+    else if (UNREGISTERED.test(state)) deny(pending ? PENDING : register(device));
     else if (state.startsWith("opened:")) {
       deny(`Chrome のプロファイルを確認している途中です（このツールは実行していません）。https://myaccount.google.com/ を開いたタブ（tabId: ${state.slice("opened:".length)}）を、同じ tabId を付けた get_page_text かスクリーンショットで読み、ログインしている Google アカウントが話題（仕事か個人か）に合っていることを確認してください。合っていなければ操作せず、switch_browser でブラウザを切り替えてください。` + guide(device));
     } else {
