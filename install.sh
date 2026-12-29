@@ -412,6 +412,7 @@ echo "=== Claude Code の設定 ==="
 link "$DOTPATH/claude/settings.json" "$HOME/.claude/settings.json"
 link "$DOTPATH/claude/statusline.sh" "$HOME/.claude/statusline.sh"
 link "$DOTPATH/claude/hooks/rm-rewrite.mjs" "$HOME/.claude/hooks/rm-rewrite.mjs"
+link "$DOTPATH/claude/hooks/kill-guard.mjs" "$HOME/.claude/hooks/kill-guard.mjs"
 link "$DOTPATH/claude/hooks/chrome-profile.mjs" "$HOME/.claude/hooks/chrome-profile.mjs"
 
 echo ""
