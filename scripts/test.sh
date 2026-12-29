@@ -1201,6 +1201,16 @@ install "$home" --headless > /dev/null
 grep -q "cmux hook" "$hooks" || die "ほかのツールの定義が消えた"
 grep -q "agent-notifier-hook.mjs agy" "$hooks" || die "リポジトリの定義に合わせていない"
 install "$home" --headless --check > /dev/null || die "混ぜ込んだあとも、不一致として報告した"
+# パーミッションを広げず、リンクはリンクのまま退避する
+chmod 600 "$hooks"
+echo '{"cmux": {}}' > "$hooks"
+install "$home" --headless > /dev/null
+[ "$(stat -f %Lp "$hooks")" = 600 ] || die "Antigravity のフックの設定のパーミッションを広げた"
+rm "$hooks"
+ln -s "$TMP/no-such-hooks.json" "$hooks"
+install "$home" --headless > /dev/null
+[ ! -L "$hooks" ] && grep -q '"agent-notifier"' "$hooks" || die "切れたリンクを、設定に置き換えていない"
+find "$home/.dotfiles-backup" -name hooks.json -type l | grep -q . || die "リンクをリンクのまま退避していない"
 echo "ok"
 
 echo "== cmux が記録した承認を削除しない =="

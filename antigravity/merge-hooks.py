@@ -37,7 +37,9 @@ def main():
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(live, f, ensure_ascii=False, indent=2)
         f.write("\n")
-    os.chmod(tmp, 0o644)
+    # ほかのツールの定義も入っているので、パーミッションは広げない（新しく作るときは 600）
+    if os.path.exists(target):
+        os.chmod(tmp, os.stat(target).st_mode & 0o777)
     os.replace(tmp, target)
 
 

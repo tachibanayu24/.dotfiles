@@ -264,12 +264,13 @@ set_antigravity_hooks() {
         fail "リポジトリのフックの定義と異なります: $dst"
         return 0
     fi
-    if [ -f "$dst" ]; then
+    # リンク（切れているものも）は、リンクのまま退避する。書き込むと実ファイルに置き換わる
+    if [ -f "$dst" ] || [ -L "$dst" ]; then
         ensure_backup_dir
         bak="$BACKUP_DIR/${dst#"$HOME"/}"
         echo "→ 退避: $dst → $bak"
         run mkdir -p "$(dirname "$bak")"
-        run cp -p "$dst" "$bak" || { fail "退避できませんでした: $dst"; return 0; }
+        run cp -pP "$dst" "$bak" || { fail "退避できませんでした: $dst"; return 0; }
     fi
     run /usr/bin/python3 "$merge" write "$src" "$dst" || { fail "Antigravity のフックの設定を書き込めませんでした: $dst"; return 0; }
     echo "+ ${dst}（ほかのツールの定義は残しました）"
