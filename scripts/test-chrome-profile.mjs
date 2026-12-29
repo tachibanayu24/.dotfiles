@@ -34,6 +34,10 @@ const expect = (name, r, denied) => {
 const denied = (name, r) => expect(`拒否するはず: ${name}`, r, true);
 const allowed = (name, r) => expect(`許可するはず: ${name}`, r, false);
 
+// 最後に選ばれたブラウザが、対応表にある状態から始める
+writeFileSync(BROWSERS, JSON.stringify({ "here-first": "first@example.com" }));
+writeFileSync(CLAUDE_STATE, JSON.stringify({ chromeExtension: { pairedDeviceId: "here-first" } }));
+
 // 確認の前は、ページの操作を拒否する
 denied("確認前の navigate", call("s1", "navigate", { url: "https://example.com/" }));
 denied("確認前の get_page_text", call("s1", "get_page_text", { tabId: 1 }));
@@ -139,6 +143,25 @@ allowed("switch_browser", switched("m3", "switch_browser"));
 allowed("アカウントのページを開く", call("m3", "navigate", { url: "https://myaccount.google.com/", tabId: 1 }));
 allowed("アカウントのページを読む", call("m3", "get_page_text", { tabId: 1 }));
 allowed("本人が選んだブラウザでの操作", call("m3", "navigate", { url: "https://example.com/" }));
+
+// ほかのセッションが最後に選ばれたブラウザを変えたら、どちらも対応表にあっても、もう一度確認させる
+writeFileSync(CLAUDE_STATE, JSON.stringify({ chromeExtension: { pairedDeviceId: "here-work" } }));
+allowed("アカウントのページを開く", call("m5", "navigate", { url: "https://myaccount.google.com/", tabId: 1 }));
+allowed("アカウントのページを読む", call("m5", "get_page_text", { tabId: 1 }));
+allowed("確認後の操作", call("m5", "navigate", { url: "https://example.com/" }));
+writeFileSync(CLAUDE_STATE, JSON.stringify({ chromeExtension: { pairedDeviceId: "here-home" } }));
+denied("最後に選ばれたブラウザが変わったあとの操作", call("m5", "navigate", { url: "https://example.com/" }));
+// 使うブラウザが分からないときは、選ばせる
+writeFileSync(CLAUDE_STATE, "{}");
+allowed("アカウントのページを開く", call("m6", "navigate", { url: "https://myaccount.google.com/", tabId: 1 }));
+allowed("アカウントのページを読む", call("m6", "get_page_text", { tabId: 1 }));
+r = call("m6", "navigate", { url: "https://example.com/" });
+denied("使うブラウザが分からないときの操作", r);
+check("拒否の理由が、ブラウザの選択を求める", reason(r).includes("使うブラウザが分かりません"));
+// 読めない対応表を、空の表で上書きしない
+writeFileSync(BROWSERS, "{ broken");
+check("読めない対応表の set は失敗する", table("set", "x", "x@example.com").status === 1);
+check("読めない対応表はそのまま残る", readFileSync(BROWSERS, "utf8") === "{ broken");
 
 rmSync(dir, { recursive: true, force: true });
 if (failed) process.exit(1);
