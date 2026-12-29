@@ -67,7 +67,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -e ~/.claude/hooks/cc-notifier-hook.mjs ] || node ~/.claude/hooks/cc-notifier-hook.mjs",
+            "command": "[ ! -e ~/.claude/hooks/agent-notifier-hook.mjs ] || node ~/.claude/hooks/agent-notifier-hook.mjs",
             "timeout": 10
           }
         ]
@@ -98,7 +98,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -e ~/.claude/hooks/cc-notifier-hook.mjs ] || node ~/.claude/hooks/cc-notifier-hook.mjs",
+            "command": "[ ! -e ~/.claude/hooks/agent-notifier-hook.mjs ] || node ~/.claude/hooks/agent-notifier-hook.mjs",
             "timeout": 10
           }
         ]
@@ -119,7 +119,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -e ~/.claude/hooks/cc-notifier-hook.mjs ] || node ~/.claude/hooks/cc-notifier-hook.mjs",
+            "command": "[ ! -e ~/.claude/hooks/agent-notifier-hook.mjs ] || node ~/.claude/hooks/agent-notifier-hook.mjs",
             "timeout": 10
           }
         ]
@@ -140,7 +140,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -e ~/.claude/hooks/cc-notifier-hook.mjs ] || node ~/.claude/hooks/cc-notifier-hook.mjs",
+            "command": "[ ! -e ~/.claude/hooks/agent-notifier-hook.mjs ] || node ~/.claude/hooks/agent-notifier-hook.mjs",
             "timeout": 10
           }
         ]
@@ -161,7 +161,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -e ~/.claude/hooks/cc-notifier-hook.mjs ] || node ~/.claude/hooks/cc-notifier-hook.mjs",
+            "command": "[ ! -e ~/.claude/hooks/agent-notifier-hook.mjs ] || node ~/.claude/hooks/agent-notifier-hook.mjs",
             "timeout": 10
           }
         ]
@@ -192,7 +192,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -e ~/.claude/hooks/cc-notifier-hook.mjs ] || node ~/.claude/hooks/cc-notifier-hook.mjs",
+            "command": "[ ! -e ~/.claude/hooks/agent-notifier-hook.mjs ] || node ~/.claude/hooks/agent-notifier-hook.mjs",
             "timeout": 10
           }
         ]
@@ -343,7 +343,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -e ~/.claude/hooks/cc-notifier-hook.mjs ] || node ~/.claude/hooks/cc-notifier-hook.mjs",
+            "command": "[ ! -e ~/.claude/hooks/agent-notifier-hook.mjs ] || node ~/.claude/hooks/agent-notifier-hook.mjs",
             "timeout": 10
           }
         ]
@@ -388,7 +388,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -e ~/.claude/hooks/cc-notifier-hook.mjs ] || node ~/.claude/hooks/cc-notifier-hook.mjs",
+            "command": "[ ! -e ~/.claude/hooks/agent-notifier-hook.mjs ] || node ~/.claude/hooks/agent-notifier-hook.mjs",
             "timeout": 10
           }
         ]
@@ -481,7 +481,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -e ~/.claude/hooks/cc-notifier-hook.mjs ] || node ~/.claude/hooks/cc-notifier-hook.mjs",
+            "command": "[ ! -e ~/.claude/hooks/agent-notifier-hook.mjs ] || node ~/.claude/hooks/agent-notifier-hook.mjs",
             "timeout": 10
           }
         ]

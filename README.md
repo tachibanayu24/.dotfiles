@@ -103,11 +103,15 @@ Claude Code は、`/config` での変更、モデルの切り替え、プラグ�
 
 `claude/hooks/chrome-profile.mjs` は、Claude in Chrome の最初の操作の前に、Chrome のプロファイルを確認させる。セッションごとに、タブを指定して `https://myaccount.google.com/` を開き、同じタブでログイン中の Google アカウントを読むまで、ほかのページの操作を拒否する（ブラウザを切り替えたときと、確認から 12 時間たったときは、もう一度確認させる。`browser_batch` の中でのブラウザの切り替えは拒否する）。フックを実行できないとき（`node` が無いなど）は、Claude in Chrome の操作を止める。アカウントが話題に合うかどうかの判断は、エージェントへの指示（`agents/AGENTS.md` の「ブラウザ」）に従って Claude がする。
 
-ほかのフックは [cc-notifier](https://github.com/tachibanayu24/cc-notifier) のスクリプトを呼び出す。ターンの終了と確認待ちを Android へ通知し、ウィジェットにセッションの状態を表示する。新しいマシンでは、cc-notifier を clone して `~/.claude/hooks/cc-notifier-hook.mjs` から `hooks/cc-notifier-hook.mjs` へ、`~/.local/bin/cc-notify` から `hooks/cc-notify.mjs` へリンクを作成し、送信先と共有シークレットを `~/.config/cc-notifier/env` に書く（このリポジトリには含めない）。`cc-notify` は LLM が本人を呼び出すためのコマンドで、呼び出す基準は `agents/AGENTS.md` にある。`~/.config/cc-notifier/env` が無いマシンでは、フックは何も送信しない。
+ほかのフックは [agent-notifier](https://github.com/tachibanayu24/agent-notifier) のスクリプトを呼び出す。ターンの終了と確認待ちを Android へ通知し、ウィジェットにセッションの状態を表示する。新しいマシンでは、agent-notifier を clone して `~/.claude/hooks/agent-notifier-hook.mjs` から `hooks/agent-notifier-hook.mjs` へ、`~/.local/bin/agent-notify` から `hooks/agent-notify.mjs` へリンクを作成し、送信先と共有シークレットを `~/.config/agent-notifier/env` に書く（このリポジトリには含めない）。`agent-notify` は LLM が本人を呼び出すためのコマンドで、呼び出す基準は `agents/AGENTS.md` にある。`~/.config/agent-notifier/env` が無いマシンでは、フックは何も送信しない。
 
 ## Codex の設定
 
-`codex/hooks.json` を `~/.codex/hooks.json` からリンクする。Claude Code と同じ cc-notifier のスクリプトを、引数 `codex` を付けて呼び出す。Codex は信頼していないフックを実行しないので、cmux の外で使うマシンでは、Codex の中で `/hooks` を開いて 1 回信頼する（cmux は、cmux の中で起動した Codex のフックを確認なしで実行する）。
+`codex/hooks.json` を `~/.codex/hooks.json` からリンクする。Claude Code と同じ agent-notifier のスクリプトを、引数 `codex` を付けて呼び出す。Codex は信頼していないフックを実行しないので、cmux の外で使うマシンでは、Codex の中で `/hooks` を開いて 1 回信頼する（cmux は、cmux の中で起動した Codex のフックを確認なしで実行する）。
+
+## Antigravity の設定
+
+`antigravity/hooks.json` のフックの定義を、`~/.gemini/config/hooks.json` に混ぜ込む（`antigravity/merge-hooks.py`）。このファイルには cmux も自分の定義を書き込むので、リンクにはせず、リポジトリにある名前の定義だけを合わせる。agent-notifier のスクリプトを、引数 `agy` を付けて呼び出す。
 
 ## cmux の SSH 接続先で状態と通知を表示する
 
