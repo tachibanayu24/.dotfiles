@@ -117,6 +117,8 @@ Claude Code は、`/config` での変更、モデルの切り替え、プラグ�
 
 `claude/hooks/chrome-profile.mjs` は、Claude in Chrome の最初の操作の前に、Chrome のプロファイルを確認させる。セッションごとに、タブを指定して `https://myaccount.google.com/` を開き、同じタブでログイン中の Google アカウントを読むまで、ほかのページの操作を拒否する（ブラウザを切り替えたときと、確認から 12 時間たったときは、もう一度確認させる。`browser_batch` の中でのブラウザの切り替えは拒否する）。フックを実行できないとき（`node` が無いなど）は、Claude in Chrome の操作を止める。アカウントが話題に合うかどうかの判断は、エージェントへの指示（`agents/AGENTS.md` の「ブラウザ」）に従って Claude がする。
 
+接続されている Chrome は、複数のマシンとプロファイルにまたがり、一覧の名前（Browser 1 など）では区別できない。フックは、このマシンの Chrome の対応表（deviceId と Google アカウント。`~/.config/claude/chrome-browsers.json`。マシンごとのファイルで、リポジトリには入れない）を、拒否するときの理由に添えて、選ぶ先を示す。対応表に無いブラウザは、別のマシンの Chrome かもしれないので、アカウントを読んだあとも、このマシンのサーバー（`localhost`）以外の操作を拒否する。エージェントは、このマシンで起動したサーバーのページをそのブラウザで読めることを確かめてから、`node ~/.claude/hooks/chrome-profile.mjs set <deviceId> <アカウント>` で登録する（手順は拒否の理由に出る。`list` で一覧、`forget <deviceId>` で削除）。本人が Chrome の画面で選んだブラウザ（`switch_browser`）には、対応表を求めない。ブラウザの切り替えは、成功したあとに呼ばれる PostToolUse で確定し、確定するまでは対応表に無いブラウザと同じに扱う。使うブラウザが分からないとき（選んでおらず、最後に選ばれたブラウザの記録も無い）も同じに扱う。拡張を再インストールすると deviceId が変わることがあり、そのときは新しい deviceId を登録し直す。
+
 ほかのフックは [agent-notifier](https://github.com/tachibanayu24/agent-notifier) のスクリプトを呼び出す。ターンの終了と確認待ちを Android へ通知し、ウィジェットにセッションの状態を表示する。新しいマシンでは、agent-notifier を clone して `~/.claude/hooks/agent-notifier-hook.mjs` から `hooks/agent-notifier-hook.mjs` へ、`~/.local/bin/agent-notify` から `hooks/agent-notify.mjs` へリンクを作成し、送信先と共有シークレットを `~/.config/agent-notifier/env` に書く（このリポジトリには含めない）。`agent-notify` は LLM が本人を呼び出すためのコマンドで、呼び出す基準は `agents/AGENTS.md` にある。`~/.config/agent-notifier/env` が無いマシンでは、フックは何も送信しない。
 
 ## Codex の設定
