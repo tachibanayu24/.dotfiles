@@ -80,6 +80,9 @@ export function parse(src) {
       i = end + 1;
     } else if (c === "#" && !word) {
       while (i < src.length && src[i] !== "\n") i += 1;
+    } else if (src.startsWith("<<<", i)) {
+      for (const x of "<<<") add(x, "");    // here-string はヒアドキュメントではない
+      i += 3;
     } else if (src.startsWith("<<", i) && src[i + 2] !== "<") {
       endWord();
       const m = /^<<(-?)[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([^\s;&|<>()]+))/.exec(src.slice(i));

@@ -8,9 +8,11 @@ import { SUBST, parse, text } from "./shell.mjs";
 const KEYWORDS = new Set(["then", "do", "else", "elif", "if", "while", "until", "!", "{", "time"]);
 // 引数に書いたコマンドを実行するコマンド
 const RUNNERS = new Set(["command", "builtin", "exec", "sudo", "env", "nohup", "timeout", "nice", "caffeinate", "xargs"]);
-// 引数の文字列をシェルのコマンドとして実行するコマンド
-const SHELLS = new Set(["sh", "bash", "zsh", "ssh", "eval"]);
+const SHELLS = new Set(["sh", "bash", "zsh", "dash"]);
+// 値を取る ssh のオプション
+const SSH_VALUE = /^-[46AaCfGgKkMNnqsTtVvXxYy]*[BbcDEeFIiJLlmOoPpQRSWw]$/;
 const base = (name) => name.replace(/^.*\//, "");
+const assignment = (word) => /^[A-Za-z_]\w*=/.test(word);
 
 // kill の引数から、シグナルの指定を除いた送り先
 function targets(args) {
@@ -24,44 +26,62 @@ function targets(args) {
 function unsafeKill(args, piped) {
   if (piped) return "piped";
   if (args.some((arg) => arg.includes(SUBST))) return "substitution";
-  if (targets(args).some((target) => /^(?:0|-\d+)$/.test(target))) return "group";
+  if (targets(args).some((target) => /^(?:0+|-\d+)$/.test(target))) return "group";
   return null;
 }
 
-function inspectWords(words, piped) {
+// コマンド名の前に書ける予約語、代入、リダイレクトを除く
+function command(words) {
   let n = 0;
-  while (n < words.length && (KEYWORDS.has(words[n]) || /^[A-Za-z_]\w*=/.test(words[n]))) n += 1;
-  const name = base(words[n] ?? "");
-  const args = words.slice(n + 1);
+  for (; n < words.length; n += 1) {
+    if (/^\d*(?:[<>]|&>)/.test(words[n])) { if (/^\d*[<>&|]+$/.test(words[n])) n += 1; }
+    else if (!KEYWORDS.has(words[n]) && !assignment(words[n])) break;
+  }
+  return words.slice(n);
+}
+
+// piped は、xargs が渡す引数（ほかのコマンドの出力）で実行されること
+function inspectWords(words, piped) {
+  const [first = "", ...args] = command(words);
+  const name = base(first);
   if (name === "pkill" || name === "killall") return { why: "pattern", target: name };
   if (name === "kill") {
     const why = unsafeKill(args, piped);
     return why && { why, target: "kill" };
   }
   if (RUNNERS.has(name)) {
-    const at = args.findIndex((arg) => ["pkill", "killall", "kill"].includes(base(arg)));
-    return at < 0 ? null : inspectWords(args.slice(at), piped || name === "xargs");
-  }
-  if (SHELLS.has(name)) {
-    for (const arg of args) {
-      const found = /\s/.test(arg) || name === "eval" ? inspect(arg) : null;
-      if (found) return found;
+    if (name === "command" && /^-[vV]+$/.test(args[0] ?? "")) return null;
+    // オプション、代入、秒数を除いた先頭が、実行されるコマンド。直前が値を取りうるオプション（-u や --user）なら、その値かもしれないので次も見る
+    for (let n = 0; n < args.length; n += 1) {
+      if (args[n].startsWith("-") || assignment(args[n]) || /^\d+(?:\.\d+)?[smhd]?$/.test(args[n])) continue;
+      const found = inspectWords(args.slice(n), piped || name === "xargs");
+      if (found || !/^(?:-[A-Za-z]|--[\w-]+)$/.test(args[n - 1] ?? "")) return found;
     }
+  } else if (SHELLS.has(name)) {
+    const n = args.findIndex((arg) => /^-[A-Za-z]*c[A-Za-z]*$/.test(arg));
+    if (n >= 0 && args[n + 1] !== undefined) return inspect(args[n + 1], piped);
+  } else if (name === "eval") {
+    return inspect(args.join(" "), piped);
+  } else if (name === "ssh") {
+    // 接続先より後ろの引数は、空白でつないで接続先のシェルに渡される
+    let n = 0;
+    while (n < args.length && args[n].startsWith("-")) n += SSH_VALUE.test(args[n]) ? 2 : 1;
+    return inspect(args.slice(n + 1).join(" "), piped);
   }
   return null;
 }
 
-function inspect(command) {
+function inspect(source, piped = false) {
   let parsed;
   try {
-    parsed = parse(command);
+    parsed = parse(source);
   } catch {
     // 解釈できないコマンドは、文字の一致だけで判定する
-    const m = /(?:^|[\s;&|(`/\\])(pkill|killall)(?=\s|$)/.exec(command);
+    const m = /(?:^|[\s;&|(`/\\])(pkill|killall)(?=\s|$)/.exec(source);
     return m && { why: "pattern", target: m[1] };
   }
   for (const words of parsed) {
-    const found = inspectWords(words.map(text), false);
+    const found = inspectWords(words.map(text), piped);
     if (found) return found;
   }
   return null;
