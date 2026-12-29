@@ -244,6 +244,37 @@ link_cmux_config() {
     esac
 }
 
+# Antigravity のフックの設定には、cmux も自分の定義を書き込む。リンクにすると失われるので、リポジトリの定義だけを混ぜ込む
+set_antigravity_hooks() {
+    local src="$DOTPATH/antigravity/hooks.json" dst="$HOME/.gemini/config/hooks.json" merge="$DOTPATH/antigravity/merge-hooks.py" state bak
+    # 設定がまだ無いときは、読み込まずに書き込む（dry-run で、python3 がホームにキャッシュを作らないように）
+    if [ ! -f "$dst" ]; then
+        state=merge
+    else
+        state="$(/usr/bin/python3 "$merge" state "$src" "$dst")" || {
+            fail "Antigravity のフックの設定を読み込めませんでした: $dst"
+            return 0
+        }
+    fi
+    if [ "$state" = same ]; then
+        echo "✓ $dst"
+        return 0
+    fi
+    if [ "$CHECK" -eq 1 ]; then
+        fail "リポジトリのフックの定義と異なります: $dst"
+        return 0
+    fi
+    if [ -f "$dst" ]; then
+        ensure_backup_dir
+        bak="$BACKUP_DIR/${dst#"$HOME"/}"
+        echo "→ 退避: $dst → $bak"
+        run mkdir -p "$(dirname "$bak")"
+        run cp -p "$dst" "$bak" || { fail "退避できませんでした: $dst"; return 0; }
+    fi
+    run /usr/bin/python3 "$merge" write "$src" "$dst" || { fail "Antigravity のフックの設定を書き込めませんでした: $dst"; return 0; }
+    echo "+ ${dst}（ほかのツールの定義は残しました）"
+}
+
 # Docker Desktop の VM に割り当てるメモリ（MiB）。実メモリの半分で、上限は 16 GiB
 docker_memory_mib() {
     local mib=$(($(sysctl -n hw.memsize) / 1024 / 1024 / 2))
@@ -386,6 +417,10 @@ echo ""
 echo "=== Codex の設定 ==="
 link "$DOTPATH/codex/hooks.json" "$HOME/.codex/hooks.json"
 set_codex_config
+
+echo ""
+echo "=== Antigravity の設定 ==="
+set_antigravity_hooks
 
 echo ""
 echo "=== 自作のスキル ==="

@@ -109,6 +109,10 @@ Claude Code は、`/config` での変更、モデルの切り替え、プラグ�
 
 `codex/hooks.json` を `~/.codex/hooks.json` からリンクする。Claude Code と同じ agent-notifier のスクリプトを、引数 `codex` を付けて呼び出す。Codex は信頼していないフックを実行しないので、cmux の外で使うマシンでは、Codex の中で `/hooks` を開いて 1 回信頼する（cmux は、cmux の中で起動した Codex のフックを確認なしで実行する）。
 
+## Antigravity の設定
+
+`antigravity/hooks.json` のフックの定義を、`~/.gemini/config/hooks.json` に混ぜ込む（`antigravity/merge-hooks.py`）。このファイルには cmux も自分の定義を書き込むので、リンクにはせず、リポジトリにある名前の定義だけを合わせる。agent-notifier のスクリプトを、引数 `agy` を付けて呼び出す。
+
 ## cmux の SSH 接続先で状態と通知を表示する
 
 `cmux ssh <接続先>` で接続した先のセッションは、エージェントのフックから状態（実行中、確認待ち、待機）と通知を cmux に送る。cmux は接続のたびにそのフックを追加しようとするが、設定がシンボリックリンクだと「リンクは置き換えない」と拒否し、状態も通知も表示されなくなる。このリポジトリは設定をリンクで配布するので、cmux のフックを `claude/settings.json` と `codex/hooks.json` に取り込んである（コマンドの末尾に `#cmux-tui-journal-hook` が付いているフック）。

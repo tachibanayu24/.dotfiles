@@ -1186,6 +1186,23 @@ grep -rqx "added by a tool" "$home/.dotfiles-backup" || die "実ファイルに�
 install "$home" --headless --check > /dev/null
 echo "ok"
 
+echo "== Antigravity のフックの設定に、ほかのツールの定義を残して混ぜ込む =="
+home="$TMP/fresh-headless"
+hooks="$home/.gemini/config/hooks.json"
+grep -q '"agent-notifier"' "$hooks" || die "Antigravity のフックの定義が書き込まれていない"
+[ ! -L "$hooks" ] || die "Antigravity のフックの設定がリンクになっている"
+# cmux が自分の定義を書き込み、リポジトリの定義が古くなった状況
+echo '{"cmux": {"Stop": [{"command": "cmux hook"}]}, "agent-notifier": {"Stop": []}}' > "$hooks"
+if HOME="$home" PATH="$SAFE_PATH" /bin/bash "$ROOT/install.sh" --headless --check > "$TMP/agy.log" 2>&1; then
+    die "リポジトリと異なるフックの定義を --check が検出しなかった"
+fi
+grep -q '"Stop": \[\]' "$hooks" || die "--check が Antigravity のフックの設定を書き換えた"
+install "$home" --headless > /dev/null
+grep -q "cmux hook" "$hooks" || die "ほかのツールの定義が消えた"
+grep -q "agent-notifier-hook.mjs agy" "$hooks" || die "リポジトリの定義に合わせていない"
+install "$home" --headless --check > /dev/null || die "混ぜ込んだあとも、不一致として報告した"
+echo "ok"
+
 echo "== cmux が記録した承認を削除しない =="
 home="$TMP/fresh-desktop"
 config="$home/.config/cmux/cmux.json"

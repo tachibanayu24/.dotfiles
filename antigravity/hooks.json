@@ -1,0 +1,49 @@
+{
+  "agent-notifier": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "[ -e ~/.claude/hooks/agent-notifier-hook.mjs ] && node ~/.claude/hooks/agent-notifier-hook.mjs agy || echo '{}'",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "[ -e ~/.claude/hooks/agent-notifier-hook.mjs ] && node ~/.claude/hooks/agent-notifier-hook.mjs agy || echo '{}'",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "ask_question",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -e ~/.claude/hooks/agent-notifier-hook.mjs ] && node ~/.claude/hooks/agent-notifier-hook.mjs agy || echo '{}'",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "ask_question",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -e ~/.claude/hooks/agent-notifier-hook.mjs ] && node ~/.claude/hooks/agent-notifier-hook.mjs agy || echo '{}'",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "[ -e ~/.claude/hooks/agent-notifier-hook.mjs ] && node ~/.claude/hooks/agent-notifier-hook.mjs agy || echo '{}'",
+        "timeout": 10
+      }
+    ]
+  }
+}
