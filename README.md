@@ -101,7 +101,7 @@ Claude Code は、`/config` での変更、モデルの切り替え、プラグ�
 
 `claude/hooks/rm-rewrite.mjs` は、削除対象を実行前に確定できない `rm`（`cd` と同じコマンドにある相対パスの `dir/*`、空かもしれない変数の直下の `$VAR/*`）と、zsh 固有の `${(f)…}` のような展開フラグを拒否し、Claude に書き直させる。Claude Code はこれらの書き方に対して yolo モードでも確認を求めるので、その確認が本人に届かないようにする。
 
-`claude/hooks/kill-guard.mjs` は、停止するプロセスを実行前に確定できない書き方を拒否し、エージェントに書き直させる（Claude Code と Codex の両方に登録している）。対象は、`pkill` と `killall`、ほかのコマンドの出力をそのまま渡す `kill`（`| xargs kill`、`kill $(…)`）、PID が 0 か負の数の `kill`。macOS の `pkill` はパターンより後ろのオプションを解釈しないので、`pkill -f x -u $USER` はユーザー名を含むプロセスをすべて停止する。フックが読むのは Bash に渡すコマンドの文字列だけで、スクリプトの中から呼ぶ `pkill` は拒否できない。
+`claude/hooks/kill-guard.mjs` は、停止するプロセスを実行前に確定できない書き方を拒否し、エージェントに書き直させる（Claude Code と Codex の両方に登録している）。対象は、`pkill` と `killall`、ほかのコマンドの出力をそのまま渡す `kill`（`| xargs kill`、`kill $(…)`）、PID が 0 か負の数の `kill`。macOS の `pkill` はパターンより後ろのオプションを解釈しないので、`pkill -f x -u $USER` はユーザー名を含むプロセスをすべて停止する。フックが読むのは Bash に渡すコマンドの文字列だけで、スクリプトの中やヒアドキュメントの本文から呼ぶ `pkill` は拒否できない。
 
 `claude/hooks/chrome-profile.mjs` は、Claude in Chrome の最初の操作の前に、Chrome のプロファイルを確認させる。セッションごとに、タブを指定して `https://myaccount.google.com/` を開き、同じタブでログイン中の Google アカウントを読むまで、ほかのページの操作を拒否する（ブラウザを切り替えたときと、確認から 12 時間たったときは、もう一度確認させる。`browser_batch` の中でのブラウザの切り替えは拒否する）。フックを実行できないとき（`node` が無いなど）は、Claude in Chrome の操作を止める。アカウントが話題に合うかどうかの判断は、エージェントへの指示（`agents/AGENTS.md` の「ブラウザ」）に従って Claude がする。
 

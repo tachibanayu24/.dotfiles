@@ -1,7 +1,7 @@
 // Claude Code と Codex の PreToolUse フック。停止するプロセスを実行前に確定できない書き方を拒否し、エージェントに書き直させる。
 // 対象は、pkill と killall、ほかのコマンドの出力をそのまま渡す kill（| xargs kill、kill $(…)）、プロセスグループや全プロセスに送る kill。
 // macOS の pkill はパターンより後ろのオプションを解釈しないので、pkill -f x -u $USER は、ユーザー名を含むプロセスをすべて停止する。
-// フックが読むのは Bash に渡すコマンドの文字列だけで、スクリプトの中から呼ぶ pkill は拒否できない。
+// フックが読むのは Bash に渡すコマンドの文字列だけで、スクリプトの中やヒアドキュメントの本文（ssh host <<EOF など）から呼ぶ pkill は拒否できない。
 import { readFileSync } from "node:fs";
 import { SUBST, parse, text } from "./shell.mjs";
 
@@ -29,7 +29,7 @@ function targets(args) {
 function unsafeKill(args, piped) {
   if (piped) return "piped";
   if (args.some((arg) => arg.includes(SUBST))) return "substitution";
-  if (targets(args).some((target) => /^(?:0+|-\d+)$/.test(target))) return "group";
+  if (targets(args).some((target) => /^(?:0+$|-)/.test(target))) return "group";
   return null;
 }
 
@@ -39,8 +39,10 @@ function withoutRedirects(words) {
   for (let n = 0; n < words.length; n += 1) {
     const at = words[n].findIndex(({ c, q }) => !q && (c === "<" || c === ">"));
     if (at < 0) { kept.push(text(words[n])); continue; }
-    const head = text(words[n].slice(0, at)).replace(/&$/, "");
-    if (head && !/^\d+$/.test(head)) kept.push(head);
+    // 2> の 2 はファイルディスクリプターで、0&> の 0 は引数
+    const head = text(words[n].slice(0, at));
+    if (head.endsWith("&")) { if (head.length > 1) kept.push(head.slice(0, -1)); }
+    else if (head && !/^\d+$/.test(head)) kept.push(head);
     if (/^[<>&|]*$/.test(text(words[n].slice(at)))) n += 1;    // 対象が次の単語にある
   }
   return kept;
@@ -68,7 +70,7 @@ function inspectWords(words, piped) {
     const valued = RUNNERS.get(name);
     let n = 0;
     for (; n < args.length; n += 1) {
-      if (/^-[A-Za-z]$/.test(args[n]) && valued.includes(args[n][1])) n += 1;
+      if (/^-[A-Za-z]+$/.test(args[n]) && valued.includes(args[n].at(-1))) n += 1;
       else if (!args[n].startsWith("-") && !assignment(args[n]) && !(name === "timeout" && /^[\d.]+[smhd]?$/.test(args[n]))) break;
     }
     return inspectWords(args.slice(n), piped || name === "xargs");

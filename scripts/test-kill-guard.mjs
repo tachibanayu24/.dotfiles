@@ -50,6 +50,10 @@ const DENY = [
   "trap 'pkill -f server.py' EXIT",
   "xargs -n 1 kill",
   "sudo -n pkill x",
+  "kill -- -$PGID",
+  'kill -TERM -"$pid"',
+  "pgrep node | xargs -rn 1 kill",
+  "kill 0&>/dev/null",
   // 解釈できないコマンドでも、pkill と killall の文字があれば拒否する
   "pkill -f 'x",
 ];
