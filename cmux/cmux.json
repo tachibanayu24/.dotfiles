@@ -2,22 +2,6 @@
   "$schema": "https://raw.githubusercontent.com/manaflow-ai/cmux/main/web/data/cmux.schema.json",
   "schemaVersion": 1,
 
-  // Cmd+0 で、全セッションを一覧表示する HOME のワークスペースへ移動する（無ければ作成する）。
-  // 内容は agent-home のサーバーが提供する画面。agent-home が無いマシンでは、接続できない旨の表示になる
-  "actions": {
-    "home": {
-      "type": "workspace",
-      "title": "COMMAND CENTER",
-      "restart": "ignore",
-      "shortcut": "cmd+0",
-      "workspace": {
-        "name": "COMMAND CENTER",
-        "cwd": "~",
-        "layout": { "pane": { "surfaces": [ { "type": "browser", "name": "COMMAND CENTER", "url": "http://127.0.0.1:4810/" } ] } }
-      }
-    }
-  },
-
   // 端末の見た目（フォント、配色、透過、余白）とキーバインドは ghostty/config から読み込まれる。
   // ここには cmux 固有の設定を書く。書いていない項目は cmux の既定値になる。
 

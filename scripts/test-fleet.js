@@ -165,64 +165,8 @@ assert.equal(dirtyOf({ ...far, branch: "main", dirty: false }), false);
 assert.equal(branchOf({ id: "unknown", remote: far.remote }), "");
 // 接続先で実行中のエージェントの数
 
-// COMMAND CENTER の位置。cmux が番号を割り当てない位置（9 行目以降で、最後ではない行）に配置する
-const { homePlace } = vm.runInContext("({homePlace})", ctx);
 const plain = (v) => JSON.parse(JSON.stringify(v)); // vm の中で作られた値を、vm の外の値に変換して比較する
-const ws10 = Array.from({ length: 10 }, (_, i) => ({ id: "w" + i, group: i >= 7 ? "g" : null }));
-const rows10 = ws10.map((x) => ({ kind: "ws", wsId: x.id, groupId: x.group }));
-const home = { id: "home", group: null };
-// 最後の行の直前へ、最後の行と同じグループに入れて配置する
-assert.deepEqual(plain(homePlace([home, ...ws10], home, rows10)),
-  { group: "g", order: [...ws10.slice(0, 9).map((x) => x.id), "home", "w9"] });
-// 既にその位置にあれば、移動しない
-const placed = { id: "home", group: "g" };
-assert.equal(homePlace([...ws10.slice(0, 9), placed, ws10[9]], placed, rows10), null);
-// 行が 9 に満たないあいだは、グループの外の最後
-const ws3 = ws10.slice(0, 3);
-assert.deepEqual(plain(homePlace([placed, ...ws3], placed, rows10.slice(0, 3))), { group: null, order: ["w0", "w1", "w2", "home"] });
-assert.equal(homePlace([...ws3, home], home, rows10.slice(0, 3)), null);
-// ピン留めされていれば移動しない。無ければ何もしない
-assert.equal(homePlace([home, ...ws10], { ...home, pinned: true }, rows10), null);
-assert.equal(homePlace(ws10, null, rows10), null);
-
-// 並びの監視。移動先が確定してから 1 回だけ移動し、ドラッグの直後（並びを先に描画しているあいだ）は移動しない
-const { keepHome, homeWorkspace, setOrderOverride } = vm.runInContext("({keepHome, homeWorkspace, setOrderOverride})", ctx);
-const center = { id: "m-home", title: "COMMAND CENTER" };
-const plainRows = Array.from({ length: 10 }, (_, i) => ({ id: "r" + i }));
-listed = [center, ...plainRows];
-const moves = () => sent.filter(([verb]) => verb === "workspace.reorder_many").map(([, p]) => JSON.parse(p.workspace_ids));
-sent.length = 0;
-epoch = 3000; keepHome();
-epoch = 3001; keepHome();
-assert.equal(moves().length, 0); // 移動先がまだ確定していない
-epoch = 3002; keepHome();
-assert.deepEqual(moves(), [[...plainRows.slice(0, 9).map((x) => x.id), "m-home", "r9"]]);
-epoch = 3003; keepHome();
-assert.equal(moves().length, 1); // 本体の反映を待つあいだは、指示を重ねて送らない
-listed = [...plainRows.slice(0, 9), center, plainRows[9]];
-epoch = 3010; keepHome();
-assert.equal(moves().length, 1); // 既にその位置にあれば移動しない
-// ドラッグの直後。描画中の並びが本体と異なるあいだは移動しない
-epoch = 3020;
-setOrderOverride(["r9", ...plainRows.slice(0, 9).map((x) => x.id), "m-home"]);
-for (; epoch < 3023; epoch += 1) keepHome();
-assert.equal(moves().length, 1);
-// 本体の並びが一致したら、移動先が確定するのを待ってから移動する
-listed = [plainRows[9], ...plainRows.slice(0, 9), center];
-for (epoch = 3030; epoch < 3034; epoch += 1) keepHome();
-assert.deepEqual(moves()[1], ["r9", ...plainRows.slice(0, 8).map((x) => x.id), "m-home", "r8"]);
-// 本体に反映されなければ、同じ指示の再送は回数を限る。並びが変われば、もう一度移動する
-for (epoch = 3040; epoch < 3140; epoch += 1) keepHome();
-assert.equal(moves().length, 4, "反映されない移動を再送し続けた");
-listed = [{ id: "r10" }, ...listed];
-for (; epoch < 3143; epoch += 1) keepHome();
-assert.equal(moves().length, 5, "並びが変わったのに、移動し直していない");
-// 同じタイトルのワークスペースが 2 つあっても、並びによらず同じものを対象にする
-const twin = { id: "a-home", title: "COMMAND CENTER" };
-listed = [center, twin];
-assert.equal(homeWorkspace().id, "a-home");
-listed = [twin, center];
-assert.equal(homeWorkspace().id, "a-home");
+const { setOrderOverride } = vm.runInContext("({setOrderOverride})", ctx);
 // 先に描画した並びは、あとからワークスペースが増えても、本体の並びが一致すれば解除される
 const { visibleWorkspaces } = vm.runInContext("({visibleWorkspaces})", ctx);
 listed = [{ id: "x1" }, { id: "x2" }];
@@ -287,7 +231,6 @@ const texts = (nodes) => nodes.flatMap((n) => n.texts);
 const withText = (nodes, text, action) => nodes.filter((n) => n.on[action] && texts(walk({ ...n, menu: undefined })).includes(text));
 groups = [{ id: "g", name: "work", anchorId: "anchor", collapsed: false }];
 listed = [
-  { id: "home", title: "COMMAND CENTER" },
   { id: "a", title: "alpha", color: "#3c4a6f", selected: true, unread: 12, branch: "feat/y", dirty: true, ports: [3000, 3001], tabs: [{}, {}],
     pr: { number: 7, status: "open", url: "https://example.com/7" }, agents: [{ kind: "codex", status: "needs_input", surfaceId: "pane" }] },
   { id: "anchor", title: "work", group: "g", description: "" },
@@ -299,13 +242,13 @@ listed = [
 ];
 selected = "a";
 const machine = (remote, docker) => {
-  listed[2].description = "@sys " + JSON.stringify({ at: epoch, name: "here", bat: { pct: 50, ac: true }, cpu: { pct: 95 }, mem: { pct: 75 },
+  listed[1].description = "@sys " + JSON.stringify({ at: epoch, name: "here", bat: { pct: 50, ac: true }, cpu: { pct: 95 }, mem: { pct: 75 },
     net: { down: 2e6, up: 3e3 }, github: { rev: 1, pr: 2, failed: 1, iss: 0 }, load: { a: [240, 9000] }, remote, docker });
 };
 machine({ name: "box", up: true, disk: { pct: 10 }, agents: { run: 1, all: 3 }, docker: { n: 2 }, net: { down: 1, up: 2 } },
   { n: 3, cpu: 12, mem: 2148, cap: 8192, disk: [35687, 23864], top: [["app", 2, 2048], ["lonely", 1, 100]], more: 4 });
 let drawn = draw();
-for (const text of ["COMMAND CENTER", "alpha", "WAIT", "feat/y", "#7", ":3000+", "240%", "8.8G", "WORK", "member one", "member two", "lost", "beta",
+for (const text of ["alpha", "WAIT", "feat/y", "#7", ":3000+", "240%", "8.8G", "WORK", "member one", "member two", "lost", "beta",
   "here", "50%+", "DOCKER", "3 containers", "app", "×2", "+4 more", "Close", "Rename Group"]) {
   assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
 }

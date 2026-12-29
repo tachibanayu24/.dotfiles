@@ -857,85 +857,19 @@ const buildEntries = (ws) => {
   return [...pinned, ...rest];
 };
 
-// COMMAND CENTER（Cmd+0 で開く全セッションの一覧画面。`agent-home` が提供する）のワークスペース。
-// 一覧には含めず、一覧の上に「0」の行として表示する。cmux の設定のアクションが、この名前で作成する
-const HOME_TITLE = "COMMAND CENTER";
-const isHome = (w) => !!w && w.title === HOME_TITLE;
-// 同じタイトルのワークスペースが 2 つあっても、並びに左右されないように id で 1 つに決める
-const homeWorkspace = computed(() =>
-  (data.workspaces() ?? []).filter(isHome).sort((a, b) => (a.id < b.id ? -1 : 1))[0] ?? null);
-
-const allEntries = computed(() => buildEntries(visibleWorkspaces()));
-const flatEntries = computed(() => {
-  const home = homeWorkspace()?.id;
-  return home ? allEntries().filter((e) => e.wsId !== home) : allEntries();
-});
+const flatEntries = computed(() => buildEntries(visibleWorkspaces()));
 
 // Cmd+数字で移動できる行の番号。本体と同じ数え方にしている: 表示中の通常の行に上から 1〜8、
 // 最後の行は常に 9。グループの見出しと、折りたたんだグループの中の行は数えない。
 // 本体は番号を渡さないので、ここで数え直している（manaflow-ai/cmux#41741）
-// HOME も本体では 1 行として数えられるので、数えるときは含め、表示するときに除く
 const shortcutDigits = computed(() => {
-  const ids = allEntries().filter((e) => e.kind === "ws").map((e) => e.wsId);
+  const ids = flatEntries().filter((e) => e.kind === "ws").map((e) => e.wsId);
   const out = new Map();
   ids.forEach((id, i) => {
     if (i < 8) out.set(id, i + 1);
     else if (i === ids.length - 1) out.set(id, 9);
   });
-  out.delete(homeWorkspace()?.id);
   return out;
-});
-
-// HOME に番号が割り当てられると、ほかの行の番号が 1 つずれる。本体が番号を割り当てない位置（9 行目以降で、最後ではない行）へ
-// HOME を移動して、ほかの行が 1〜8 と 9 をそのまま使えるようにする。移動先は最後の行の直前で、最後の行が
-// グループの中なら同じグループに入れる（HOME は一覧に表示しないので、どのグループにあっても見た目は変わらない）。
-// 行が 9 に満たないあいだは、グループの外の最後に配置する（HOME が Cmd+9 でも開くだけで、ほかの行の番号はずれない）。
-// rows は、一覧に表示している行（HOME を除く）。戻り値は、移動先のグループと並び（移動が不要なら null）
-function homePlace(ws, home, rows) {
-  if (!home || home.pinned) return null;
-  const ids = ws.map((w) => w.id);
-  const others = ids.filter((id) => id !== home.id);
-  const last = rows.length >= 9 ? rows[rows.length - 1] : null;
-  const group = last?.groupId ?? null;
-  const at = last ? others.indexOf(last.wsId) : others.length;
-  if (at < 0) return null;
-  const order = [...others.slice(0, at), home.id, ...others.slice(at)];
-  if ((home.group ?? null) === group && order.join(",") === ids.join(",")) return null;
-  return { group, order };
-}
-
-// 並びが変わったら HOME を移動し直す。
-//   - ドラッグの直後で、並びを先に描画しているあいだ（orders）は移動しない。描画中の並びを基に移動すると、
-//     本体へ反映される途中のドラッグの結果を上書きする
-//   - 移動先が HOME_SETTLE 秒変わらなかったときにだけ移動する。本体へ反映される途中の並べ替えを、古い並びで上書きしない
-//   - 本体の反映を待つあいだ（HOME_WAIT 秒）は、同じ指示を重ねて送らない。HOME_TRIES 回送っても
-//     反映されなければ、並びが変わって移動先が変わるまで送らない
-const HOME_SETTLE = 2;
-const HOME_WAIT = 3;
-const HOME_TRIES = 3;
-let homeWanted = null; // { key, since, tries }
-let homeMovedAt = -HOME_WAIT;
-const keepHome = computed(() => {
-  const home = homeWorkspace();
-  const ws = visibleWorkspaces();
-  const place = orders.keys().length ? null : homePlace(ws, home, flatEntries().filter((e) => e.kind === "ws"));
-  const t = now();
-  if (!place) {
-    homeWanted = null;
-    return 0;
-  }
-  const key = JSON.stringify(place);
-  if (homeWanted?.key !== key) homeWanted = { key, since: t, tries: 0 };
-  if (t - homeWanted.since < HOME_SETTLE || t - homeMovedAt < HOME_WAIT) return 0;
-  if (homeWanted.tries >= HOME_TRIES) return 0;
-  homeWanted.tries += 1;
-  homeMovedAt = t;
-  if ((home.group ?? null) !== place.group) {
-    if (place.group) cmux("workspace.group.add", { group_id: place.group, workspace_id: home.id });
-    else cmux("workspace.group.remove", { workspace_id: home.id });
-  }
-  cmux("workspace.reorder_many", { workspace_ids: JSON.stringify(place.order) });
-  return t;
 });
 
 // --- drop resolution ---------------------------------------------------------
@@ -1144,8 +1078,6 @@ const rowLoadColor = (value, limits, w) =>
 const LEAD = 8; // 行の左端の、状態の点の幅
 const WATERMARK = 46; // 行の背景に表示する番号の大きさ
 const WATERMARK_DROP = 2; // 番号を中央から下げる量
-const HOME_ROW = 26; // HOME の行の高さ
-const HOME_MARK = 30; // HOME の行の背景に表示する 0 の大きさ
 const digitOf = (w) => String(shortcutDigits().get(w?.id) ?? "");
 
 // 番号の無い行（9 個目以降で、最後ではない行）には、番号の代わりに動物の絵文字を背景に表示する。
@@ -1432,36 +1364,10 @@ function groupEditRow(groupId) {
     .fixed();
 }
 
-// HOME の行。ほかの行と同じ枠で、番号の位置に 0 を表示する
-function homeRow(w) {
-  return ZStack({ alignment: "trailing" }, [
-    HStack({ spacing: 0 }, [
-      Spacer({ minLength: 0 }),
-      Text("0").font(HOME_MARK).weight("black").italic().lineLimit(1).fixedSize().color(TEXT).opacity(0.14),
-    ]).frame({ maxWidth: "infinity", height: HOME_ROW }).paddingHorizontal(8),
-    HStack({ spacing: 6 }, [
-      Image("square.grid.2x2.fill").font(10).color(SUBTEXT),
-      Text(HOME_TITLE).font(12).weight("bold").color(TEXT).lineLimit(1).fixedSize(),
-      // 並びの監視を、この行が表示されているあいだだけ実行する
-      Text(() => (keepHome(), "")).font(1),
-      Spacer({ minLength: 0 }),
-    ]).frame({ maxWidth: "infinity" }),
-  ])
-    .paddingHorizontal(8)
-    .cornerRadius(4)
-    .background(() => rowFill(w(), isSelected(w()), false))
-    .hoverBackground(() => rowFill(w(), isSelected(w()), true))
-    .borderColor(() => rowBorder(w(), isSelected(w())))
-    .borderWidth(1)
-    .frame({ maxWidth: "infinity" })
-    .onTap(() => selectWorkspace(w()?.id));
-}
-
 // --- root ------------------------------------------------------------------------
 sidebar(() =>
   VStack({ spacing: 4 }, [
   header(),
-  ForEach({ items: () => (homeWorkspace() ? [homeWorkspace().id] : []), key: (id) => id }, () => homeRow(homeWorkspace)),
   Reorderable(
     {
       items: flatEntries,
