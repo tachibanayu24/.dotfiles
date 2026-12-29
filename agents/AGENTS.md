@@ -20,6 +20,11 @@
 - プロセスは、自分が起動したものだけを、PID とコマンドを確かめてから `kill <PID>` で停止する
     - `pkill`、`killall`、`| xargs kill`、`kill $(…)` を使わない（ほかのセッションや本人のアプリを巻き込む。フックが拒否する）
     - サブエージェントへの依頼文にも、このルールを書く
+- ほかのセッションや本人と共有しているものを、まとめて消したり閉じたりしない（フックが拒否する。必要なら理由を添えて本人に頼む）
+    - 本体の作業ツリーでの `git reset --hard`、`git clean -f`、`git checkout -- `、`git restore`、`git stash drop`（自分の worktree の中ではよい）
+    - `docker volume prune`、`docker system prune`、本体の作業ツリーでの `docker compose down -v`（自分が作ったボリュームは `docker volume rm <名前>` で削除する）
+    - 端末のワークスペースやウィンドウをまとめて閉じる操作、DB の削除（`dropdb`、`DROP DATABASE`）、マシンやアプリの停止
+    - `rsync --delete` は、先に `--dry-run` で削除の対象を確かめてから、`RSYNC_DELETE_CHECKED=1` を付けて実行する
 - 次の場合は止めて確認する
     - 意図しないことの発生（本人の判断や行動が変わるものに限る）
         - 本人に関係がなく、知らなくても困らないものは、止めず、報告もしない

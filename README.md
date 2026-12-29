@@ -101,7 +101,19 @@ Claude Code は、`/config` での変更、モデルの切り替え、プラグ�
 
 `claude/hooks/rm-rewrite.mjs` は、削除対象を実行前に確定できない `rm`（`cd` と同じコマンドにある相対パスの `dir/*`、空かもしれない変数の直下の `$VAR/*`）と、zsh 固有の `${(f)…}` のような展開フラグを拒否し、Claude に書き直させる。Claude Code はこれらの書き方に対して yolo モードでも確認を求めるので、その確認が本人に届かないようにする。
 
-`claude/hooks/kill-guard.mjs` は、停止するプロセスを実行前に確定できない書き方を拒否し、エージェントに書き直させる（Claude Code と Codex の両方に登録している）。対象は、`pkill` と `killall`、ほかのコマンドの出力をそのまま渡す `kill`（`| xargs kill`、`kill $(…)`）、PID が 0 か負の数の `kill`。macOS の `pkill` はパターンより後ろのオプションを解釈しないので、`pkill -f x -u $USER` はユーザー名を含むプロセスをすべて停止する。フックが読むのは Bash に渡すコマンドの文字列だけで、スクリプトの中やヒアドキュメントの本文から呼ぶ `pkill` は拒否できない。
+`claude/hooks/command-guard.mjs` は、戻せない操作のうち、対象が広いか、対象を実行前に確定できない書き方を拒否し、エージェントに書き直させる（Claude Code と Codex の両方に登録している）。`.zshrc` の `preexec` のガードは対話のシェルにしか効かないので、エージェントにはこのフックで同じ役割を持たせる。
+
+| 対象 | 拒否する書き方 | 許可する書き方 |
+|---|---|---|
+| プロセスの停止 | `pkill`、`killall`、`\| xargs kill`、`kill $(…)`、PID が 0 か負の数の `kill` | PID を確かめたあとの `kill <PID>` |
+| Git | 本体の作業ツリーでの `reset --hard`、`clean -f`、`checkout -- `、`restore`、`stash drop`。場所を問わず `stash clear` | linked worktree の中での同じ操作 |
+| Docker | `volume prune`、`system prune`、本体の作業ツリーでの `compose down -v` | `volume rm <名前>`、linked worktree の中での `compose down -v` |
+| 端末 | `cmux close-window`、`cmux close-workspace` を 1 回のコマンドで複数、`workspace-group delete --close-workspaces`、`tmux kill-server` | `cmux close-workspace` を 1 つ |
+| DB | `dropdb`、`DROP DATABASE` | |
+| マシン | `shutdown`、`reboot`、`pmset sleepnow`、`launchctl bootout`、`osascript` でのアプリの終了 | |
+| `rsync --delete` | dry-run の無いもの | `--dry-run` を付けたもの、確かめたあとの `RSYNC_DELETE_CHECKED=1 rsync …` |
+
+`sudo`、`env`、`timeout`、`xargs`、`bash -c`、`ssh`、`eval`、`trap` を経由する形も判定する。macOS の `pkill` はパターンより後ろのオプションを解釈しないので、`pkill -f x -u $USER` はユーザー名を含むプロセスをすべて停止する。フックが読むのは Bash に渡すコマンドの文字列だけで、スクリプトの中やヒアドキュメントの本文から呼ぶコマンドは拒否できない。拒否された操作が必要なときは、本人が入力欄で `!` を付けて実行する。
 
 `claude/hooks/chrome-profile.mjs` は、Claude in Chrome の最初の操作の前に、Chrome のプロファイルを確認させる。セッションごとに、タブを指定して `https://myaccount.google.com/` を開き、同じタブでログイン中の Google アカウントを読むまで、ほかのページの操作を拒否する（ブラウザを切り替えたときと、確認から 12 時間たったときは、もう一度確認させる。`browser_batch` の中でのブラウザの切り替えは拒否する）。フックを実行できないとき（`node` が無いなど）は、Claude in Chrome の操作を止める。アカウントが話題に合うかどうかの判断は、エージェントへの指示（`agents/AGENTS.md` の「ブラウザ」）に従って Claude がする。
 

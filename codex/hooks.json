@@ -159,7 +159,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -e ~/.claude/hooks/kill-guard.mjs ] || node ~/.claude/hooks/kill-guard.mjs",
+            "command": "[ ! -e ~/.claude/hooks/command-guard.mjs ] || node ~/.claude/hooks/command-guard.mjs",
             "timeout": 10
           }
         ]

@@ -64,9 +64,9 @@ if grep -n "/Users/" claude/settings.json codex/hooks.json agents/AGENTS.md; the
 echo "== rm を書き直させるフック =="
 node scripts/test-rm-rewrite.mjs
 
-echo "== プロセスの停止を書き直させるフック =="
-node scripts/test-kill-guard.mjs
-python3 -c 'import json,sys; ok=lambda f: "kill-guard.mjs" in open(f).read(); sys.exit(not (ok("claude/settings.json") and ok("codex/hooks.json")))' || die "プロセスの停止のフックが登録されていない"
+echo "== 危険なコマンドを書き直させるフック =="
+node scripts/test-command-guard.mjs
+python3 -c 'import json,sys; ok=lambda f: "command-guard.mjs" in open(f).read(); sys.exit(not (ok("claude/settings.json") and ok("codex/hooks.json")))' || die "危険なコマンドのフックが登録されていない"
 
 echo "== Chrome のプロファイルを確認させるフック =="
 node scripts/test-chrome-profile.mjs
@@ -1084,7 +1084,7 @@ for mode in desktop headless; do
     assert_link "$home/.claude/statusline.sh" "$ROOT/claude/statusline.sh"
     assert_link "$home/.claude/settings.json" "$ROOT/claude/settings.json"
     assert_link "$home/.claude/hooks/rm-rewrite.mjs" "$ROOT/claude/hooks/rm-rewrite.mjs"
-    assert_link "$home/.claude/hooks/kill-guard.mjs" "$ROOT/claude/hooks/kill-guard.mjs"
+    assert_link "$home/.claude/hooks/command-guard.mjs" "$ROOT/claude/hooks/command-guard.mjs"
     assert_link "$home/.claude/hooks/chrome-profile.mjs" "$ROOT/claude/hooks/chrome-profile.mjs"
     assert_link "$home/.codex/hooks.json" "$ROOT/codex/hooks.json"
     assert_link "$home/.claude/skills/local-cleanup" "$ROOT/agents/skills/local-cleanup"
