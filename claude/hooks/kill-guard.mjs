@@ -6,8 +6,11 @@ import { readFileSync } from "node:fs";
 import { SUBST, parse, text } from "./shell.mjs";
 
 const KEYWORDS = new Set(["then", "do", "else", "elif", "if", "while", "until", "!", "{", "time"]);
-// 引数に書いたコマンドを実行するコマンド
-const RUNNERS = new Set(["command", "builtin", "exec", "sudo", "env", "nohup", "timeout", "nice", "caffeinate", "xargs"]);
+// 引数に書いたコマンドを実行するコマンドと、値を取るオプション
+const RUNNERS = new Map(Object.entries({
+  command: "", builtin: "", nohup: "", exec: "a", sudo: "ughpCDRTU", env: "uCPS",
+  timeout: "sk", nice: "n", caffeinate: "tw", xargs: "IJLnPRSsEd",
+}));
 const SHELLS = new Set(["sh", "bash", "zsh", "dash"]);
 // 値を取る ssh のオプション
 const SSH_VALUE = /^-[46AaCfGgKkMNnqsTtVvXxYy]*[BbcDEeFIiJLlmOoPpQRSWw]$/;
@@ -30,13 +33,23 @@ function unsafeKill(args, piped) {
   return null;
 }
 
-// コマンド名の前に書ける予約語、代入、リダイレクトを除く
+// 引用符の外のリダイレクト（2>/dev/null、<<< x、-1>/dev/null の > 以降）を除いた単語の並び
+function withoutRedirects(words) {
+  const kept = [];
+  for (let n = 0; n < words.length; n += 1) {
+    const at = words[n].findIndex(({ c, q }) => !q && (c === "<" || c === ">"));
+    if (at < 0) { kept.push(text(words[n])); continue; }
+    const head = text(words[n].slice(0, at)).replace(/&$/, "");
+    if (head && !/^\d+$/.test(head)) kept.push(head);
+    if (/^[<>&|]*$/.test(text(words[n].slice(at)))) n += 1;    // 対象が次の単語にある
+  }
+  return kept;
+}
+
+// コマンド名の前に書ける予約語と代入を除く
 function command(words) {
   let n = 0;
-  for (; n < words.length; n += 1) {
-    if (/^\d*(?:[<>]|&>)/.test(words[n])) { if (/^\d*[<>&|]+$/.test(words[n])) n += 1; }
-    else if (!KEYWORDS.has(words[n]) && !assignment(words[n])) break;
-  }
+  while (n < words.length && (KEYWORDS.has(words[n]) || assignment(words[n]))) n += 1;
   return words.slice(n);
 }
 
@@ -51,17 +64,21 @@ function inspectWords(words, piped) {
   }
   if (RUNNERS.has(name)) {
     if (name === "command" && /^-[vV]+$/.test(args[0] ?? "")) return null;
-    // オプション、代入、秒数を除いた先頭が、実行されるコマンド。直前が値を取りうるオプション（-u や --user）なら、その値かもしれないので次も見る
-    for (let n = 0; n < args.length; n += 1) {
-      if (args[n].startsWith("-") || assignment(args[n]) || /^\d+(?:\.\d+)?[smhd]?$/.test(args[n])) continue;
-      const found = inspectWords(args.slice(n), piped || name === "xargs");
-      if (found || !/^(?:-[A-Za-z]|--[\w-]+)$/.test(args[n - 1] ?? "")) return found;
+    // オプションとその値、代入、timeout の秒数を除いた先頭が、実行されるコマンド
+    const valued = RUNNERS.get(name);
+    let n = 0;
+    for (; n < args.length; n += 1) {
+      if (/^-[A-Za-z]$/.test(args[n]) && valued.includes(args[n][1])) n += 1;
+      else if (!args[n].startsWith("-") && !assignment(args[n]) && !(name === "timeout" && /^[\d.]+[smhd]?$/.test(args[n]))) break;
     }
+    return inspectWords(args.slice(n), piped || name === "xargs");
   } else if (SHELLS.has(name)) {
     const n = args.findIndex((arg) => /^-[A-Za-z]*c[A-Za-z]*$/.test(arg));
     if (n >= 0 && args[n + 1] !== undefined) return inspect(args[n + 1], piped);
   } else if (name === "eval") {
     return inspect(args.join(" "), piped);
+  } else if (name === "trap") {
+    return inspect(args.find((arg) => !arg.startsWith("-")) ?? "", piped);
   } else if (name === "ssh") {
     // 接続先より後ろの引数は、空白でつないで接続先のシェルに渡される
     let n = 0;
@@ -81,7 +98,7 @@ function inspect(source, piped = false) {
     return m && { why: "pattern", target: m[1] };
   }
   for (const words of parsed) {
-    const found = inspectWords(words.map(text), piped);
+    const found = inspectWords(withoutRedirects(words), piped);
     if (found) return found;
   }
   return null;
