@@ -306,6 +306,15 @@
       {
         "hooks": [
           {
+            "type": "command",
+            "command": "[ ! -e ~/.claude/hooks/agent-notifier-hook.mjs ] || node ~/.claude/hooks/agent-notifier-hook.mjs",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
             "async": true,
             "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'claude' 'PermissionRequest' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
             "timeout": 5,
@@ -327,6 +336,15 @@
       }
     ],
     "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -e ~/.claude/hooks/agent-notifier-hook.mjs ] || node ~/.claude/hooks/agent-notifier-hook.mjs",
+            "timeout": 10
+          }
+        ]
+      },
       {
         "hooks": [
           {
