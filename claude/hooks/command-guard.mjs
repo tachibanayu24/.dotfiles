@@ -134,7 +134,8 @@ function compose(args, state, assigned) {
   let file = false;
   let n = 0;
   for (; n < args.length && args[n].startsWith("-"); n += 1) {
-    const [option, inline] = args[n].split(/=(.*)/s);
+    // -f と -p は、値を続けて書ける（-fcompose.yml）
+    const [option, inline] = /^-[fp]./.test(args[n]) ? [args[n].slice(0, 2), args[n].slice(2)] : args[n].split(/=(.*)/s);
     const value = inline ?? args[n + 1] ?? "$";
     // プロジェクトのディレクトリは、--project-directory か、最初の -f のファイルがある場所
     if (option === "--project-directory") { dir = within(state, value); file = true; }
@@ -199,7 +200,7 @@ function sql(name, args) {
   return runs && DROP.test(args.join(" ")) ? { why: "database", target: "DROP DATABASE" } : null;
 }
 
-function inspectWords(words, state, inherited = []) {
+function inspectWords(words, state, inherited = [], op = "") {
   const found = command(words);
   const { name, args } = found;
   const assigned = [...inherited, ...found.assigned];
@@ -208,7 +209,8 @@ function inspectWords(words, state, inherited = []) {
   if (name === "cd" || name === "pushd") {
     const to = args.find((arg) => !arg.startsWith("-"));
     // 移動に失敗すると、続きは元のディレクトリで実行されるので、存在しない行き先は分からないものとして扱う
-    const dir = to ? within(state, to) : null;
+    // && や || の後ろの cd は実行されるとは限らないので、同じく分からないものとして扱う
+    const dir = to && !/&&|\|\|/.test(op) ? within(state, to) : null;
     state.dir = dir && exists(dir) ? dir : null;
   } else if (name === "popd") {
     state.dir = null;
@@ -216,13 +218,16 @@ function inspectWords(words, state, inherited = []) {
     if (name === "command" && /^-[vV]+$/.test(args[0] ?? "")) return null;
     // オプションとその値、代入、timeout の秒数を除いた先頭が、実行されるコマンド
     const valued = RUNNERS.get(name);
+    let { dir } = state;
     let n = 0;
     for (; n < args.length; n += 1) {
+      // env -C と sudo -D は、実行するディレクトリを変える
+      if ((name === "env" && args[n] === "-C") || (name === "sudo" && args[n] === "-D")) dir = within(state, args[n + 1] ?? "$");
       if (/^-[A-Za-z]+$/.test(args[n]) && valued.includes(args[n].at(-1))) n += 1;
       else if (assignment(args[n])) assigned.push(args[n]);
       else if (!args[n].startsWith("-") && !(name === "timeout" && /^[\d.]+[smhd]?$/.test(args[n]))) break;
     }
-    return inspectWords(args.slice(n), { ...state, piped: state.piped || name === "xargs", closes: state.closes }, assigned);
+    return inspectWords(args.slice(n), { ...state, dir, piped: state.piped || name === "xargs" }, assigned);
   } else if (SHELLS.has(name)) {
     const n = args.findIndex((arg) => /^-[A-Za-z]*c[A-Za-z]*$/.test(arg));
     if (n >= 0 && args[n + 1] !== undefined) return inspect(args[n + 1], { ...state });
@@ -257,12 +262,12 @@ function inspect(source, state) {
       else if (mark === ")" && outer.length) state.dir = outer.pop();
     }
     const plain = withoutRedirects(words);
-    const found = inspectWords(plain, state);
+    const found = inspectWords(plain, state, [], words.op);
     if (found) return found;
     // echo 'DROP DATABASE x' | psql と psql <<< 'DROP DATABASE x' のように、DB のクライアントに渡す SQL
     const raw = words.map(text);
     const client = raw.some((word) => CLIENTS.includes(base(word)));
-    const piped = /^\|&?$/.test(words.op) ? said : "";
+    const piped = /^\|&?\s*$/.test(words.op) ? said : "";
     said = ["echo", "printf"].includes(command(plain).name) ? raw.join(" ") : "";
     if (client && said === "" && DROP.test(`${piped} ${raw.join(" ")}`)) return { why: "database", target: "DROP DATABASE" };
   }
