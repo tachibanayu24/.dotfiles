@@ -38,6 +38,11 @@
             "type": "command",
             "command": "[ ! -e ~/.claude/hooks/rm-rewrite.mjs ] || node ~/.claude/hooks/rm-rewrite.mjs",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "[ ! -e ~/.claude/hooks/kill-guard.mjs ] || node ~/.claude/hooks/kill-guard.mjs",
+            "timeout": 10
           }
         ]
       },
