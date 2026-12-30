@@ -532,7 +532,7 @@ function dockerSection(docker, owner) {
     VStack({ spacing: 5, alignment: "leading" }, [
       HStack({ spacing: 6 }, [
         Text("MEM").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
-        Text(() => (pct() === null ? "--" : sizeText(docker().mem)))
+        Text(() => (docker()?.mem == null ? "--" : sizeText(docker().mem)))
           .font(13).monospaced().weight("bold").color(color).lineLimit(1).fixedSize(),
         Text(() => (pct() === null ? "" : "/ " + sizeText(docker().cap)))
           .font(10).monospaced().color(FAINT).lineLimit(1).fixedSize(),

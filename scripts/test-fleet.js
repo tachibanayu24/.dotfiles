@@ -118,6 +118,8 @@ assert.ok(MASCOTS.includes(pickMascots([id]).get(id)));
 // Docker のセクション。メモリは VM の割り当てに対する割合で表す
 const { dockerPct } = vm.runInContext("({dockerPct})", ctx);
 assert.equal(dockerPct({ mem: 2419, cap: 7837 }), 31);
+assert.equal(dockerPct({ mem: 1536, cap: 8192 }), 19);
+assert.equal(dockerPct({ mem: 1536, cap: null }), null);
 assert.equal(dockerPct({ n: 0 }), null);
 assert.equal(sizeText(2419), "2.4G");
 assert.equal(sizeText(179), "179M");
@@ -288,6 +290,10 @@ machine(undefined, { n: 3, cpu: 12, mem: 2148, cap: 8192, top: [["app", 2, 2048]
 assert.deepEqual(dials(draw()), ["/" + fleet().cap], "接続先が無いのに、稼働計を 2 つ表示している");
 assert.ok(!texts(draw()).includes("here"), "接続先が無いのに、マシンの名前を表示している");
 assert.ok(texts(draw()).includes("12:00"));
+// VM のメモリを取得できなくても、コンテナの使用量は表示する
+machine(undefined, { n: 2, cpu: 2, mem: 1536, cap: null });
+const unknownCap = texts(draw());
+assert.deepEqual(unknownCap.slice(unknownCap.lastIndexOf("MEM") + 1, unknownCap.lastIndexOf("MEM") + 3), ["1.5G", ""]);
 // 接続先のコンテナは、手元のものとは別の区画に、マシンの名前を付けて表示する。接続先にコンテナが無ければ、区画を表示しない
 machine({ name: "box", up: true, disk: { pct: 10 }, docker: { n: 1, cpu: 3, mem: 512, cap: 16384, top: [["voice", 1, 512]], more: 0 } },
   { n: 3, cpu: 12, mem: 2148, cap: 8192, top: [["app", 2, 2048]], more: 0 });

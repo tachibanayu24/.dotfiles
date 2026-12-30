@@ -41,14 +41,14 @@ REMOTE_INTERVAL = 15  # 別のマシンの状態を再取得する間隔
 REMOTE_MAX_AGE = 60
 REMOTE_TIMEOUT = 30
 PROBE_SECONDS = 20  # 接続先での収集の締め切り。間に合わなかった値は省く。接続の時間を足しても REMOTE_TIMEOUT に収まるようにする
-PROBE_PATIENCE = 8  # 接続先で docker の応答を待つ秒数。2 回待っても PROBE_SECONDS に収まるようにする
+PROBE_PATIENCE = 8  # 接続先で docker ps と stats の応答を待つ秒数。info の 2 秒を足しても PROBE_SECONDS に収まるようにする
 # パスワードの入力を求めず、接続できない相手は早めに諦める。取得のたびに接続し直さないよう、接続を再利用する
 # 再利用している接続が切れていたら（スリープ、回線の切り替え）、15 秒で検出して再接続する
 SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
                "-o", "ControlMaster=auto",
                "-o", "ControlPath=" + os.path.expanduser("~/.cache/cmux-sidebar-feed-%C.sock"), "-o", "ControlPersist=60")
 PROBE_PATH = ("/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/.local/bin"))
-RESOLVE_SECONDS = 60  # 書き込み先を探し直す間隔
+RESOLVE_SECONDS = 60  # 端末の所属先を調べ直す間隔
 GIVE_UP = 6  # cmux への接続にこの回数続けて失敗したら終了する
 TAKEOVER_SECONDS = 15  # 前の cmux が起動したプロセスの終了を待つ秒数
 LOG = os.path.expanduser("~/.cache/cmux-sidebar-feed.log")  # 集計の不具合の記録
@@ -89,7 +89,10 @@ def memory(total):
 def cpu(cores):
     """全プロセスの使用率の合計をコア数で割った概算値を返す。"""
     shares = sh("ps", "-A", "-o", "%cpu=").split()
-    return {"pct": min(100, round(sum(float(x) for x in shares) / cores))} if shares and cores else None
+    try:
+        return {"pct": min(100, round(sum(float(x) for x in shares) / cores))} if shares and cores else None
+    except (ValueError, OverflowError):
+        return None
 
 
 def gpu():
@@ -118,7 +121,10 @@ def counters():
         fields = line.split()
         # utun（VPN）の行には Address の列が無いので、列は行末から数える（末尾は Ibytes Opkts Oerrs Obytes Coll）
         if len(fields) >= 9 and fields[2].startswith("<Link"):
-            return route.group(1), int(fields[-5]), int(fields[-2])
+            try:
+                return route.group(1), int(fields[-5]), int(fields[-2])
+            except ValueError:
+                return None
     return None
 
 
@@ -349,7 +355,7 @@ def docker_disk(now=None):
 def docker_usage(disk=True, patience=None):
     """実行中のコンテナの数、CPU、メモリ、ディスクと、compose のプロジェクトごとの内訳を返す。Docker から取得できなければ None。
 
-    メモリの上限は、コンテナに制限が無ければ VM に割り当てた量になる。内訳はメモリの多い順。
+    メモリの使用率の分母は、コンテナごとの上限に関係なく VM の総メモリ。内訳はメモリの多い順。
     ディスクは取得に時間がかかるので、disk=False で省略できる。patience は、応答を待つ時間の上限（秒）。
     """
     if not shutil.which("docker"):
@@ -370,13 +376,17 @@ def docker_usage(disk=True, patience=None):
                            capture_output=True, text=True, timeout=min(30, patience or 30))
     if stats.returncode != 0:
         return None
-    share, used, cap, groups = 0.0, 0.0, 0.0, {}
+    try:
+        total = int(sh("docker", "info", "--format", "{{.MemTotal}}", timeout=min(2, patience or 2)))
+        cap = round(total / 2**20) if total > 0 else None
+    except (ValueError, OverflowError):
+        cap = None
+    share, used, groups = 0.0, 0.0, {}
     for line in stats.stdout.splitlines():
         fields = line.split("\t")
         if len(fields) != 3 or fields[0] not in projects:
             continue
-        usage, _, limit = fields[2].partition("/")
-        memory, ceiling = megabytes(usage), megabytes(limit)
+        memory = megabytes(fields[2].partition("/")[0])
         try:
             percent = float(fields[1].rstrip("%"))
         except ValueError:
@@ -385,12 +395,11 @@ def docker_usage(disk=True, patience=None):
             continue
         share += percent
         used += memory
-        cap = max(cap, ceiling or 0)
         group = groups.setdefault(projects[fields[0]], [0, 0.0])
         group[0] += 1
         group[1] += memory
     ranked = sorted(groups.items(), key=lambda item: -item[1][1])
-    return {"n": sum(count for count, _ in groups.values()), "cpu": round(share), "mem": round(used), "cap": round(cap),
+    return {"n": sum(count for count, _ in groups.values()), "cpu": round(share), "mem": round(used), "cap": cap,
             "top": [[name, count, round(memory)] for name, (count, memory) in ranked[:DOCKER_TOP]],
             "more": max(0, len(ranked) - DOCKER_TOP), "disk": disk}
 
@@ -614,7 +623,7 @@ def main():
     total = int(sh("sysctl", "-n", "hw.memsize") or 0)
     # 別のマシンの状態と並べたときに見分けるための、このマシンの名前
     name = sh("scutil", "--get", "LocalHostName").strip() or None
-    target, resolved_at, misses = None, 0.0, 0
+    misses = 0
     owners, owners_at = None, 0.0
     own_ports, own_ports_at = None, 0.0
     before, before_at = counters(), time.time()
@@ -626,13 +635,6 @@ def main():
         net = rate(before, after, at - before_at)
         before, before_at = after, at
 
-        if not target or at - resolved_at >= RESOLVE_SECONDS:
-            (reached, target), resolved_at = carrier(), at
-            misses = 0 if reached else misses + 1
-            if misses >= GIVE_UP:
-                return
-        if not target:
-            continue  # グループが無いか、どのアンカーにも人が書いた説明文がある
         payload = {"at": int(at), "name": name, "bat": battery(), "cpu": cpu(cores), "mem": memory(total),
                    "gpu": gpu(), "disk": disk(), "net": net, "github": github.latest()}
         containers = docker.latest()
@@ -653,8 +655,13 @@ def main():
         if owners:
             payload["load"] = workspace_load(owners)
         note = MARK + json.dumps(payload, separators=(",", ":"))
-        if not sh(CMUX, "workspace-action", "--workspace", target, "--action", "set-description", "--description", note):
-            target = None  # 書き込み先が無くなった。次の周期で探し直す
+        # 収集中に人が説明文を編集することがあるので、書き込む直前に毎回確認する
+        reached, target = carrier()
+        misses = 0 if reached else misses + 1
+        if misses >= GIVE_UP:
+            return
+        if target:
+            sh(CMUX, "workspace-action", "--workspace", target, "--action", "set-description", "--description", note)
 
 
 if __name__ == "__main__":
