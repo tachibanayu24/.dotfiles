@@ -258,7 +258,7 @@ for (const text of ["33%", "61%", "26%", "97%", "10%"]) assert.ok(texts(drawn).i
 const { swapColor } = vm.runInContext("({swapColor})", ctx);
 assert.deepEqual([24, 25, 50].map(swapColor), ["#7aa2f7", "#e0af68", "#f7768e"]);
 for (const text of ["alpha", "WAIT", "feat/y", "#7", ":3000+", "240%", "8.8G", "WORK", "member one", "member two", "lost", "beta",
-  "here", "50%+", "DOCKER", "3 containers", "app", "×2", "+4 more", "Close", "Rename Group"]) {
+  "here", "50%+", "🐳", "app", "×2", "+4 more", "Close", "Rename Group"]) {
   assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
 }
 assert.ok(!texts(drawn).includes("OFFLINE"));
@@ -290,19 +290,22 @@ assert.ok(texts(draw()).includes("12:00"));
 machine({ name: "box", up: true, disk: { pct: 10 }, docker: { n: 1, cpu: 3, mem: 512, cap: 16384, top: [["voice", 1, 512]], more: 0 } },
   { n: 3, cpu: 12, mem: 2148, cap: 8192, top: [["app", 2, 2048]], more: 0 });
 drawn = draw();
-assert.equal(texts(drawn).filter((text) => text === "DOCKER").length, 2, "接続先のコンテナの区画が無い");
-for (const text of ["app", "voice", "1 container", "3 containers", "512M"]) assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
+assert.equal(texts(drawn).filter((text) => text === "🐳").length, 2, "接続先のコンテナの区画が無い");
+// コンテナの数は、印、マシンの名前に続けて、数字だけを表示する（単位はアイコン）
+const heads = texts(drawn).map((text, i, all) => (text === "🐳" ? all.slice(i + 1, i + 5) : null)).filter(Boolean);
+assert.deepEqual(heads, [["laptopcomputer", "here", "shippingbox", "3"], ["server.rack", "box", "shippingbox", "1"]], "Docker の区画の見出しが期待と異なる");
+for (const text of ["app", "voice", "512M"]) assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
 // 接続先があるときは、手元の区画（メーターと Docker）にも、マシンの名前を付ける
 assert.equal(texts(drawn).filter((text) => text === "here").length, 2, "手元の Docker の区画に、マシンの名前が無い");
 const named = texts(drawn).filter((text) => text === "box").length;
 machine({ name: "box", up: true, disk: { pct: 10 }, docker: { n: 0 } }, { n: 3, cpu: 12, mem: 2148, cap: 8192, top: [["app", 2, 2048]], more: 0 });
 drawn = draw();
-assert.equal(texts(drawn).filter((text) => text === "DOCKER").length, 1);
+assert.equal(texts(drawn).filter((text) => text === "🐳").length, 1);
 assert.equal(named, texts(drawn).filter((text) => text === "box").length + 1, "コンテナの区画に、接続先の名前が無い");
 machine({ name: "box", up: false });
 drawn = draw();
 assert.ok(texts(drawn).includes("OFFLINE"), "接続できないマシンを OFFLINE と表示していない");
-assert.ok(!texts(drawn).includes("DOCKER"));
+assert.ok(!texts(drawn).includes("🐳"));
 
 sent.length = 0;
 withText(drawn, "beta", "onDoubleTap")[0].on.onTap({});

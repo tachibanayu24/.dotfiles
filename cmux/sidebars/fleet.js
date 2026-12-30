@@ -489,6 +489,9 @@ const dockerPct = (d) => (d?.cap ? Math.min(100, Math.round((d.mem / d.cap) * 10
 const DOCKER_CELLS = 24; // 全体の目盛りの数
 const DOCKER_ROW_CELLS = 8; // 内訳の目盛りの数。全体の使用量に対する割合
 const RECLAIM_WARN = 20 * 1024; // 削除できる量がこれ以上なら黄にする（MB）
+// Docker の区画の印。サイドバーが表示できる画像は SF Symbols だけで、Docker のロゴは表示できない
+// （Nerd Font の字形は、文字として渡しても描画されなかった）。代わりに、クジラの絵文字を使う
+const DOCKER_MARK = "🐳";
 function cells(count, lit, color, size) {
   return HStack({ spacing: 1 }, Array.from({ length: count }, (_, i) =>
     Rectangle()
@@ -506,13 +509,15 @@ function dockerSection(docker, owner) {
     Rectangle({ height: 14 }).fill("clear"),
     // 見出し。グループの見出しと見た目をそろえる
     HStack({ spacing: 5 }, [
-      Text("DOCKER").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
+      Text(DOCKER_MARK).font(10).lineLimit(1).fixedSize(),
       ForEach({ items: () => (owner.name() ? [owner.name()] : []), key: (name) => name }, (name) => HStack({ spacing: 5 }, [
         Image(owner.icon).font(8).color(owner.color),
         Text(() => String(name())).font(9).monospaced().weight("bold").color(owner.color).lineLimit(1).truncation("tail"),
       ])),
       Rectangle({ height: 1 }).fill(GHOST).frame({ maxWidth: "infinity" }),
-      Text(() => (docker()?.n ?? 0) + (docker()?.n === 1 ? " container" : " containers")).font(9).monospaced().weight("bold").color(owner.color).lineLimit(1).fixedSize(),
+      // コンテナの数。マシンの名前が省略されないように、単位は文字ではなくアイコンで表す
+      Image("shippingbox").font(8).color(owner.color),
+      Text(() => String(docker()?.n ?? 0)).font(9).monospaced().weight("bold").color(owner.color).lineLimit(1).fixedSize(),
     ]).paddingLeading(8).paddingTrailing(8).paddingTop(7).paddingBottom(3).frame({ maxWidth: "infinity" }),
     // 全体
     VStack({ spacing: 5, alignment: "leading" }, [
