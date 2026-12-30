@@ -175,12 +175,19 @@ cat > "$STUB/docker" <<'DOCKER'
 case "$1" in
     ps)
         [ "$DOCKER_MODE" = empty ] && exit 0
+        [ "$DOCKER_MODE" = limited ] && { printf 'aaa\tapp-db-1\tapp\nbbb\tapp-web-1\tapp\n'; exit 0; }
         printf 'aaa\tapp-db-1\tapp\nbbb\tapp-web-1\tapp\nccc\tlonely\t\n' ;;
+    info)
+        [ "$2" = --format ] && [ "$3" = '{{.MemTotal}}' ] || exit 1
+        [ "$DOCKER_MODE" = noinfo ] && exit 1
+        [ "$DOCKER_MODE" = invalid ] && { echo -1; exit 0; }
+        echo 8589934592 ;;
     system)
         [ "$DOCKER_MODE" = nodisk ] && exit 1
         [ "$DOCKER_MODE" = slowdisk ] && { echo asked >> "$DOCKER_ASKED"; exec /usr/bin/python3 -c 'import time; time.sleep(5)'; }
         printf '25.4GB\t18.42GB (72%%)\n31.38MB\t49.15kB (0%%)\n4.412GB\t1.43GB (32%%)\n7.577GB\t5.173GB\n' ;;
     stats)
+        [ "$DOCKER_MODE" = limited ] && { printf 'aaa\t1.50%%\t768MiB / 1GiB\nbbb\t0.25%%\t768MiB / 1GiB\n'; exit 0; }
         printf 'aaa\t1.50%%\t512MiB / 8GiB\nbbb\t0.25%%\t1.5GiB / 8GiB\nccc\t10.00%%\t100MiB / 8GiB\nzzz\t50.00%%\t9GiB / 8GiB\n' ;;
     *) exit 1 ;;
 esac
@@ -197,6 +204,15 @@ disk = [35687, 23864]
 # プロジェクトごとにまとめ、メモリの多い順に並べる。compose でないコンテナは名前で表示する。一覧に無いコンテナは数えない
 assert usage() == {"n": 3, "cpu": 12, "mem": 2148, "cap": 8192,
                    "top": [["app", 2, 2048], ["lonely", 1, 100]], "more": 0, "disk": disk}, usage()
+# どのコンテナにも 1 GiB の制限があっても、VM のメモリは 8 GiB
+os.environ["DOCKER_MODE"] = "limited"
+found = usage(disk=False, patience=feed["PROBE_PATIENCE"])
+assert found["mem"] == 1536 and found["cap"] == 8192, found
+# VM の総メモリを取得できなくても、使用量は返す
+for mode in ("noinfo", "invalid"):
+    os.environ["DOCKER_MODE"] = mode
+    found = usage()
+    assert found["mem"] == 2148 and found.get("cap") is None, found
 os.environ["DOCKER_MODE"] = "empty"
 assert usage() == {"n": 0, "disk": disk}, "コンテナが無いときの値が期待と異なる"
 # ディスクの使用量だけ取得できなくても、ほかの値は返す
@@ -216,6 +232,41 @@ assert usage() is None, "Docker が停止しているのに値を返した"
 PY
 rm "$STUB/docker"
 
+echo "== サイドバーの CPU 使用率と通信量の欠測 =="
+/usr/bin/python3 - <<'PY'
+import json
+import runpy
+from unittest.mock import patch
+
+main = runpy.run_path("cmux/sidebar-feed.py")["main"]
+feed = main.__globals__
+notes = []
+received = iter(["100", "200", "-", "400", "500"])
+
+def sh(*cmd, **kwargs):
+    if cmd[0] == "sysctl":
+        return "2"
+    if cmd[0] == "ps":
+        return "10.0\n20.0\n" if notes else "10.0\n-\n"
+    if cmd[0] == "route":
+        return "interface: en0"
+    if cmd[0] == "netstat":
+        return f"en0 1500 <Link#14> 111 0 {next(received)} 333 0 500 0"
+    if cmd[0] == feed["CMUX"] and cmd[1] == "workspace-action":
+        notes.append(json.loads(cmd[-1].removeprefix("@sys ")))
+        return "ok"
+    return ""
+
+ticks = iter([True, True, True, True, False])
+with patch.dict(feed, sh=sh, cmux_pid=lambda: 1, take_lock=lambda host: True, alive=lambda host: next(ticks),
+                carrier=lambda: (True, "anchor"), agent_states=lambda: None), \
+     patch("threading.Thread.start"), patch("time.sleep") as sleep, patch("time.time", lambda: 100 + 5 * sleep.call_count):
+    main()
+# 取得できなかった項目だけを欠測にする。通信量は、累計を 2 回続けて取得できたら復帰する
+assert [note["cpu"] for note in notes] == [None, {"pct": 15}, {"pct": 15}, {"pct": 15}], notes
+assert [note["net"] for note in notes] == [{"down": 160, "up": 0}, None, None, {"down": 160, "up": 0}], notes
+PY
+
 echo "== サイドバーの通信量 =="
 cat > "$STUB/route" <<'ROUTE'
 #!/bin/sh
@@ -227,6 +278,8 @@ echo "Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes  
 case "$3" in
     en0) echo "en0        1500  <Link#14>   aa:bb:cc:dd:ee:ff 111 0 222222 333 0 444444 0" ;;
     utun5) echo "utun5      1280  <Link#25>                     111 0 222222 333 0 444444 0" ;;
+    en1) echo "en1        1500  <Link#15>   aa:bb:cc:dd:ee:ff 111 0 - 333 0 444444 0" ;;
+    en2) echo "en2        1500  <Link#16>   aa:bb:cc:dd:ee:ff 111 0 222222 333 0 - 0" ;;
 esac
 NETSTAT
 chmod +x "$STUB/route" "$STUB/netstat"
@@ -240,8 +293,50 @@ assert counters() == ("en0", 222222, 444444), counters()
 # VPN のインターフェースの行には Address の列が無い
 os.environ["FAKE_INTERFACE"] = "utun5"
 assert counters() == ("utun5", 222222, 444444), counters()
+for interface in ("en1", "en2"):
+    os.environ["FAKE_INTERFACE"] = interface
+    assert counters() is None, "送受信の一方のバイト数が分からないのに値を返した"
 PY
 rm "$STUB/route" "$STUB/netstat"
+
+echo "== サイドバーのアンカーの説明文 =="
+/usr/bin/python3 - <<'PY'
+import json
+import runpy
+from unittest.mock import patch
+
+main = runpy.run_path("cmux/sidebar-feed.py")["main"]
+feed = main.__globals__
+anchor = {"ref": "anchor", "description": ""}
+writes = []
+
+def sh(*cmd, **kwargs):
+    if cmd[0] == "sysctl":
+        return "1"
+    if cmd[0] != feed["CMUX"]:
+        return ""
+    if cmd[1] == "workspace-group":
+        return json.dumps({"groups": [{"anchor_workspace_ref": "anchor"}]})
+    if cmd[1] == "workspace":
+        return json.dumps({"workspaces": [anchor]})
+    if cmd[1] == "workspace-action":
+        writes.append(cmd[-1])
+        anchor["description"] = cmd[-1]
+        return "ok"
+    return ""
+
+def agents():
+    # 2 回目の収集中に、人がアンカーの説明文を書き換えた
+    if writes:
+        anchor["description"] = "作業メモ"
+
+ticks = iter([True, True, False])
+with patch.dict(feed, sh=sh, cmux_pid=lambda: 1, take_lock=lambda host: True, alive=lambda host: next(ticks), agent_states=agents), \
+     patch("threading.Thread.start"), patch("time.sleep") as sleep, patch("time.time", lambda: 100 + 5 * sleep.call_count):
+    main()
+assert len(writes) == 1 and writes[0].startswith("@sys "), writes
+assert anchor["description"] == "作業メモ", "人が書いた説明文を上書きした"
+PY
 
 echo "== サイドバーのエージェント状態 =="
 cat > "$STUB/agent-board" <<'BOARD'
