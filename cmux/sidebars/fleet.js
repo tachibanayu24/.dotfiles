@@ -490,8 +490,17 @@ const DOCKER_CELLS = 24; // 全体の目盛りの数
 const DOCKER_ROW_CELLS = 8; // 内訳の目盛りの数。全体の使用量に対する割合
 const RECLAIM_WARN = 20 * 1024; // 削除できる量がこれ以上なら黄にする（MB）
 // Docker の区画の印。サイドバーが表示できる画像は SF Symbols だけで、Docker のロゴは表示できない
-// （Nerd Font の字形は、文字として渡しても描画されなかった）。代わりに、クジラの絵文字を使う
-const DOCKER_MARK = "🐳";
+// （Nerd Font の字形は、文字として渡しても描画されなかった）。代わりに、ロゴの形（積んだコンテナと、その下のクジラの胴体）を
+// 四角形で描く。コンテナは、下から 5 個、3 個、1 個
+const DOCKER_BLUE = "#2496ed"; // Docker のロゴの青
+const DOCKER_STACK = ["...#.", ".###.", "#####"];
+function dockerMark() {
+  const box = (on) => Rectangle().fill(on ? DOCKER_BLUE : "clear").frame({ width: 2, height: 2 });
+  return VStack({ spacing: 1, alignment: "leading" }, [
+    ...DOCKER_STACK.map((row) => HStack({ spacing: 1 }, [...row].map((cell) => box(cell === "#")))),
+    Rectangle().fill(DOCKER_BLUE).frame({ width: 17, height: 3 }).cornerRadius(1.5),
+  ]);
+}
 function cells(count, lit, color, size) {
   return HStack({ spacing: 1 }, Array.from({ length: count }, (_, i) =>
     Rectangle()
@@ -509,7 +518,7 @@ function dockerSection(docker, owner) {
     Rectangle({ height: 14 }).fill("clear"),
     // 見出し。グループの見出しと見た目をそろえる
     HStack({ spacing: 5 }, [
-      Text(DOCKER_MARK).font(10).lineLimit(1).fixedSize(),
+      dockerMark(),
       ForEach({ items: () => (owner.name() ? [owner.name()] : []), key: (name) => name }, (name) => HStack({ spacing: 5 }, [
         Image(owner.icon).font(8).color(owner.color),
         Text(() => String(name())).font(9).monospaced().weight("bold").color(owner.color).lineLimit(1).truncation("tail"),

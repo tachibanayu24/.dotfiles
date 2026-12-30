@@ -256,9 +256,11 @@ assert.deepEqual(texts(drawn).filter((text) => meters.includes(text)).slice(0, 1
 for (const text of ["33%", "61%", "26%", "97%", "10%"]) assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
 // スワップは、物理メモリに対する割合なので、25% から黄、50% から赤にする
 const { swapColor } = vm.runInContext("({swapColor})", ctx);
+// Docker の印は、コンテナを下から 5 個、3 個、1 個積んだ形
+assert.equal(vm.runInContext("DOCKER_STACK.join('/')", ctx), "...#./.###./#####");
 assert.deepEqual([24, 25, 50].map(swapColor), ["#7aa2f7", "#e0af68", "#f7768e"]);
 for (const text of ["alpha", "WAIT", "feat/y", "#7", ":3000+", "240%", "8.8G", "WORK", "member one", "member two", "lost", "beta",
-  "here", "50%+", "🐳", "app", "×2", "+4 more", "Close", "Rename Group"]) {
+  "here", "50%+", "app", "×2", "+4 more", "Close", "Rename Group"]) {
   assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
 }
 assert.ok(!texts(drawn).includes("OFFLINE"));
@@ -290,9 +292,11 @@ assert.ok(texts(draw()).includes("12:00"));
 machine({ name: "box", up: true, disk: { pct: 10 }, docker: { n: 1, cpu: 3, mem: 512, cap: 16384, top: [["voice", 1, 512]], more: 0 } },
   { n: 3, cpu: 12, mem: 2148, cap: 8192, top: [["app", 2, 2048]], more: 0 });
 drawn = draw();
-assert.equal(texts(drawn).filter((text) => text === "🐳").length, 2, "接続先のコンテナの区画が無い");
-// コンテナの数は、印、マシンの名前に続けて、数字だけを表示する（単位はアイコン）
-const heads = texts(drawn).map((text, i, all) => (text === "🐳" ? all.slice(i + 1, i + 5) : null)).filter(Boolean);
+// Docker の区画の見出しは、印（四角形で描くので文字は無い）、マシンの名前、コンテナのアイコンと数。そのあとに MEM が続く
+const dockerHeads = (nodes) => texts(nodes).map((text, i, all) => (text === "shippingbox" && all[i + 2] === "MEM" ? all.slice(i - 2, i + 2) : null))
+  .filter(Boolean);
+assert.equal(dockerHeads(drawn).length, 2, "接続先のコンテナの区画が無い");
+const heads = dockerHeads(drawn);
 assert.deepEqual(heads, [["laptopcomputer", "here", "shippingbox", "3"], ["server.rack", "box", "shippingbox", "1"]], "Docker の区画の見出しが期待と異なる");
 for (const text of ["app", "voice", "512M"]) assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
 // 接続先があるときは、手元の区画（メーターと Docker）にも、マシンの名前を付ける
@@ -300,12 +304,12 @@ assert.equal(texts(drawn).filter((text) => text === "here").length, 2, "手元�
 const named = texts(drawn).filter((text) => text === "box").length;
 machine({ name: "box", up: true, disk: { pct: 10 }, docker: { n: 0 } }, { n: 3, cpu: 12, mem: 2148, cap: 8192, top: [["app", 2, 2048]], more: 0 });
 drawn = draw();
-assert.equal(texts(drawn).filter((text) => text === "🐳").length, 1);
+assert.equal(dockerHeads(drawn).length, 1);
 assert.equal(named, texts(drawn).filter((text) => text === "box").length + 1, "コンテナの区画に、接続先の名前が無い");
 machine({ name: "box", up: false });
 drawn = draw();
 assert.ok(texts(drawn).includes("OFFLINE"), "接続できないマシンを OFFLINE と表示していない");
-assert.ok(!texts(drawn).includes("🐳"));
+assert.equal(dockerHeads(drawn).length, 0);
 
 sent.length = 0;
 withText(drawn, "beta", "onDoubleTap")[0].on.onTap({});
