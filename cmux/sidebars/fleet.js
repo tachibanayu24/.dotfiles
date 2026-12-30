@@ -4,9 +4,9 @@
 //
 //   - 上に、時計と稼働計。針は、実行中のエージェントの数を指す。横に、現在の状態の継続時間、
 //     直近 30 分の稼働率と最高値
-//   - その下に、マシンの状態（バッテリー、CPU、メモリ、通信量）と GitHub の件数。数値は cmux/sidebar-feed.py が渡す
+//   - その下に、マシンの状態（バッテリー、CPU、メモリ、GPU、ディスク、通信量）と GitHub の件数。数値は cmux/sidebar-feed.py が渡す
 //   - 別のマシンで開発するときの接続先（REMOTE_DEV_HOST）があれば、その下に区切って、接続先の状態を表示する
-//     （コンテナの数、CPU、メモリ、ディスク、通信量）。接続できなければ OFFLINE。接続先があるときは、稼働計をマシンごとに
+//     （コンテナの数、スワップ、CPU、メモリ、GPU、ディスク、通信量）。接続できなければ OFFLINE。接続先があるときは、稼働計をマシンごとに
 //     1 つずつ並べる（左がこのマシン、右が接続先）
 //   - 一覧の下に、Docker の使用状況（全体と、compose のプロジェクトごとの内訳）。接続先にコンテナがあれば、その下に、接続先の分を
 //     マシンの名前を付けて表示する
@@ -258,6 +258,7 @@ function rowSpark(w) {
 // 右には、直近 30 分の稼働率と、現在の状態（稼働中 / 停止中）の継続時間を表示する。
 const TRUNKS = new Set(["main", "master", "trunk", "develop"]);
 const REMOTE_COLOR = "#7dcfff"; // 別のマシンを表す色
+const LOCAL_COLOR = "#f5a9c8"; // このマシンを表す色。別のマシンと並べる箇所（見出し、稼働計、Docker の区画）に使う
 const REMOTE_NEON = "#00e5ff"; // 別のマシンのワークスペースの枠線。ぼかしや影は付けず、色だけで目立たせる
 // 別のマシンに接続したワークスペース（cmux ssh）なら、その接続情報。手元のものは null
 const remoteOf = (w) => (w?.remote?.target ? w.remote : null);
@@ -411,11 +412,13 @@ const streakReadout = () => readout(() => (fleet().run > 0 ? "RUN" : "STOP"),
   () => (fleet().streak ? spanText(fleet().t - fleet().streak.since) : ""), () => (fleet().run > 0 ? RUN_COLOR : STOP_COLOR));
 
 // --- マシンの状態 -------------------------------------------------------------------
-// バッテリー、CPU、メモリ、通信量。サイドバー自身は取得できないので、外部の常駐プロセス（cmux/sidebar-feed.py）が
+// バッテリー、CPU、メモリ、GPU、ディスク、通信量。サイドバー自身は取得できないので、外部の常駐プロセス（cmux/sidebar-feed.py）が
 // 5 秒おきに、グループのアンカーの説明文へ `@sys {JSON}` を書き込む。ここではその値を読んで描画する
 const SYS_CELLS = 8;
 // 値が大きいほど危険な項目（CPU、メモリ）の色
 const loadColor = (pct) => (pct >= 90 ? "#f7768e" : pct >= 70 ? "#e0af68" : "#7aa2f7");
+// スワップの色。値は物理メモリに対する割合なので、CPU やメモリより低い値で色を変える
+const swapColor = (pct) => (pct >= 50 ? "#f7768e" : pct >= 25 ? "#e0af68" : "#7aa2f7");
 // 値が小さいほど危険な項目（バッテリー）の色
 const chargeColor = (pct) => (pct <= 15 ? "#f7768e" : pct <= 30 ? "#e0af68" : "#9ece6a");
 
@@ -448,6 +451,16 @@ function meter(label, read, colorOf) {
   ]).frame({ maxWidth: "infinity" });
 }
 
+// 現在の通信量（ビット毎秒）。回線速度の計測値ではない
+function netMeter(net) {
+  return HStack({ spacing: 4 }, [
+    sysLabel("NET"),
+    Spacer({ minLength: 0 }),
+    sysValue(() => (net() ? "↓" + rateText(net().down) : "--"), () => (net() ? "#73daca" : FAINT)),
+    sysValue(() => (net() ? "↑" + rateText(net().up) : ""), SUBTEXT),
+  ]).frame({ maxWidth: "infinity" });
+}
+
 function githubRow(github) {
   // マシンのメーターとは意味が違うので、名前の代わりにアイコンで表示する
   const item = (icon, key, ...extra) => HStack({ spacing: 4 }, [
@@ -476,7 +489,6 @@ const dockerPct = (d) => (d?.cap ? Math.min(100, Math.round((d.mem / d.cap) * 10
 const DOCKER_CELLS = 24; // 全体の目盛りの数
 const DOCKER_ROW_CELLS = 8; // 内訳の目盛りの数。全体の使用量に対する割合
 const RECLAIM_WARN = 20 * 1024; // 削除できる量がこれ以上なら黄にする（MB）
-const DOCKER_BLUE = "#7dcfff";
 function cells(count, lit, color, size) {
   return HStack({ spacing: 1 }, Array.from({ length: count }, (_, i) =>
     Rectangle()
@@ -484,8 +496,8 @@ function cells(count, lit, color, size) {
       .opacity(() => (i < lit() ? 1 : 0.55))
       .frame(size)));
 }
-// owner は、別のマシンのコンテナを表示するときの、マシンの名前（値を返す関数）。手元のコンテナでは渡さない
-function dockerSection(docker, owner = null) {
+// owner は、コンテナが動いているマシン。{ icon, color, name }。name は値を返す関数で、空を返すあいだは名前を表示しない
+function dockerSection(docker, owner) {
   const pct = () => dockerPct(docker());
   const color = () => (pct() === null ? FAINT : loadColor(pct()));
   const rows = () => list(docker()?.top).map((row) => ({ name: row[0], count: row[1], mem: row[2] }));
@@ -495,10 +507,12 @@ function dockerSection(docker, owner = null) {
     // 見出し。グループの見出しと見た目をそろえる
     HStack({ spacing: 5 }, [
       Text("DOCKER").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
-      ...(owner ? [Image("server.rack").font(8).color(REMOTE_COLOR),
-        Text(() => String(owner() ?? "")).font(9).monospaced().weight("bold").color(REMOTE_COLOR).lineLimit(1).truncation("tail")] : []),
+      ForEach({ items: () => (owner.name() ? [owner.name()] : []), key: (name) => name }, (name) => HStack({ spacing: 5 }, [
+        Image(owner.icon).font(8).color(owner.color),
+        Text(() => String(name())).font(9).monospaced().weight("bold").color(owner.color).lineLimit(1).truncation("tail"),
+      ])),
       Rectangle({ height: 1 }).fill(GHOST).frame({ maxWidth: "infinity" }),
-      Text(() => (docker()?.n ?? 0) + (docker()?.n === 1 ? " container" : " containers")).font(9).monospaced().weight("bold").color(DOCKER_BLUE).lineLimit(1).fixedSize(),
+      Text(() => (docker()?.n ?? 0) + (docker()?.n === 1 ? " container" : " containers")).font(9).monospaced().weight("bold").color(owner.color).lineLimit(1).fixedSize(),
     ]).paddingLeading(8).paddingTrailing(8).paddingTop(7).paddingBottom(3).frame({ maxWidth: "infinity" }),
     // 全体
     VStack({ spacing: 5, alignment: "leading" }, [
@@ -539,7 +553,7 @@ function dockerSection(docker, owner = null) {
         Spacer({ minLength: 0 }),
         cells(DOCKER_ROW_CELLS,
           () => (docker()?.mem ? Math.max(1, Math.round((row().mem / docker().mem) * DOCKER_ROW_CELLS)) : 0),
-          () => DOCKER_BLUE, { width: 3, height: 7 }),
+          () => owner.color, { width: 3, height: 7 }),
         Text(() => sizeText(row().mem)).font(11).monospaced().weight("bold").color(TEXT).lineLimit(1).fixedSize()
           .frame({ width: 40 }),
       ])
@@ -567,7 +581,7 @@ function sysPanel() {
   return VStack({ spacing: 4, alignment: "leading" }, [
     // 別のマシンの区画が下に並ぶときだけ、このマシンにも見出しを付けて見分けられるようにする
     ForEach({ items: () => (sysData()?.remote && sysData()?.name ? ["name"] : []), key: (k) => k }, () =>
-      machineHeading("laptopcomputer", () => String(sysData()?.name ?? ""), SUBTEXT)),
+      machineHeading("laptopcomputer", () => String(sysData()?.name ?? ""), LOCAL_COLOR)),
     HStack({ spacing: 10 }, [
       // + は給電中
       meter("BAT", (d) => (d.bat ? { pct: d.bat.pct, suffix: d.bat.ac ? "+" : "" } : null), chargeColor),
@@ -575,13 +589,11 @@ function sysPanel() {
     ]),
     HStack({ spacing: 10 }, [
       meter("MEM", (d) => d.mem ?? null, loadColor),
-      // 現在の通信量（ビット毎秒）。回線速度の計測値ではない
-      HStack({ spacing: 4 }, [
-        sysLabel("NET"),
-        Spacer({ minLength: 0 }),
-        sysValue(() => (net() ? "↓" + rateText(net().down) : "--"), () => (net() ? "#73daca" : FAINT)),
-        sysValue(() => (net() ? "↑" + rateText(net().up) : ""), SUBTEXT),
-      ]).frame({ maxWidth: "infinity" }),
+      meter("GPU", (d) => d.gpu ?? null, loadColor),
+    ]),
+    HStack({ spacing: 10 }, [
+      meter("DSK", (d) => d.disk ?? null, loadColor),
+      netMeter(net),
     ]),
   ]).paddingTop(4);
 }
@@ -597,22 +609,21 @@ function remotePanel(remote) {
       ForEach({ items: () => (up() ? [] : ["down"]), key: (k) => k }, () => sysValue("OFFLINE", LOAD_HIGH)),
       ForEach({ items: () => (up() && remote().docker ? ["docker"] : []), key: (k) => k }, () => HStack({ spacing: 4 }, [
         Image("shippingbox").font(8).color(FAINT),
-        sysValue(() => String(remote()?.docker?.n ?? 0), () => (remote()?.docker?.n ? DOCKER_BLUE : FAINT)),
+        sysValue(() => String(remote()?.docker?.n ?? 0), () => (remote()?.docker?.n ? REMOTE_COLOR : FAINT)),
       ])),
     ]).paddingTop(6),
-    // 並びは手元のマシンのメーターとそろえる。バッテリーの位置にはディスクを表示する
+    // 並びは手元のマシンのメーターとそろえる。バッテリーの位置にはスワップを表示する
     HStack({ spacing: 10 }, [
-      meter("DSK", far("disk"), loadColor),
+      meter("SWP", far("swap"), swapColor),
       meter("CPU", far("cpu"), loadColor),
     ]),
     HStack({ spacing: 10 }, [
       meter("MEM", far("mem"), loadColor),
-      HStack({ spacing: 4 }, [
-        sysLabel("NET"),
-        Spacer({ minLength: 0 }),
-        sysValue(() => (net() ? "↓" + rateText(net().down) : "--"), () => (net() ? "#73daca" : FAINT)),
-        sysValue(() => (net() ? "↑" + rateText(net().up) : ""), SUBTEXT),
-      ]).frame({ maxWidth: "infinity" }),
+      meter("GPU", far("gpu"), loadColor),
+    ]),
+    HStack({ spacing: 10 }, [
+      meter("DSK", far("disk"), loadColor),
+      netMeter(net),
     ]),
   ]);
 }
@@ -634,7 +645,7 @@ function header() {
     ForEach({ items: () => (sysData()?.remote ? ["two"] : []), key: (k) => k }, () => VStack({ spacing: 5 }, [
       HStack({ spacing: 0 }, [
         Spacer({ minLength: 0 }),
-        tachometer(hereLoad, RUN_COLOR, "laptopcomputer"),
+        tachometer(hereLoad, LOCAL_COLOR, "laptopcomputer"),
         Spacer({ minLength: 0 }),
         tachometer(farLoad, REMOTE_COLOR, "server.rack"),
         Spacer({ minLength: 0 }),
@@ -1385,9 +1396,11 @@ sidebar(() =>
       return entry.editing ? workspaceEditRow(w, e) : workspaceRow(w, e);
     }
   ),
-  ForEach({ items: () => (sysData()?.docker ? [sysData().docker] : []), key: () => "docker" }, (docker) => dockerSection(docker)),
+  ForEach({ items: () => (sysData()?.docker ? [sysData().docker] : []), key: () => "docker" }, (docker) =>
+    // 別のマシンの区画が並ぶときだけ、手元の区画にもマシンの名前を付ける（メーターの見出しと同じ）
+    dockerSection(docker, { icon: "laptopcomputer", color: LOCAL_COLOR, name: () => (sysData()?.remote ? sysData()?.name : null) })),
   // 接続先のコンテナ。開発の処理を接続先で実行していると、手元の区画には現れない。コンテナが無ければ、区画を表示しない
   ForEach({ items: () => (sysData()?.remote?.up && sysData().remote.docker?.n ? [sysData().remote.docker] : []), key: () => "far-docker" },
-    (docker) => dockerSection(docker, () => sysData()?.remote?.name)),
+    (docker) => dockerSection(docker, { icon: "server.rack", color: REMOTE_COLOR, name: () => sysData()?.remote?.name })),
   ])
 )
