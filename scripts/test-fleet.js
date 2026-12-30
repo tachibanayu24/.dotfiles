@@ -243,11 +243,20 @@ listed = [
 selected = "a";
 const machine = (remote, docker) => {
   listed[1].description = "@sys " + JSON.stringify({ at: epoch, name: "here", bat: { pct: 50, ac: true }, cpu: { pct: 95 }, mem: { pct: 75 },
-    net: { down: 2e6, up: 3e3 }, github: { rev: 1, pr: 2, failed: 1, iss: 0 }, load: { a: [240, 9000] }, remote, docker });
+    gpu: { pct: 33 }, disk: { pct: 61 }, net: { down: 2e6, up: 3e3 }, github: { rev: 1, pr: 2, failed: 1, iss: 0 }, load: { a: [240, 9000] }, remote, docker });
 };
-machine({ name: "box", up: true, disk: { pct: 10 }, agents: { run: 1, all: 3 }, docker: { n: 2 }, net: { down: 1, up: 2 } },
+machine({ name: "box", up: true, disk: { pct: 10 }, swap: { pct: 26 }, gpu: { pct: 97 }, agents: { run: 1, all: 3 }, docker: { n: 2 },
+  net: { down: 1, up: 2 } },
   { n: 3, cpu: 12, mem: 2148, cap: 8192, disk: [35687, 23864], top: [["app", 2, 2048], ["lonely", 1, 100]], more: 4 });
 let drawn = draw();
+// メーターは、どちらのマシンも 3 行。先頭（手元はバッテリー、接続先はスワップ）以外は、同じ位置に同じ項目を並べる
+const meters = ["BAT", "SWP", "CPU", "MEM", "GPU", "DSK", "NET"];
+assert.deepEqual(texts(drawn).filter((text) => meters.includes(text)).slice(0, 12),
+  ["BAT", "CPU", "MEM", "GPU", "DSK", "NET", "SWP", "CPU", "MEM", "GPU", "DSK", "NET"], "メーターの並びが期待と異なる");
+for (const text of ["33%", "61%", "26%", "97%", "10%"]) assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
+// スワップは、物理メモリに対する割合なので、25% から黄、50% から赤にする
+const { swapColor } = vm.runInContext("({swapColor})", ctx);
+assert.deepEqual([24, 25, 50].map(swapColor), ["#7aa2f7", "#e0af68", "#f7768e"]);
 for (const text of ["alpha", "WAIT", "feat/y", "#7", ":3000+", "240%", "8.8G", "WORK", "member one", "member two", "lost", "beta",
   "here", "50%+", "DOCKER", "3 containers", "app", "×2", "+4 more", "Close", "Rename Group"]) {
   assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
@@ -275,6 +284,7 @@ assert.ok(!texts(drawn).includes("12:00"), "稼働計を 2 つ並べるときは
 assert.ok(!texts(drawn).includes("1/3"), "接続先の実行中の数を、稼働計と見出しの両方に表示している");
 machine(undefined, { n: 3, cpu: 12, mem: 2148, cap: 8192, top: [["app", 2, 2048], ["lonely", 1, 100]], more: 4 });
 assert.deepEqual(dials(draw()), ["/" + fleet().cap], "接続先が無いのに、稼働計を 2 つ表示している");
+assert.ok(!texts(draw()).includes("here"), "接続先が無いのに、マシンの名前を表示している");
 assert.ok(texts(draw()).includes("12:00"));
 // 接続先のコンテナは、手元のものとは別の区画に、マシンの名前を付けて表示する。接続先にコンテナが無ければ、区画を表示しない
 machine({ name: "box", up: true, disk: { pct: 10 }, docker: { n: 1, cpu: 3, mem: 512, cap: 16384, top: [["voice", 1, 512]], more: 0 } },
@@ -282,6 +292,8 @@ machine({ name: "box", up: true, disk: { pct: 10 }, docker: { n: 1, cpu: 3, mem:
 drawn = draw();
 assert.equal(texts(drawn).filter((text) => text === "DOCKER").length, 2, "接続先のコンテナの区画が無い");
 for (const text of ["app", "voice", "1 container", "3 containers", "512M"]) assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
+// 接続先があるときは、手元の区画（メーターと Docker）にも、マシンの名前を付ける
+assert.equal(texts(drawn).filter((text) => text === "here").length, 2, "手元の Docker の区画に、マシンの名前が無い");
 const named = texts(drawn).filter((text) => text === "box").length;
 machine({ name: "box", up: true, disk: { pct: 10 }, docker: { n: 0 } }, { n: 3, cpu: 12, mem: 2148, cap: 8192, top: [["app", 2, 2048]], more: 0 });
 drawn = draw();

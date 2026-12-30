@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""マシンの状態（バッテリー、CPU、メモリ、通信量）を数秒おきに収集して、cmux のサイドバー（sidebars/fleet.js）へ渡す。
+"""マシンの状態（バッテリー、CPU、メモリ、GPU、ディスク、通信量）を数秒おきに収集して、cmux のサイドバー（sidebars/fleet.js）へ渡す。
 
 カスタムサイドバーは、ファイルもコマンドも読めない。参照できるのは cmux が渡すワークスペースの情報だけなので、
 グループのアンカー（見出しに対応する、行としては表示されないワークスペース）の説明文に `@sys {JSON}` を書き込んで渡す。
@@ -90,6 +90,23 @@ def cpu(cores):
     """全プロセスの使用率の合計をコア数で割った概算値を返す。"""
     shares = sh("ps", "-A", "-o", "%cpu=").split()
     return {"pct": min(100, round(sum(float(x) for x in shares) / cores))} if shares and cores else None
+
+
+def gpu():
+    """GPU の使用率を返す。取得できなければ None。"""
+    found = re.search(r'"Device Utilization %"\s*=\s*(\d+)', sh("ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"))
+    return {"pct": min(100, int(found.group(1)))} if found else None
+
+
+def swap(total):
+    """スワップの使用量を、物理メモリに対する割合で返す。
+
+    スワップの上限は使用量に合わせて OS が増減させるので、上限に対する割合は、少し使っただけでも高い値になる。
+    """
+    found = re.search(r"used = ([\d.]+)M", sh("sysctl", "-n", "vm.swapusage"))
+    if not found or not total:
+        return None
+    return {"pct": min(100, round(float(found.group(1)) * 1024 * 1024 / total * 100))}
 
 
 def counters():
@@ -411,16 +428,19 @@ def probe(directories):
     # SSH の非対話シェルは PATH が最小限なので、Homebrew と自作のコマンドの場所を追加する
     os.environ["PATH"] = os.pathsep.join((os.environ.get("PATH", ""), *PROBE_PATH))
     # Docker や Git の応答が遅くても、ほかの値は締め切りまでに返す（返さないと、マシンごと停止しているように見える）
+    total = int(sh("sysctl", "-n", "hw.memsize") or 0)
     got = gather({
         "cpu": lambda: cpu(int(sh("sysctl", "-n", "hw.ncpu") or 0)),
-        "mem": lambda: memory(int(sh("sysctl", "-n", "hw.memsize") or 0)),
+        "mem": lambda: memory(total),
+        "swap": lambda: swap(total),
+        "gpu": gpu,
         "disk": disk,
         "net": net_rate,
         "agents": agent_states,
         "docker": lambda: docker_usage(disk=False, patience=PROBE_PATIENCE),
         **{("git", directory): lambda directory=directory: git_state(directory) for directory in directories},
     }, PROBE_SECONDS)
-    found = {name: got.get(name) for name in ("cpu", "mem", "disk", "net")}
+    found = {name: got.get(name) for name in ("cpu", "mem", "swap", "gpu", "disk", "net")}
     agents, containers = got.get("agents"), got.get("docker")
     if agents is not None:
         found["agents"] = {"run": sum(1 for row in agents if row["phase"] == "busy"), "all": len(agents)}
@@ -614,7 +634,7 @@ def main():
         if not target:
             continue  # グループが無いか、どのアンカーにも人が書いた説明文がある
         payload = {"at": int(at), "name": name, "bat": battery(), "cpu": cpu(cores), "mem": memory(total),
-                   "net": net, "github": github.latest()}
+                   "gpu": gpu(), "disk": disk(), "net": net, "github": github.latest()}
         containers = docker.latest()
         if containers is not None:
             payload["docker"] = containers

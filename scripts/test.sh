@@ -923,6 +923,16 @@ with patch.dict(g, sh=sh):
 
 # 接続先で収集する値
 assert feed["disk"]() == {"pct": 75}, feed["disk"]()
+readings = {"ioreg": '    "PerformanceStatistics" = {"Tiled Scene Bytes"=0,"Device Utilization %"=37,"Renderer Utilization %"=12}\n',
+            "sysctl": "total = 9216.00M  used = 2048.00M  free = 7168.00M  (encrypted)\n"}
+with patch.dict(g, sh=lambda *cmd, **kwargs: readings.get(cmd[0], "")):
+    assert feed["gpu"]() == {"pct": 37}, feed["gpu"]()
+    # スワップは、上限ではなく物理メモリ（ここでは 8 GB）に対する割合
+    assert feed["swap"](8 * 1024 ** 3) == {"pct": 25}, feed["swap"](8 * 1024 ** 3)
+    assert feed["swap"](1024 ** 3) == {"pct": 100}, "物理メモリより多いスワップが 100% を超えた"
+    assert feed["swap"](0) is None
+with patch.dict(g, sh=lambda *cmd, **kwargs: ""):
+    assert feed["gpu"]() is None and feed["swap"](8 * 1024 ** 3) is None, "取得できないときに値を返した"
 repo = Path(os.environ["HOME"]) / "probe-repo"
 repo.mkdir()
 subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "feat/x"], check=True)
@@ -934,10 +944,12 @@ ticks = iter([("en0", 1000, 500), ("en0", 3000, 1000)])
 agents = [{"phase": "busy"}, {"phase": "idle"}, {"phase": "waiting"}]
 containers = {"n": 2, "cpu": 5, "mem": 300, "cap": 8000, "top": [["a", 2, 300]], "more": 0, "disk": None}
 with patch.dict(g, counters=lambda: next(ticks), cpu=lambda cores: {"pct": 3}, memory=lambda total: {"pct": 40},
+                swap=lambda total: {"pct": 12}, gpu=lambda: {"pct": 9},
                 agent_states=lambda: agents, docker_usage=lambda disk=True, patience=None: dict(containers)), \
      patch("time.sleep"), patch("time.time", side_effect=[10.0, 12.0]):
     found = feed["probe"]([str(repo), "/nowhere"])
-assert found == {"cpu": {"pct": 3}, "mem": {"pct": 40}, "disk": {"pct": 75}, "net": {"down": 8000, "up": 2000},
+assert found == {"cpu": {"pct": 3}, "mem": {"pct": 40}, "swap": {"pct": 12}, "gpu": {"pct": 9}, "disk": {"pct": 75},
+                 "net": {"down": 8000, "up": 2000},
                  "agents": {"run": 1, "all": 3}, "docker": {"n": 2, "cpu": 5, "mem": 300, "cap": 8000, "top": [["a", 2, 300]], "more": 0},
                  "git": {str(repo): ["feat/x", True]}}, found
 
