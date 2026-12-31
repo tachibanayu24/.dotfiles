@@ -6,7 +6,7 @@
 //     直近 30 分の稼働率と最高値
 //   - その下に、マシンの状態（バッテリー、CPU、メモリ、GPU、ディスク、通信量）と GitHub の件数。数値は cmux/sidebar-feed.py が渡す
 //   - 別のマシンで開発するときの接続先（REMOTE_DEV_HOST）があれば、その下に区切って、接続先の状態を表示する
-//     （コンテナの数、スワップ、CPU、メモリ、GPU、ディスク、通信量）。接続できなければ OFFLINE。接続先があるときは、稼働計をマシンごとに
+//     （スワップ、CPU、メモリ、GPU、ディスク、通信量）。接続できなければ OFFLINE。接続先があるときは、稼働計をマシンごとに
 //     1 つずつ並べる（左がこのマシン、右が接続先）
 //   - 一覧の下に、Docker の使用状況（全体と、compose のプロジェクトごとの内訳）。接続先にコンテナがあれば、その下に、接続先の分を
 //     マシンの名前を付けて表示する
@@ -84,6 +84,25 @@ const now = () => Math.floor(num(data.clock()?.epoch) ?? 0); // 1 秒ごとに�
 
 const SYS_MARK = "@sys ";
 const SYS_STALE = 30; // これより古い数値は表示しない（秒）
+const ageOf = (at) => (num(at) !== null && at <= now() ? now() - at : Infinity);
+// 説明文の一部が欠けていても、ほかの項目や内訳の行は表示できるようにする
+function readings(machine) {
+  const values = { ...machine };
+  for (const key of ["bat", "swap", "cpu", "mem", "gpu", "disk"]) {
+    if (num(values[key]?.pct) === null) values[key] = null;
+  }
+  if (num(values.net?.down) === null || num(values.net?.up) === null) values.net = null;
+  const d = values.docker;
+  if (!Number.isInteger(d?.n) || d.n < 0) values.docker = null;
+  else {
+    const disk = Array.isArray(d.disk) && num(d.disk[0]) !== null && num(d.disk[1]) !== null ? d.disk : null;
+    const top = list(d.top).filter((row) => Array.isArray(row) && typeof row[0] === "string"
+      && Number.isInteger(row[1]) && num(row[2]) !== null);
+    values.docker = { n: d.n, cpu: num(d.cpu), mem: num(d.mem), cap: num(d.cap), disk, top, more: num(d.more) };
+  }
+  return values;
+}
+
 const sysData = computed(() => {
   let latest = null;
   for (const w of list(data.workspaces())) {
@@ -91,21 +110,29 @@ const sysData = computed(() => {
     if (!note.startsWith(SYS_MARK)) continue;
     try {
       const parsed = JSON.parse(note.slice(SYS_MARK.length));
-      if (!latest || num(parsed.at) > latest.at) latest = parsed;
+      if (ageOf(parsed?.at) !== Infinity && (!latest || parsed.at > latest.at)) latest = parsed;
     } catch (e) { /* 書き込み途中のデータは無視する */ }
   }
-  return latest && now() - latest.at < SYS_STALE ? latest : null;
+  if (ageOf(latest?.at) < SYS_STALE) {
+    const values = readings(latest);
+    for (const key of ["bat", "cpu", "mem", "gpu", "disk", "net", "load"]) {
+      if (ageOf(latest.collectedAt?.[key] ?? latest.at) >= SYS_STALE) values[key] = null;
+    }
+    if (latest.remote) values.remote = readings(latest.remote);
+    return values;
+  }
+  // 収集が止まっても所属先は変わらないので、マシン名だけは残す
+  return latest?.remote?.name ? { name: latest.name, remote: { name: latest.remote.name } } : null;
 });
 
 // cmux の w.id は UUID.uuidString。CLI や環境変数から得た UUID とは、大文字と小文字をそろえて照合する。
 const boardAgents = computed(() => {
   const sys = sysData();
-  if (!Array.isArray(sys?.agents) || num(sys.at) === null) return null;
-  const age = now() - sys.at;
-  if (age < 0 || age > 20) return null;
+  if (!Array.isArray(sys?.agents) || ageOf(sys.collectedAt?.agents ?? sys.at) > 20) return null;
   const visible = new Set(list(data.workspaces()).map((w) => w.id.toLowerCase()));
   const groups = new Map();
   for (const row of sys.agents) {
+    if (typeof row?.phase !== "string" || (row.workspaceId != null && typeof row.workspaceId !== "string")) return null;
     const id = row.workspaceId?.toLowerCase();
     // 行のないセッション（別ウィンドウやバックグラウンド）も稼働計には数える。
     const key = visible.has(id) ? id : null;
@@ -118,16 +145,34 @@ const boardAgents = computed(() => {
   return groups;
 });
 
-// Claude 以外は cmux 本体の状態をそのまま使う。終了を通知しないまま停止すると「実行中」のまま残るので、
-// 長く更新の無いエージェントは除外する
+// cmux に終了の通知が届かないことがある。手元の Claude も agent-board が失効したときに古い状態を復活させない
 const STUCK = 600;
-// 切断中のワークスペースのエージェントは、終了しても通知が届かない。「実行中」のまま残るので除外する
-const cutOff = (w, a) => a.status === "working" && remoteOf(w)?.connected === false;
-const stuck = (a) => a.kind !== "claude" && a.status === "working"
-  && num(a.lastActivityAt) !== null && now() - a.lastActivityAt > STUCK;
+// 開始時刻も最終更新も無ければ、実行中の状態を最初に観測した時刻から数える
+let observed = new Map();
+const agentKey = (w, a, index) => JSON.stringify([w.id, a.kind, a.id ?? a.surfaceId ?? index]);
+function observe(workspaces, t) {
+  const current = new Map();
+  for (const w of workspaces) {
+    if (remoteOf(w)?.connected === false) continue;
+    list(w.agents).forEach((a, index) => {
+      if (a.status !== "working" || num(a.lastActivityAt) !== null || num(a.sinceEpoch) !== null) return;
+      const key = agentKey(w, a, index);
+      current.set(key, observed.get(key) ?? t);
+    });
+  }
+  observed = current;
+}
+
+function stuck(w, a, index) {
+  if (a.status !== "working" || (remoteOf(w) && a.kind === "claude")) return false;
+  const at = num(a.lastActivityAt) ?? num(a.sinceEpoch) ?? observed.get(agentKey(w, a, index));
+  return at != null && now() - at > STUCK;
+}
 
 function agentsOf(w) {
-  const native = list(w?.agents).filter((a) => !stuck(a) && !cutOff(w, a));
+  // 切断中は終了や返事の通知も届かないので、切断前の状態は使わない
+  if (remoteOf(w)?.connected === false) return [];
+  const native = list(w?.agents).filter((a, index) => !stuck(w, a, index));
   const board = boardAgents();
   // agent-board が把握しているのは、このマシンで実行中のセッションだけ。別のマシンのワークスペースは cmux の状態を使う
   if (!board || !w || w.remote?.target) return native;
@@ -172,6 +217,7 @@ const history = new Map();
 let lastSampled = -1;
 
 function sample(workspaces, t) {
+  observe(workspaces, t);
   const bucket = Math.floor(t / BUCKET);
   const live = new Set(workspaces.map((w) => w.id));
   for (const id of Array.from(history.keys())) if (!live.has(id)) history.delete(id);
@@ -264,8 +310,9 @@ const REMOTE_NEON = "#00e5ff"; // 別のマシンのワークスペースの枠�
 const remoteOf = (w) => (w?.remote?.target ? w.remote : null);
 // cmux は、別のマシンに接続したワークスペースのブランチを渡さない。接続先から取得した値（cmux/sidebar-feed.py）で補う
 function remoteGit(w) {
-  if (!remoteOf(w)) return null;
-  const pair = sysData()?.remote?.git?.[String(w.id ?? "").toLowerCase()];
+  const remote = sysData()?.remote;
+  if (!remote?.up || remoteOf(w)?.target !== remote.name) return null;
+  const pair = remote.git?.[String(w.id ?? "").toLowerCase()];
   return Array.isArray(pair) && typeof pair[0] === "string" ? { branch: pair[0], dirty: Boolean(pair[1]) } : null;
 }
 const branchOf = (w) => String(w?.branch || remoteGit(w)?.branch || "");
@@ -296,13 +343,14 @@ const hereAgents = () => [...list(data.workspaces()).filter((w) => !isFar(w)).fl
 // 収集した数があれば、Claude Code はその数に含まれているので、ワークスペースからは Claude Code 以外だけを数える
 const farAgents = () => list(data.workspaces()).filter(isFar).flatMap(agentsOf).filter((a) => !farCounted() || a.kind !== "claude");
 
-const fleet = computed(() => {
-  const t = tick();
-  let run = farCounted()?.run ?? 0;
-  let cap = farCounted()?.all ?? 0;
+// 稼働計をマシンごとに分けるときの目盛りの上限は、そのマシンの全体の数にする
+const dialOf = (run, cap) => ({ run, cap, max: Math.max(cap, 1), peak: run });
+function tally(agents, counted = null) {
+  let run = counted?.run ?? 0;
+  let cap = counted?.all ?? 0;
   let lastStop = null;
   let firstStart = null;
-  for (const a of [...hereAgents(), ...farAgents()]) {
+  for (const a of agents) {
     if (a.status === "ended") continue;
     cap += 1;
     if (a.status === "working") {
@@ -314,6 +362,15 @@ const fleet = computed(() => {
       if (at !== null) lastStop = lastStop === null ? at : Math.max(lastStop, at);
     }
   }
+  return { ...dialOf(run, cap), firstStart, lastStop };
+}
+const hereLoad = computed(() => (tick(), tally(hereAgents())));
+const farLoad = computed(() => (tick(), tally(farAgents(), farCounted())));
+
+const fleet = computed(() => {
+  const t = tick();
+  const here = hereLoad(), far = farLoad();
+  const run = here.run + far.run, cap = here.cap + far.cap;
   if (t > 0 && t !== fleetSampled) {
     fleetSampled = t;
     const bucket = Math.floor(t / BUCKET);
@@ -322,8 +379,10 @@ const fleet = computed(() => {
     fleetHistory.set(bucket, slot);
     for (const b of Array.from(fleetHistory.keys())) if (b <= bucket - FLEET_KEEP) fleetHistory.delete(b);
     const running = run > 0;
-    if (!streak) streak = { running, since: (running ? firstStart : lastStop) ?? t };
-    else if (streak.running !== running) streak = { running, since: t };
+    if (!streak) {
+      const times = [here, far].map((load) => running ? load.firstStart : load.lastStop).filter((at) => at !== null);
+      streak = { running, since: times.length ? (running ? Math.min(...times) : Math.max(...times)) : t };
+    } else if (streak.running !== running) streak = { running, since: t };
   }
   let peak = run;
   let sumRun = 0;
@@ -335,16 +394,6 @@ const fleet = computed(() => {
   const max = Math.max(cap, peak, 4); // 目盛りの上限。最高値が目盛りの範囲を超えないようにする
   return { t, run, cap, max, peak, util: sumCap ? sumRun / sumCap : 0, streak };
 });
-
-// 稼働計をマシンごとに分けるときの、それぞれの数
-// 目盛りの上限は全体の数にする。数字（実行中 / 全体）と、針の位置が一致する
-const dialOf = (run, cap) => ({ run, cap, max: Math.max(cap, 1), peak: run });
-const tally = (agents, counted = null) => {
-  const live = agents.filter((a) => a.status !== "ended");
-  return dialOf(live.filter((a) => a.status === "working").length + (counted?.run ?? 0), live.length + (counted?.all ?? 0));
-};
-const hereLoad = computed(() => (tick(), tally(hereAgents())));
-const farLoad = computed(() => (tick(), tally(farAgents(), farCounted())));
 
 const DIAL = 76;
 const SWEEP = 240; // 針が振れる角度。左下の -120 度から右下の +120 度まで
@@ -485,7 +534,7 @@ function githubRow(github) {
 // Docker のセクション。ワークスペースの一覧の下に配置する。見出し、全体（VM のメモリに対する使用量と CPU）、
 // compose のプロジェクトごとの内訳（メモリの多い順）。Docker が起動していなければ表示しない
 const sizeText = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(1) + "G" : Math.round(mb) + "M");
-const dockerPct = (d) => (d?.cap ? Math.min(100, Math.round((d.mem / d.cap) * 100)) : null);
+const dockerPct = (d) => (d?.cap && num(d.mem) !== null ? Math.min(100, Math.round((d.mem / d.cap) * 100)) : null);
 const DOCKER_CELLS = 24; // 全体の目盛りの数
 const DOCKER_ROW_CELLS = 8; // 内訳の目盛りの数。全体の使用量に対する割合
 const RECLAIM_WARN = 20 * 1024; // 削除できる量がこれ以上なら黄にする（MB）
@@ -538,9 +587,9 @@ function dockerSection(docker, owner) {
           .font(10).monospaced().color(FAINT).lineLimit(1).fixedSize(),
         Spacer({ minLength: 0 }),
         Text("CPU").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
-        Text(() => (docker()?.n ? docker().cpu + "%" : "--"))
+        Text(() => (docker()?.cpu != null ? docker().cpu + "%" : "--"))
           .font(13).monospaced().weight("bold").lineLimit(1).fixedSize()
-          .color(() => (docker()?.n ? rowLoadColor(docker().cpu, CPU_LIMITS, { selected: true }) : FAINT)),
+          .color(() => (docker()?.cpu != null ? rowLoadColor(docker().cpu, CPU_LIMITS, { selected: true }) : FAINT)),
       ]).frame({ maxWidth: "infinity" }),
       cells(DOCKER_CELLS, () => (pct() === null ? 0 : Math.max(1, Math.round((pct() / 100) * DOCKER_CELLS))), color,
         { maxWidth: "infinity", height: 6 }),
@@ -618,13 +667,8 @@ function remotePanel(remote) {
   const far = (key) => (d) => (d.remote?.up ? d.remote[key] ?? null : null);
   const net = () => (up() ? remote().net ?? null : null);
   return VStack({ spacing: 4, alignment: "leading" }, [
-    machineHeading("server.rack", () => String(remote()?.name ?? ""), () => (up() ? REMOTE_COLOR : LOAD_HIGH), [
-      // コンテナの数。実行中のエージェントの数は、上の稼働計に表示している。接続できないときは、OFFLINE だけを表示する
-      ForEach({ items: () => (up() ? [] : ["down"]), key: (k) => k }, () => sysValue("OFFLINE", LOAD_HIGH)),
-      ForEach({ items: () => (up() && remote().docker ? ["docker"] : []), key: (k) => k }, () => HStack({ spacing: 4 }, [
-        Image("shippingbox").font(8).color(FAINT),
-        sysValue(() => String(remote()?.docker?.n ?? 0), () => (remote()?.docker?.n ? REMOTE_COLOR : FAINT)),
-      ])),
+    machineHeading("server.rack", () => String(remote()?.name ?? ""), () => (remote()?.up === false ? LOAD_HIGH : REMOTE_COLOR), [
+      ForEach({ items: () => (remote()?.up === false ? ["down"] : []), key: (k) => k }, () => sysValue("OFFLINE", LOAD_HIGH)),
     ]).paddingTop(6),
     // 並びは手元のマシンのメーターとそろえる。バッテリーの位置にはスワップを表示する
     HStack({ spacing: 10 }, [

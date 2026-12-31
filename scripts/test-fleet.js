@@ -88,6 +88,7 @@ for (const agents of [undefined, rows]) {
 }
 // 終了を通知しないまま停止した Codex は「実行中」のまま残る。長く更新の無いエージェントは数えない
 epoch = 2000;
+w.agents[1].lastActivityAt = epoch;
 w.agents.push({ kind: "codex", status: "working", lastActivityAt: 1000 }, { kind: "codex", status: "working", lastActivityAt: 1900 });
 note(undefined);
 assert.equal(fleet().run, 2);
@@ -96,6 +97,45 @@ note([{ workspaceId: id, phase: "idle" }]);
 anchor.description = anchor.description.replace('"at":80', '"at":1999');
 assert.equal(fleet().run, 2);
 assert.equal(fleet().cap, 3);
+// 不正な時刻や未来の説明文が、別のアンカーの有効な値を隠さない
+const { sysData } = vm.runInContext("({sysData})", ctx);
+const candidate = (at) => ({ id: "other", description: "@sys " + JSON.stringify({ at }) });
+for (const at of [undefined, null, "2000", 5600]) {
+  listed = [candidate(at), anchor];
+  assert.equal(sysData()?.at, 1999, "不正な時刻の説明文を採用した: " + at);
+}
+listed = [candidate(1970)];
+assert.equal(sysData(), null);
+listed = [candidate(1971)];
+assert.equal(sysData()?.at, 1971);
+listed = [w, anchor];
+// CPU の取得から 25 秒後に書き込んでも、各項目の表示期限は取得時刻から数える
+{
+  const { boardAgents } = vm.runInContext("({boardAgents})", ctx);
+  anchor.description = "@sys " + JSON.stringify({ at: 1995, collectedAt: { cpu: 1970, disk: 1980, agents: 1980 },
+    cpu: { pct: 31 }, disk: { pct: 6 }, agents: [] });
+  const snapshot = () => [sysData().cpu?.pct, sysData().disk?.pct, boardAgents() !== null];
+  epoch = 1999;
+  assert.deepEqual(snapshot(), [31, 6, true]);
+  epoch = 2000;
+  assert.deepEqual(snapshot(), [undefined, 6, true]);
+  epoch = 2001;
+  assert.deepEqual(snapshot(), [undefined, 6, false]);
+  epoch = 2000;
+}
+// 正常な空の一覧が失効しても、更新の止まった手元の Claude を実行中に戻さない
+{
+  const local = { id, agents: [{ kind: "claude", status: "working", lastActivityAt: 1000 }] };
+  listed = [local, anchor];
+  anchor.description = '@sys {"at":1980,"agents":[]}';
+  assert.equal(lead(local), null);
+  epoch++;
+  assert.equal(lead(local), null);
+  local.agents[0].lastActivityAt = epoch;
+  assert.equal(lead(local)?.status, "working");
+  epoch--;
+  listed = [w, anchor];
+}
 // ワークスペースの負荷。ID は大文字と小文字をそろえて照合し、しきい値で色を変える
 const { loadOf, rowLoadColor, sizeText, CPU_LIMITS, MEM_LIMITS, LOAD_WARN, LOAD_HIGH } =
   vm.runInContext("({loadOf, rowLoadColor, sizeText, CPU_LIMITS, MEM_LIMITS, LOAD_WARN, LOAD_HIGH})", ctx);
@@ -108,6 +148,22 @@ assert.equal(rowLoadColor(9000, MEM_LIMITS, w), LOAD_HIGH);
 assert.notEqual(rowLoadColor(199, CPU_LIMITS, w), LOAD_WARN);
 assert.equal(sizeText(598), "598M");
 assert.equal(sizeText(4276), "4.2G");
+// 同じ描画中に状態が更新されても、全体の数には各稼働計が読み取った値を使う
+{
+  const local = { id, agents: [{ kind: "codex", status: "working" }, { kind: "codex", status: "ended" }] };
+  const snapshot = vm.createContext({ ...ctx, sidebar: () => {}, computed: (read) => {
+    let value;
+    return () => (value ??= read());
+  } });
+  listed = [local, { id: "box", description: '@sys {"at":2000,"remote":{"name":"box","up":true,"agents":{"run":1,"all":2}}}' }];
+  vm.runInContext(fs.readFileSync("cmux/sidebars/fleet.js", "utf8"), snapshot);
+  const { hereLoad, farLoad, fleet } = vm.runInContext("({hereLoad, farLoad, fleet})", snapshot);
+  assert.deepEqual([hereLoad().cap, farLoad().cap], [1, 2]);
+  local.agents = [];
+  assert.equal(fleet().run, 2);
+  assert.equal(fleet().cap, 3);
+  listed = [w, anchor];
+}
 // 番号の無い行の背景に表示する絵文字。同じ ID には常に同じ絵文字を使い、行どうしでは重複しない
 const { pickMascots, MASCOTS } = vm.runInContext("({pickMascots, MASCOTS})", ctx);
 const many = Array.from({ length: MASCOTS.length }, (_, i) => "ws-" + i);
@@ -142,6 +198,9 @@ assert.equal(remoteOf(far).target, "box");
 assert.equal(remoteOf({ id }), null);
 assert.equal(remoteOf({ id, remote: { target: null } }), null);
 assert.equal(branchOf(far), "feat/x");
+const moved = { id, remote: { target: "other", connected: true } };
+assert.equal(branchOf(moved), "", "変更前の接続先のブランチが残った");
+assert.equal(dirtyOf(moved), false);
 // 別のマシンのワークスペースは、選んでいなくても枠線をネオンの青にして目立たせる。切断されているときは赤
 const { rowBorder, REMOTE_NEON } = vm.runInContext("({rowBorder, REMOTE_NEON})", ctx);
 assert.equal(rowBorder(far, false), REMOTE_NEON);
@@ -272,15 +331,28 @@ assert.ok(!texts(drawn).includes("OFFLINE"));
 // 設定した接続先とは別のマシンに接続したワークスペースは、手元の分に数える。全体の数は、2 つの稼働計の合計と一致する
 const dials = (nodes) => texts(nodes).filter((text) => /^\/\d+$/.test(text));
 const localOnly = listed.filter((one) => one.remote?.target !== "box").flatMap((one) => one.agents ?? []).length;
-assert.deepEqual(dials(drawn), ["/" + localOnly, "/4"], "稼働計がマシンごとに分かれていない");
-assert.equal(fleet().cap, localOnly + 4, "全体の数が、2 つの稼働計の合計と一致しない");
+assert.deepEqual(dials(drawn), ["/" + localOnly, "/3"], "稼働計がマシンごとに分かれていない");
+assert.equal(fleet().cap, localOnly + 3, "全体の数が、2 つの稼働計の合計と一致しない");
 // マシンごとの稼働計は、目盛りの上限を全体の数にする（実行中が 1、全体が 2 なら、針は中央を指す）
 const { dialOf, angleOf } = vm.runInContext("({dialOf, angleOf})", ctx);
 assert.equal(angleOf(dialOf(1, 2).run, dialOf(1, 2).max), 0);
 assert.equal(dialOf(0, 0).max, 1);
+// 切断した行には終了の通知が届かない。返事待ちも待機中も稼働計に残さない
+machine({ name: "box", up: false });
+listed[3].agents[0].status = "needs_input";
+assert.deepEqual(dials(draw()), ["/" + localOnly, "/0"]);
+assert.equal(lead(listed[3]), null);
+assert.equal(texts(draw()).filter((text) => text === "WAIT").length, 1);
 // 接続先から数を収集できていないあいだは、接続したワークスペースのエージェントを数える
+listed[3].remote.connected = true;
 machine({ name: "box", up: true, disk: { pct: 10 } }, undefined);
 assert.deepEqual(dials(draw()), ["/" + localOnly, "/2"]);
+// 説明文の数値が期限切れになっても、接続先のワークスペースは手元に移さない
+epoch += 30;
+assert.deepEqual(dials(draw()), ["/" + localOnly, "/2"]);
+assert.ok(!texts(draw()).includes("10%"));
+listed[3].remote.connected = false;
+listed[3].agents[0].status = "idle";
 machine({ name: "box", up: true, disk: { pct: 10 }, agents: { run: 1, all: 3 }, docker: { n: 2 }, net: { down: 1, up: 2 } },
   { n: 3, cpu: 12, mem: 2148, cap: 8192, disk: [35687, 23864], top: [["app", 2, 2048], ["lonely", 1, 100]], more: 4 });
 drawn = draw();
@@ -303,6 +375,10 @@ const dockerHeads = (nodes) => texts(nodes).map((text, i, all) => (text === "shi
   .filter(Boolean);
 assert.equal(dockerHeads(drawn).length, 2, "接続先のコンテナの区画が無い");
 const heads = dockerHeads(drawn);
+assert.equal(texts(drawn).filter((text) => text === "shippingbox").length, 2, "マシンの見出しにもコンテナの数を表示している");
+for (const [name, first] of [["here", "BAT"], ["box", "SWP"]]) {
+  assert.equal(texts(drawn)[texts(drawn).indexOf(name) + 1], first, "マシン名とメーターの間に余分な表示がある");
+}
 assert.deepEqual(heads, [["laptopcomputer", "here", "shippingbox", "3"], ["server.rack", "box", "shippingbox", "1"]], "Docker の区画の見出しが期待と異なる");
 for (const text of ["app", "voice", "512M"]) assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
 // 接続先があるときは、手元の区画（メーターと Docker）にも、マシンの名前を付ける
@@ -316,6 +392,19 @@ machine({ name: "box", up: false });
 drawn = draw();
 assert.ok(texts(drawn).includes("OFFLINE"), "接続できないマシンを OFFLINE と表示していない");
 assert.equal(dockerHeads(drawn).length, 0);
+
+// 不完全な説明文でも、件数と取得できた項目は残し、欠測を 0 や文字列にしない
+const original = listed[1].description;
+listed[1].description = "@sys " + JSON.stringify({ at: epoch, cpu: {}, mem: { pct: null }, net: { down: null },
+  docker: { n: 2, cap: 8192, disk: [null, 0] }, remote: { name: "box", up: true, docker: { n: 3 } } });
+const missing = texts(draw());
+for (const text of ["null%", "undefined%", "NaN%", "0M", "↓0", "↑0"]) assert.ok(!missing.includes(text), text);
+assert.deepEqual(missing.filter((text, i) => missing[i - 1] === "shippingbox"), ["2", "3"]);
+listed[1].description = "@sys " + JSON.stringify({ at: epoch, agents: [null, { workspaceId: 1 }],
+  docker: { n: 1, top: [null, [], ["bad", 1, null], ["valid", 1, 16]] } });
+const partial = texts(draw());
+assert.ok(partial.includes("valid") && !partial.includes("bad"));
+listed[1].description = original;
 
 sent.length = 0;
 withText(drawn, "beta", "onDoubleTap")[0].on.onTap({});
@@ -354,3 +443,24 @@ for (const title of ["a", "c"]) {
   handleRowClick(listed.find((x) => x.id === title), { cmd: true });
 }
 assert.deepEqual(drag("a", 4, { side: "below" }), [["workspace.reorder_many", "anchor,m1,m2,b,a,c"]], "選択した行をまとめて移動できない");
+
+// 最終更新の時刻が無い Codex も、実行中のまま更新が止まったら稼働計から外す
+const silent = { kind: "codex", status: "working", surfaceId: "silent", lastActivityAt: null };
+const quiet = { id: "quiet", agents: [silent] };
+listed = [quiet];
+epoch += 1;
+assert.equal(fleet().run, 1);
+epoch += 600;
+assert.equal(fleet().run, 1);
+epoch += 1;
+assert.equal(fleet().run, 0);
+silent.status = "idle";
+epoch += 1;
+assert.equal(fleet().cap, 1);
+silent.status = "working";
+epoch += 1;
+assert.equal(fleet().run, 1);
+silent.sinceEpoch = epoch - 601;
+assert.equal(fleet().run, 0);
+silent.lastActivityAt = epoch;
+assert.equal(fleet().run, 1);
