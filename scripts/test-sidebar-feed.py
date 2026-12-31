@@ -1,0 +1,213 @@
+"""サイドバーの収集を、時刻と外部コマンドの応答を固定して確認する。"""
+
+import json
+import os
+import runpy
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+feed = runpy.run_path("cmux/sidebar-feed.py")["main"].__globals__
+
+
+def collect(**changes):
+    """cmux に 1 回書き込んだ説明文を返す。"""
+    notes = []
+
+    def sh(*cmd, **kwargs):
+        if cmd[0] == feed["CMUX"] and cmd[1] == "workspace-action":
+            notes.append(json.loads(cmd[-1].removeprefix("@sys ")))
+        return "1"
+
+    defaults = dict(sh=sh, cmux_pid=lambda: 1, take_lock=lambda host: True, alive=lambda host: not notes,
+                    carrier=lambda: (True, "anchor", []), counters=lambda: None, agent_states=lambda: None,
+                    tty_workspaces=lambda: None, agent_ports=lambda: None)
+    with patch.dict(feed, {**defaults, **changes}), patch("threading.Thread.start"), patch("time.sleep"):
+        feed["main"]()
+    return notes[0]
+
+
+class SidebarFeedTest(unittest.TestCase):
+    def test_disk_expires(self):
+        slow = subprocess.TimeoutExpired("docker", 60)
+        storage = feed["Feed"](feed["docker_disk"], feed["DOCKER_DISK_INTERVAL"], feed["DOCKER_DISK_MAX_AGE"])
+        # 実際に待たずに、成功のあとタイムアウトが続く 3 回の収集を進める
+        with patch("subprocess.run", side_effect=[subprocess.CompletedProcess([], 0, "1GiB\t1MiB"), slow, slow]), \
+             patch("time.sleep", side_effect=StopIteration), patch("time.time") as clock:
+            for now, expected in [(1000, [1024, 1]), (1300, [1024, 1]), (1900, None)]:
+                clock.return_value = now
+                with self.assertRaises(StopIteration):
+                    storage.run()
+                self.assertEqual(storage.latest(), expected)
+
+    @patch("shutil.which", return_value="docker")
+    def test_docker_count(self, which):
+        listing = subprocess.CompletedProcess([], 0, "a\tapp-1\tapp\nb\tapp-2\tapp\n")
+        for stats in [subprocess.CompletedProcess([], 0, "a\t1%\t1MiB\nb\t--\t2MiB"),
+                      subprocess.CompletedProcess([], 0, "a\t1%\t1MiB\nc\t1%\t1MiB"),
+                      subprocess.CompletedProcess([], 1, ""), subprocess.TimeoutExpired("docker", 1)]:
+            with self.subTest(stats=stats), patch("subprocess.run", side_effect=[listing, stats, subprocess.CompletedProcess([], 0, "10485760")]):
+                result = feed["docker_usage"]()
+                self.assertEqual(result["n"], 2)
+                self.assertIsNone(result.get("cpu"))
+                if isinstance(stats, subprocess.CompletedProcess) and "--" in stats.stdout:
+                    self.assertEqual(result["mem"], 3)
+                else:
+                    self.assertIsNone(result.get("mem"))
+
+    @patch("shutil.which", return_value="docker")
+    def test_docker_order(self, which):
+        commands = []
+        def run(cmd, **kwargs):
+            commands.append(cmd[1])
+            return subprocess.CompletedProcess(cmd, 0, {"ps": "a\tapp\t", "stats": "a\t1%\t1MiB"}.get(cmd[1], ""))
+
+        with patch("subprocess.run", side_effect=run):
+            self.assertEqual(feed["docker_usage"]()["n"], 1)
+        self.assertEqual(commands[:2], ["ps", "stats"])
+
+    def test_slow_ports(self):
+        with patch("time.time", return_value=1000) as clock:
+            def slow():
+                clock.return_value += 31
+                return [1234]
+
+            note = collect(agent_ports=slow, cpu=lambda cores: {"pct": 31})
+            self.assertLess(clock() - note["at"], 30)
+            self.assertEqual(note["cpu"], {"pct": 31})
+
+    def test_expired_before_write(self):
+        # ほかの項目の収集中に期限を過ぎた数値を、新しい説明文で延命しない
+        with patch("time.time", return_value=1000) as clock:
+            def slow():
+                clock.return_value += 31
+                return {"pct": 6}
+
+            note = collect(cpu=lambda cores: {"pct": 31}, disk=slow)
+            self.assertIsNone(note.get("cpu"))
+            self.assertEqual(note["disk"], {"pct": 6})
+            self.assertEqual(note["at"], 1031)
+
+    def test_owner_exit_during_collection(self):
+        # 収集を待っている間に、別のスレッドが cmux の終了を検出できること
+        exited = threading.Event()
+        started = threading.Event()
+        def alive(pid):
+            if threading.current_thread() is threading.main_thread():
+                return not started.is_set()
+            started.wait(2)
+            return False
+
+        def slow(*args, **kwargs):
+            started.set()
+            self.assertTrue(exited.wait(1))
+            return "1"
+
+        with patch.dict(feed, sh=slow, cmux_pid=lambda: 1, take_lock=lambda host: True, alive=alive,
+                        counters=lambda: None), patch.object(feed["Feed"], "run", return_value=None), \
+                patch("os._exit", side_effect=lambda code: exited.set()), patch("time.sleep"):
+            feed["main"]()
+
+    def test_takeover_after_slow_collection(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(feed, LOCK=folder + "/lock", alive=lambda pid: pid == 222):
+            old = feed["take_lock"](111)
+            with old:
+                def wait(seconds):
+                    if pause.call_count == 16:
+                        old.close()
+
+                with patch("time.sleep", side_effect=wait) as pause:
+                    current = feed["take_lock"](222)
+                self.assertIsNotNone(current)
+                with current:
+                    self.assertIsNone(feed["take_lock"](222))
+
+    def test_pending_remote(self):
+        with patch.dict(os.environ, REMOTE_DEV_HOST="box"):
+            self.assertEqual(collect().get("remote", {}).get("name"), "box")
+
+    def test_agent_counts(self):
+        agents = [{"phase": phase} for phase in ("busy", "ended", "working")]
+        with patch.dict(feed, agent_states=lambda: agents, sh=lambda *args, **kwargs: "",
+                        net_rate=lambda: None, docker_usage=lambda **kwargs: None), patch.dict(os.environ):
+            self.assertEqual(feed["probe"]([])["agents"], {"run": 2, "all": 2})
+        self.assertEqual([row["phase"] for row in collect(agent_states=lambda: agents)["agents"]], ["busy", "busy"])
+
+    def test_remote_directory_changed(self):
+        # SSH の応答を待っているあいだに同じワークスペースで別の場所へ移動した
+        def sh(*cmd, **kwargs):
+            if cmd[0] != feed["CMUX"]:
+                return "1"
+            if cmd[1] == "workspace-action":
+                notes.append(json.loads(cmd[-1].removeprefix("@sys ")))
+                return ""
+            if cmd[1] == "workspace-group":
+                return '{"groups":[{"anchor_workspace_ref":"anchor"}]}'
+            return json.dumps({"workspaces": [
+                {"ref": "anchor"}, {"ref": "w", "id": "A", "remote": {"destination": "box"},
+                                    "current_directory": next(paths)}]})
+
+        notes, paths = [], iter(["/first", "/second"])
+        result = subprocess.CompletedProcess([], 0, '{"git":{"/first":["feat",true]}}')
+        with patch.dict(feed, sh=sh), patch("subprocess.run", return_value=result):
+            remote = feed["remote_status"]("box")
+        original = feed["Feed"]
+
+        def cached(collect, *args, **kwargs):
+            source = original(collect, *args, **kwargs)
+            if source.interval == feed["REMOTE_INTERVAL"]:
+                source.value, source.updated_at = remote, time.time()
+            return source
+
+        with patch.dict(os.environ, REMOTE_DEV_HOST="box"), patch.dict(feed, Feed=cached, sh=sh,
+                cmux_pid=lambda: 1, take_lock=lambda host: True, alive=lambda host: not notes, counters=lambda: None,
+                agent_states=lambda: None, agent_ports=lambda: None, tty_workspaces=lambda: None), \
+                patch("threading.Thread.start"), patch("time.sleep"):
+            feed["main"]()
+        self.assertEqual(notes[0]["remote"]["git"], {})
+
+    def test_git_status_failed(self):
+        for failure in (subprocess.TimeoutExpired("git", 5), subprocess.CompletedProcess([], 1, "")):
+            with self.subTest(failure=failure), patch("subprocess.run", side_effect=[
+                    subprocess.CompletedProcess([], 0, "main\n"), failure]):
+                self.assertIsNone(feed["git_state"]("/repo"))
+
+    def test_probe_slow_swap(self):
+        ready = threading.Event()
+        try:
+            with patch.dict(feed, PROBE_SECONDS=0.3, sh=lambda *args, **kwargs: "1024", memory=lambda total: {"pct": 11},
+                            swap=lambda total: ready.wait(2), net_rate=lambda: None, agent_states=lambda: None,
+                            docker_usage=lambda **kwargs: None), patch.dict(os.environ):
+                found = feed["probe"]([])
+                self.assertEqual(found["mem"], {"pct": 11})
+                self.assertIsNone(found["swap"])
+        finally:
+            ready.set()
+
+    def test_probe_deadline(self):
+        # メモリ容量だけが締め切りに間に合わなくても、CPU は取得できる
+        ready = threading.Event()
+
+        def sh(*cmd, **kwargs):
+            if cmd[-1] == "hw.memsize":
+                ready.wait(2)
+                return ""
+            return ""
+
+        try:
+            with patch.dict(feed, PROBE_SECONDS=0.3, sh=sh, memory=lambda total: None, swap=lambda total: None,
+                            cpu=lambda cores: {"pct": 3}, net_rate=lambda: None,
+                            agent_states=lambda: None, docker_usage=lambda **kwargs: None), patch.dict(os.environ):
+                start = time.monotonic()
+                found = feed["probe"]([])
+                self.assertLess(time.monotonic() - start, 1.5)
+                self.assertEqual(found["cpu"], {"pct": 3})
+        finally:
+            ready.set()
+
+
+if __name__ == "__main__":
+    unittest.main()

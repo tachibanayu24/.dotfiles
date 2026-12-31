@@ -29,12 +29,15 @@ import traceback
 from datetime import datetime, timedelta, timezone
 
 MARK = "@sys "
+SYS_MAX_AGE = 30  # サイドバーが説明文を表示する秒数
+AGENTS_MAX_AGE = 20
 INTERVAL = 5  # 収集して書き込む間隔（秒）
 GITHUB_INTERVAL = 5 * 60
 GITHUB_MAX_AGE = 30 * 60
 DOCKER_INTERVAL = 30
 DOCKER_MAX_AGE = 2 * 60
 DOCKER_DISK_INTERVAL = 5 * 60  # ディスクの使用量は増減がゆっくりなので、間隔を空ける
+DOCKER_DISK_MAX_AGE = 2 * DOCKER_DISK_INTERVAL  # 1 回のタイムアウトでは前回値を消さない
 DOCKER_DISK_TIMEOUT = 60
 DOCKER_TOP = 30  # 内訳を渡すプロジェクトの数の上限。説明文が長くなりすぎるのを防ぐための上限で、通常はすべて渡される
 REMOTE_INTERVAL = 15  # 別のマシンの状態を再取得する間隔
@@ -57,12 +60,12 @@ LOCK = os.path.expanduser("~/.cache/cmux-sidebar-feed.lock")
 CMUX = shutil.which("cmux") or "/Applications/cmux.app/Contents/Resources/bin/cmux"
 
 
-def sh(*cmd, timeout=10):
+def sh(*cmd, timeout=10, failure=""):
     try:
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except (OSError, UnicodeError, subprocess.TimeoutExpired):
-        return ""
-    return done.stdout if done.returncode == 0 else ""
+        return failure
+    return done.stdout if done.returncode == 0 else failure
 
 
 def battery():
@@ -155,7 +158,9 @@ def git_state(directory):
               or sh(*git, "rev-parse", "--short", "HEAD", timeout=5).strip())
     if not branch:
         return None
-    return [branch, bool(sh(*git, "status", "--porcelain", timeout=5).strip())]
+    # 正常な空出力だけが変更なしを意味する。確認できなければ変更印ごと省く
+    status = sh(*git, "status", "--porcelain", timeout=5, failure=None)
+    return [branch, bool(status.strip())] if status is not None else None
 
 
 def tty_workspaces():
@@ -272,6 +277,14 @@ def agent_states():
     return rows
 
 
+def live_agents():
+    """手元と接続先で集計対象がずれないよう、終了したセッションを除き、実行中の表記をそろえる。"""
+    rows = agent_states()
+    if rows is None:
+        return None
+    return [dict(row, phase="busy") if row["phase"] == "working" else row for row in rows if row["phase"] != "ended"]
+
+
 def github_counts():
     """全検索が成功したときだけ、レビュー依頼、自分の PR と CI 失敗、対応する Issue の件数を返す。"""
     def urls(kind, *filters):
@@ -317,30 +330,13 @@ def megabytes(text):
         return None
 
 
-_DOCKER_DISK = {"at": 0.0, "value": None, "slow": False}
-
-
-def docker_disk(now=None):
-    """イメージ、コンテナ、ボリューム、ビルドキャッシュが使っているディスクの合計と、そのうち削除できる量（MB）を返す。
-
-    取得できなければ None。前回の取得から DOCKER_DISK_INTERVAL が経過するまでは、保持している値を返す。
-    応答が遅くてタイムアウトしたときも、同じ間隔が経過するまで再度の取得を待つ（毎回待つと、ほかの値の更新まで遅れる）。
-    """
-    now = time.time() if now is None else now
-    recent = 0 <= now - _DOCKER_DISK["at"] < DOCKER_DISK_INTERVAL
-    if recent and (_DOCKER_DISK["value"] is not None or _DOCKER_DISK["slow"]):
-        return _DOCKER_DISK["value"]
-    try:
-        listing = subprocess.run(["docker", "system", "df", "--format", "{{.Size}}\t{{.Reclaimable}}"],
-                                 capture_output=True, text=True, timeout=DOCKER_DISK_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        _DOCKER_DISK.update(at=now, slow=True)
-        return _DOCKER_DISK["value"]
-    _DOCKER_DISK["slow"] = False
-    if listing.returncode != 0:
+def docker_disk():
+    """イメージ、コンテナ、ボリューム、ビルドキャッシュが使っているディスクの合計と、そのうち削除できる量（MB）を返す。"""
+    listing = sh("docker", "system", "df", "--format", "{{.Size}}\t{{.Reclaimable}}", timeout=DOCKER_DISK_TIMEOUT)
+    if not listing:
         return None
     used, spare = 0.0, 0.0
-    for line in listing.stdout.splitlines():
+    for line in listing.splitlines():
         size, _, reclaimable = line.partition("\t")
         # 削除できる量は「18.42GB (72%)」のように、割合が付くことがある
         size, reclaimable = megabytes(size), megabytes((reclaimable.split() or [""])[0])
@@ -348,15 +344,13 @@ def docker_disk(now=None):
             return None
         used += size
         spare += reclaimable
-    _DOCKER_DISK.update(at=now, value=[round(used), round(spare)])
-    return _DOCKER_DISK["value"]
+    return [round(used), round(spare)]
 
 
-def docker_usage(disk=True, patience=None):
-    """実行中のコンテナの数、CPU、メモリ、ディスクと、compose のプロジェクトごとの内訳を返す。Docker から取得できなければ None。
+def docker_usage(patience=None):
+    """実行中のコンテナの数、CPU、メモリと、compose のプロジェクトごとの内訳を返す。Docker から取得できなければ None。
 
     メモリの使用率の分母は、コンテナごとの上限に関係なく VM の総メモリ。内訳はメモリの多い順。
-    ディスクは取得に時間がかかるので、disk=False で省略できる。patience は、応答を待つ時間の上限（秒）。
     """
     if not shutil.which("docker"):
         return None
@@ -369,39 +363,41 @@ def docker_usage(disk=True, patience=None):
         fields = line.split("\t")
         if len(fields) == 3:
             projects[fields[0]] = fields[2] or fields[1]
-    disk = docker_disk() if disk else None
+    # ps と stats の間にコンテナが入れ替わることがある。件数は ps で確定し、一部だけの合計は表示しない
+    result = {"n": len(projects)}
     if not projects:
-        return {"n": 0, "disk": disk}
-    stats = subprocess.run(["docker", "stats", "--no-stream", "--format", "{{.ID}}\t{{.CPUPerc}}\t{{.MemUsage}}"],
-                           capture_output=True, text=True, timeout=min(30, patience or 30))
-    if stats.returncode != 0:
-        return None
+        return result
+    stats = sh("docker", "stats", "--no-stream", "--format", "{{.ID}}\t{{.CPUPerc}}\t{{.MemUsage}}",
+               timeout=min(30, patience or 30))
+    shares, sizes = {}, {}
+    for line in stats.splitlines():
+        fields = line.split("\t")
+        if len(fields) != 3 or fields[0] not in projects:
+            continue
+        ident, percent, usage = fields
+        memory = megabytes(usage.partition("/")[0])
+        if memory is not None:
+            sizes[ident] = memory
+        if re.fullmatch(r"\d+(?:\.\d+)?%?", percent):
+            shares[ident] = float(percent.rstrip("%"))
+    if len(shares) == len(projects):
+        result["cpu"] = round(sum(shares.values()))
+    if len(sizes) != len(projects):
+        return result
     try:
         total = int(sh("docker", "info", "--format", "{{.MemTotal}}", timeout=min(2, patience or 2)))
         cap = round(total / 2**20) if total > 0 else None
     except (ValueError, OverflowError):
         cap = None
-    share, used, groups = 0.0, 0.0, {}
-    for line in stats.stdout.splitlines():
-        fields = line.split("\t")
-        if len(fields) != 3 or fields[0] not in projects:
-            continue
-        memory = megabytes(fields[2].partition("/")[0])
-        try:
-            percent = float(fields[1].rstrip("%"))
-        except ValueError:
-            continue
-        if memory is None:
-            continue
-        share += percent
-        used += memory
-        group = groups.setdefault(projects[fields[0]], [0, 0.0])
+    groups = {}
+    for ident, memory in sizes.items():
+        group = groups.setdefault(projects[ident], [0, 0.0])
         group[0] += 1
         group[1] += memory
     ranked = sorted(groups.items(), key=lambda item: -item[1][1])
-    return {"n": sum(count for count, _ in groups.values()), "cpu": round(share), "mem": round(used), "cap": cap,
+    return {**result, "mem": round(sum(sizes.values())), "cap": cap,
             "top": [[name, count, round(memory)] for name, (count, memory) in ranked[:DOCKER_TOP]],
-            "more": max(0, len(ranked) - DOCKER_TOP), "disk": disk}
+            "more": max(0, len(ranked) - DOCKER_TOP)}
 
 
 def gather(jobs, seconds):
@@ -437,16 +433,25 @@ def probe(directories):
     # SSH の非対話シェルは PATH が最小限なので、Homebrew と自作のコマンドの場所を追加する
     os.environ["PATH"] = os.pathsep.join((os.environ.get("PATH", ""), *PROBE_PATH))
     # Docker や Git の応答が遅くても、ほかの値は締め切りまでに返す（返さないと、マシンごと停止しているように見える）
-    total = int(sh("sysctl", "-n", "hw.memsize") or 0)
+    # 容量の取得も締め切りに含める。容量は 1 回だけ取得し、使用率とスワップは片方が遅くても独立して返す
+    total, lock = None, threading.Lock()
+
+    def memsize():
+        nonlocal total
+        with lock:
+            if total is None:
+                total = int(sh("sysctl", "-n", "hw.memsize") or 0)
+            return total
+
     got = gather({
         "cpu": lambda: cpu(int(sh("sysctl", "-n", "hw.ncpu") or 0)),
-        "mem": lambda: memory(total),
-        "swap": lambda: swap(total),
+        "mem": lambda: memory(memsize()),
+        "swap": lambda: swap(memsize()),
         "gpu": gpu,
         "disk": disk,
         "net": net_rate,
-        "agents": agent_states,
-        "docker": lambda: docker_usage(disk=False, patience=PROBE_PATIENCE),
+        "agents": live_agents,
+        "docker": lambda: docker_usage(patience=PROBE_PATIENCE),
         **{("git", directory): lambda directory=directory: git_state(directory) for directory in directories},
     }, PROBE_SECONDS)
     found = {name: got.get(name) for name in ("cpu", "mem", "swap", "gpu", "disk", "net")}
@@ -460,10 +465,11 @@ def probe(directories):
     return found
 
 
-def remote_spaces(host):
+def remote_spaces(host, spaces=None):
     """host に接続しているワークスペースの ID（小文字）と、接続先での場所を返す。"""
     try:
-        spaces = json.loads(sh(CMUX, "workspace", "list", "--json"))["workspaces"]
+        if spaces is None:
+            spaces = json.loads(sh(CMUX, "workspace", "list", "--json"))["workspaces"]
         return {space["id"].lower(): space["current_directory"] for space in spaces
                 if (space.get("remote") or {}).get("destination") == host and space.get("current_directory")}
     except (ValueError, KeyError, TypeError, AttributeError):
@@ -487,9 +493,16 @@ def remote_status(host):
         return down
     if not isinstance(found, dict):
         return down
-    branches = found.pop("git", None)
-    branches = branches if isinstance(branches, dict) else {}
-    return {"name": host, "up": True, **found, "git": {space: branches[place] for space, place in spaces.items() if place in branches}}
+    return {"name": host, "up": True, **found}
+
+
+def remote_payload(machine, spaces):
+    # SSH の応答待ちや次の収集までの間に接続先や場所が変わるので、書き込む時点で ID に引き直す
+    branches = machine.get("git")
+    if not isinstance(branches, dict):
+        return machine
+    current = remote_spaces(machine["name"], spaces)
+    return {**machine, "git": {space: branches[place] for space, place in current.items() if place in branches}}
 
 
 def record(failure):
@@ -503,6 +516,10 @@ def record(failure):
         pass
 
 
+def fresh(at, max_age):
+    return at is not None and 0 <= time.time() - at < max_age
+
+
 class Feed:
     """時間のかかる集計を、別のスレッドで一定の間隔で再実行する。古くなった値と、取得できなかった値は渡さない。"""
 
@@ -511,7 +528,7 @@ class Feed:
         self.keep_last = keep_last  # 取得できなかったときに、前回の値を期限まで使い続けるか
         self.lock = threading.Lock()
         self.value = None
-        self.updated_at = 0
+        self.updated_at = None
         self.failure = None  # 直前の集計の不具合。同じ不具合を繰り返し記録しないために保持する
 
     def run(self):
@@ -528,29 +545,29 @@ class Feed:
                     self.value = value
                     self.updated_at = time.time()
                 elif not self.keep_last:
-                    self.updated_at = 0
+                    self.updated_at = None
             time.sleep(self.interval)
 
     def latest(self):
         with self.lock:
-            if 0 <= time.time() - self.updated_at <= self.max_age:
+            if fresh(self.updated_at, self.max_age):
                 return self.value
             return None
 
 
 def carrier():
-    """cmux に接続できたかどうかと、書き込み先のアンカーを返す。説明文が空か、以前自分が書いたものだけを選ぶ。無ければ None。"""
+    """cmux に接続できたかどうか、書き込み先のアンカーとワークスペースの一覧を返す。説明文が空か、以前自分が書いたものだけを選ぶ。無ければ None。"""
     try:
         groups = json.loads(sh(CMUX, "workspace-group", "list", "--json"))["groups"]
         spaces = json.loads(sh(CMUX, "workspace", "list", "--json"))["workspaces"]
         notes = {space["ref"]: space.get("description") or "" for space in spaces}
     except (ValueError, KeyError, TypeError, AttributeError):
-        return False, None
+        return False, None, []
     for group in groups:
         ref = group.get("anchor_workspace_ref")
         if ref in notes and (not notes[ref] or notes[ref].startswith(MARK)):
-            return True, ref
-    return True, None
+            return True, ref, spaces
+    return True, None, spaces
 
 
 def cmux_pid():
@@ -584,21 +601,33 @@ def take_lock(host):
     """
     os.makedirs(os.path.dirname(LOCK), exist_ok=True)
     lock = open(LOCK, "a+")
-    for _ in range(TAKEOVER_SECONDS):
+    waited = 0
+    while True:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             lock.seek(0)
-            if lock.read().strip() == str(host):
+            owner = lock.read().strip()
+            # 再起動前の cmux が終了済みなら、古い収集処理が長引いても引き継ぎを諦めない
+            if owner == str(host) or not alive(host) or (
+                    waited >= TAKEOVER_SECONDS and (not owner.isdigit() or alive(int(owner)))):
+                lock.close()
                 return None
             time.sleep(1)
+            waited += 1
             continue
         lock.seek(0)
         lock.truncate()
         lock.write(str(host))
         lock.flush()
         return lock
-    return None
+
+
+def watch_owner(host, leave):
+    # 収集が止まっていても、再起動した cmux にロックを引き継げるようにする
+    while alive(host):
+        time.sleep(1)
+    leave(0)
 
 
 def main():
@@ -609,11 +638,15 @@ def main():
     if not lock:
         return
 
+    threading.Thread(target=watch_owner, args=(host, os._exit), daemon=True).start()
     github = Feed(github_counts, GITHUB_INTERVAL, GITHUB_MAX_AGE)
     threading.Thread(target=github.run, daemon=True).start()
     # Docker が停止したら、すぐに表示を消す
     docker = Feed(docker_usage, DOCKER_INTERVAL, DOCKER_MAX_AGE, keep_last=False)
     threading.Thread(target=docker.run, daemon=True).start()
+    # system df の応答を待つあいだも ps と stats は続けて取得する
+    storage = Feed(docker_disk, DOCKER_DISK_INTERVAL, DOCKER_DISK_MAX_AGE)
+    threading.Thread(target=storage.run, daemon=True).start()
     # 別のマシンで開発するときの接続先（.zshrc の rshell と同じ）。設定していないマシンでは何もしない
     far = os.environ.get("REMOTE_DEV_HOST")
     remote = Feed(lambda: remote_status(far), REMOTE_INTERVAL, REMOTE_MAX_AGE, keep_last=False) if far else None
@@ -625,7 +658,9 @@ def main():
     name = sh("scutil", "--get", "LocalHostName").strip() or None
     misses = 0
     owners, owners_at = None, 0.0
-    own_ports, own_ports_at = None, 0.0
+    # ポートの所有者ごとに ps を実行するので、完了を待つとほかの値が期限切れになる
+    ports = Feed(agent_ports, AGENT_PORTS_SECONDS, 2 * AGENT_PORTS_SECONDS, keep_last=False)
+    threading.Thread(target=ports.run, daemon=True).start()
     before, before_at = counters(), time.time()
     while True:
         time.sleep(INTERVAL)
@@ -635,33 +670,39 @@ def main():
         net = rate(before, after, at - before_at)
         before, before_at = after, at
 
-        payload = {"at": int(at), "name": name, "bat": battery(), "cpu": cpu(cores), "mem": memory(total),
-                   "gpu": gpu(), "disk": disk(), "net": net, "github": github.latest()}
-        containers = docker.latest()
-        if containers is not None:
-            payload["docker"] = containers
-        agents = agent_states()
-        if agents is not None:
-            payload["agents"] = agents
-        machine = remote.latest() if remote else None
-        if machine is not None:
-            payload["remote"] = machine
-        if at - own_ports_at >= AGENT_PORTS_SECONDS:
-            own_ports, own_ports_at = agent_ports(), at
-        if own_ports is not None:
-            payload["agentPorts"] = own_ports
-        if not owners or at - owners_at >= RESOLVE_SECONDS:
-            owners, owners_at = tty_workspaces(), at
+        readings = {"net": (net, at)}
+        for key, read in (("bat", battery), ("cpu", lambda: cpu(cores)), ("mem", lambda: memory(total)),
+                          ("gpu", gpu), ("disk", disk)):
+            readings[key] = read(), time.time()
+        if not owners or not fresh(owners_at, RESOLVE_SECONDS):
+            owners, owners_at = tty_workspaces(), time.time()
         if owners:
-            payload["load"] = workspace_load(owners)
-        note = MARK + json.dumps(payload, separators=(",", ":"))
+            readings["load"] = workspace_load(owners), time.time()
+        agents, agents_at = live_agents(), time.time()
         # 収集中に人が説明文を編集することがあるので、書き込む直前に毎回確認する
-        reached, target = carrier()
+        reached, target, spaces = carrier()
         misses = 0 if reached else misses + 1
         if misses >= GIVE_UP:
             return
-        if target:
-            sh(CMUX, "workspace-action", "--workspace", target, "--action", "set-description", "--description", note)
+        if not target:
+            continue
+        # 説明文の時刻で古い値の期限を延ばさないよう、収集後に各項目の鮮度を確認する
+        payload = {key: value for key, (value, stamp) in readings.items() if fresh(stamp, SYS_MAX_AGE)}
+        payload.update(name=name, github=github.latest())
+        containers = docker.latest()
+        if containers is not None:
+            payload["docker"] = {**containers, "disk": storage.latest()}
+        if agents is not None and fresh(agents_at, AGENTS_MAX_AGE):
+            payload["agents"] = agents
+        if remote:
+            # 初回の収集中や期限切れのときも、ワークスペースの所属先は変わらない
+            payload["remote"] = remote_payload(remote.latest() or {"name": far}, spaces)
+        own_ports = ports.latest()
+        if own_ports is not None:
+            payload["agentPorts"] = own_ports
+        payload["at"] = int(time.time())
+        note = MARK + json.dumps(payload, separators=(",", ":"))
+        sh(CMUX, "workspace-action", "--workspace", target, "--action", "set-description", "--description", note)
 
 
 if __name__ == "__main__":

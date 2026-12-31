@@ -184,7 +184,6 @@ case "$1" in
         echo 8589934592 ;;
     system)
         [ "$DOCKER_MODE" = nodisk ] && exit 1
-        [ "$DOCKER_MODE" = slowdisk ] && { echo asked >> "$DOCKER_ASKED"; exec /usr/bin/python3 -c 'import time; time.sleep(5)'; }
         printf '25.4GB\t18.42GB (72%%)\n31.38MB\t49.15kB (0%%)\n4.412GB\t1.43GB (32%%)\n7.577GB\t5.173GB\n' ;;
     stats)
         [ "$DOCKER_MODE" = limited ] && { printf 'aaa\t1.50%%\t768MiB / 1GiB\nbbb\t0.25%%\t768MiB / 1GiB\n'; exit 0; }
@@ -193,20 +192,20 @@ case "$1" in
 esac
 DOCKER
 chmod +x "$STUB/docker"
-HOME="$TMP" PATH="$STUB:$SAFE_PATH" DOCKER_ASKED="$TMP/docker-asked" /usr/bin/python3 - <<'PY'
+HOME="$TMP" PATH="$STUB:$SAFE_PATH" /usr/bin/python3 - <<'PY'
 import os
 import runpy
 
 feed = runpy.run_path("cmux/sidebar-feed.py")
 usage = feed["docker_usage"]
 # ディスクは、イメージ、コンテナ、ボリューム、ビルドキャッシュの合計と、そのうち削除できる量
-disk = [35687, 23864]
+assert feed["docker_disk"]() == [35687, 23864]
 # プロジェクトごとにまとめ、メモリの多い順に並べる。compose でないコンテナは名前で表示する。一覧に無いコンテナは数えない
 assert usage() == {"n": 3, "cpu": 12, "mem": 2148, "cap": 8192,
-                   "top": [["app", 2, 2048], ["lonely", 1, 100]], "more": 0, "disk": disk}, usage()
+                   "top": [["app", 2, 2048], ["lonely", 1, 100]], "more": 0}, usage()
 # どのコンテナにも 1 GiB の制限があっても、VM のメモリは 8 GiB
 os.environ["DOCKER_MODE"] = "limited"
-found = usage(disk=False, patience=feed["PROBE_PATIENCE"])
+found = usage(patience=feed["PROBE_PATIENCE"])
 assert found["mem"] == 1536 and found["cap"] == 8192, found
 # VM の総メモリを取得できなくても、使用量は返す
 for mode in ("noinfo", "invalid"):
@@ -214,19 +213,10 @@ for mode in ("noinfo", "invalid"):
     found = usage()
     assert found["mem"] == 2148 and found.get("cap") is None, found
 os.environ["DOCKER_MODE"] = "empty"
-assert usage() == {"n": 0, "disk": disk}, "コンテナが無いときの値が期待と異なる"
+assert usage() == {"n": 0}, "コンテナが無いときの値が期待と異なる"
 # ディスクの使用量だけ取得できなくても、ほかの値は返す
-feed["_DOCKER_DISK"].update(at=0.0, value=None)
 os.environ["DOCKER_MODE"] = "nodisk"
-assert usage()["disk"] is None and usage()["n"] == 3, "ディスクの使用量を取得できないときの値が期待と異なる"
-# ディスクの使用量の取得がタイムアウトしても、ほかの値は返す。間隔が経過するまでは、再度の取得を待たない
-feed["_DOCKER_DISK"].update(at=0.0, value=None, slow=False)
-os.environ["DOCKER_MODE"] = "slowdisk"
-usage.__globals__["DOCKER_DISK_TIMEOUT"] = 1
-assert usage() == {"n": 3, "cpu": 12, "mem": 2148, "cap": 8192,
-                   "top": [["app", 2, 2048], ["lonely", 1, 100]], "more": 0, "disk": None}, usage()
-assert usage()["n"] == 3
-assert open(os.environ["DOCKER_ASKED"]).read().count("asked") == 1, "タイムアウトした取得を、間隔を空けずに繰り返した"
+assert feed["docker_disk"]() is None and usage()["n"] == 3, "ディスクの使用量を取得できないときの値が期待と異なる"
 os.environ["DOCKER_MODE"] = "down"
 assert usage() is None, "Docker が停止しているのに値を返した"
 PY
@@ -259,7 +249,7 @@ def sh(*cmd, **kwargs):
 
 ticks = iter([True, True, True, True, False])
 with patch.dict(feed, sh=sh, cmux_pid=lambda: 1, take_lock=lambda host: True, alive=lambda host: next(ticks),
-                carrier=lambda: (True, "anchor"), agent_states=lambda: None), \
+                carrier=lambda: (True, "anchor", []), agent_states=lambda: None), \
      patch("threading.Thread.start"), patch("time.sleep") as sleep, patch("time.time", lambda: 100 + 5 * sleep.call_count):
     main()
 # 取得できなかった項目だけを欠測にする。通信量は、累計を 2 回続けて取得できたら復帰する
@@ -377,10 +367,11 @@ def sh(*cmd, **kwargs):
 def collect(result):
     os.environ["RESULT"] = result
     with patch.dict(feed, sh=sh, cmux_pid=lambda: 1, take_lock=lambda host: True,
-                    carrier=lambda: (True, "anchor"), alive=lambda host: not notes, counters=lambda: None,
+                    carrier=lambda: (True, "anchor", []), alive=lambda host: not notes, counters=lambda: None,
                     battery=lambda: None, cpu=lambda cores: None, memory=lambda total: None,
                     tty_workspaces=lambda: {"ttys001": "w"}, workspace_load=lambda owners: {"w": [3, 20]},
                     agent_ports=lambda: [51782]), \
+         patch.object(feed["Feed"], "latest", lambda source: source.collect() if source.collect is feed["agent_ports"] else None), \
          patch("threading.Thread.start"), patch("time.sleep"):
         main()
     return notes.pop()
@@ -1003,7 +994,8 @@ log = Path(os.environ["SSH_LOG"])
 with patch.dict(g, sh=sh):
     os.environ["SSH_MODE"] = "ok"
     # ブランチは、その接続先に接続しているワークスペースの分だけを、ワークスペースの ID（小文字）で渡す
-    assert status("box") == {"name": "box", "up": True, "cpu": {"pct": 7}, "git": {"aa": ["feat", True]}}, status("box")
+    payload = feed["remote_payload"](status("box"), listing["workspaces"])
+    assert payload == {"name": "box", "up": True, "cpu": {"pct": 7}, "git": {"aa": ["feat", True]}}, payload
     args = log.read_text().splitlines()
     # 接続先では、このファイルそのものを標準入力から渡して実行する。場所は 1 つずつクォートして渡す
     assert args[-2:] == ["box", "/usr/bin/python3 - --probe /home/u/gone '/home/u/my app'"], args[-2:]
@@ -1080,7 +1072,7 @@ def slow(cmd, **kwargs):
     raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
 with patch("shutil.which", return_value="/bin/docker"), patch("subprocess.run", side_effect=slow):
     try:
-        feed["docker_usage"](disk=False, patience=feed["PROBE_PATIENCE"])
+        feed["docker_usage"](patience=feed["PROBE_PATIENCE"])
     except subprocess.TimeoutExpired:
         pass
 assert waits == [feed["PROBE_PATIENCE"]] and 2 * feed["PROBE_PATIENCE"] + 5 < feed["REMOTE_TIMEOUT"], waits
@@ -1128,7 +1120,7 @@ def write(*cmd, **kwargs):
     return "1"
 
 def collect():
-    with patch.dict(g, sh=write, Feed=Now, cmux_pid=lambda: 1, take_lock=lambda host: True, carrier=lambda: (True, "anchor"),
+    with patch.dict(g, sh=write, Feed=Now, cmux_pid=lambda: 1, take_lock=lambda host: True, carrier=lambda: (True, "anchor", []),
                     alive=lambda host: not notes, counters=lambda: None, battery=lambda: None, cpu=lambda cores: None,
                     memory=lambda total: None, tty_workspaces=lambda: None, agent_ports=lambda: None, agent_states=lambda: None,
                     github_counts=lambda: None, docker_usage=lambda: None, remote_status=lambda host: {"name": host, "up": True}), \
@@ -1143,6 +1135,7 @@ assert collect().get("remote") == {"name": "box", "up": True}, "接続先の状�
 PY
 rm "$STUB/ssh" "$STUB/df"
 
+/usr/bin/python3 scripts/test-sidebar-feed.py
 node scripts/test-fleet.js
 
 echo "== 誤操作防止 =="
