@@ -109,6 +109,20 @@ assert.equal(sysData(), null);
 listed = [candidate(1971)];
 assert.equal(sysData()?.at, 1971);
 listed = [w, anchor];
+// CPU の取得から 25 秒後に書き込んでも、各項目の表示期限は取得時刻から数える
+{
+  const { boardAgents } = vm.runInContext("({boardAgents})", ctx);
+  anchor.description = "@sys " + JSON.stringify({ at: 1995, collectedAt: { cpu: 1970, disk: 1980, agents: 1980 },
+    cpu: { pct: 31 }, disk: { pct: 6 }, agents: [] });
+  const snapshot = () => [sysData().cpu?.pct, sysData().disk?.pct, boardAgents() !== null];
+  epoch = 1999;
+  assert.deepEqual(snapshot(), [31, 6, true]);
+  epoch = 2000;
+  assert.deepEqual(snapshot(), [undefined, 6, true]);
+  epoch = 2001;
+  assert.deepEqual(snapshot(), [undefined, 6, false]);
+  epoch = 2000;
+}
 // 正常な空の一覧が失効しても、更新の止まった手元の Claude を実行中に戻さない
 {
   const local = { id, agents: [{ kind: "claude", status: "working", lastActivityAt: 1000 }] };

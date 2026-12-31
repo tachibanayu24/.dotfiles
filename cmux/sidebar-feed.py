@@ -37,8 +37,9 @@ GITHUB_MAX_AGE = 30 * 60
 DOCKER_INTERVAL = 30
 DOCKER_MAX_AGE = 2 * 60
 DOCKER_DISK_INTERVAL = 5 * 60  # ディスクの使用量は増減がゆっくりなので、間隔を空ける
-DOCKER_DISK_MAX_AGE = 2 * DOCKER_DISK_INTERVAL  # 1 回のタイムアウトでは前回値を消さない
 DOCKER_DISK_TIMEOUT = 60
+# 収集が終わってから次の間隔を待つので、タイムアウトした回と再取得の両方の所要時間を含める
+DOCKER_DISK_MAX_AGE = 2 * (DOCKER_DISK_INTERVAL + DOCKER_DISK_TIMEOUT)
 DOCKER_TOP = 30  # 内訳を渡すプロジェクトの数の上限。説明文が長くなりすぎるのを防ぐための上限で、通常はすべて渡される
 REMOTE_INTERVAL = 15  # 別のマシンの状態を再取得する間隔
 REMOTE_MAX_AGE = 60
@@ -678,7 +679,9 @@ def main():
             owners, owners_at = tty_workspaces(), time.time()
         if owners:
             readings["load"] = workspace_load(owners), time.time()
-        agents, agents_at = live_agents(), time.time()
+        agents = live_agents()
+        if agents is not None:
+            readings["agents"] = agents, time.time()
         # 収集中に人が説明文を編集することがあるので、書き込む直前に毎回確認する
         reached, target, spaces = carrier()
         misses = 0 if reached else misses + 1
@@ -686,14 +689,15 @@ def main():
             return
         if not target:
             continue
-        # 説明文の時刻で古い値の期限を延ばさないよう、収集後に各項目の鮮度を確認する
-        payload = {key: value for key, (value, stamp) in readings.items() if fresh(stamp, SYS_MAX_AGE)}
-        payload.update(name=name, github=github.latest())
+        # 書き込んだあともサイドバーが各項目の取得時刻から表示期限を判定できるようにする
+        payload = {"name": name, "github": github.latest(), "collectedAt": {}}
+        for key, (value, stamp) in readings.items():
+            if fresh(stamp, AGENTS_MAX_AGE if key == "agents" else SYS_MAX_AGE):
+                payload[key] = value
+                payload["collectedAt"][key] = int(stamp)
         containers = docker.latest()
         if containers is not None:
             payload["docker"] = {**containers, "disk": storage.latest()}
-        if agents is not None and fresh(agents_at, AGENTS_MAX_AGE):
-            payload["agents"] = agents
         if remote:
             # 初回の収集中や期限切れのときも、ワークスペースの所属先は変わらない
             payload["remote"] = remote_payload(remote.latest() or {"name": far}, spaces)

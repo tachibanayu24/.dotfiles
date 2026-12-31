@@ -115,6 +115,9 @@ const sysData = computed(() => {
   }
   if (ageOf(latest?.at) < SYS_STALE) {
     const values = readings(latest);
+    for (const key of ["bat", "cpu", "mem", "gpu", "disk", "net", "load"]) {
+      if (ageOf(latest.collectedAt?.[key] ?? latest.at) >= SYS_STALE) values[key] = null;
+    }
     if (latest.remote) values.remote = readings(latest.remote);
     return values;
   }
@@ -125,7 +128,7 @@ const sysData = computed(() => {
 // cmux の w.id は UUID.uuidString。CLI や環境変数から得た UUID とは、大文字と小文字をそろえて照合する。
 const boardAgents = computed(() => {
   const sys = sysData();
-  if (!Array.isArray(sys?.agents) || ageOf(sys.at) > 20) return null;
+  if (!Array.isArray(sys?.agents) || ageOf(sys.collectedAt?.agents ?? sys.at) > 20) return null;
   const visible = new Set(list(data.workspaces()).map((w) => w.id.toLowerCase()));
   const groups = new Map();
   for (const row of sys.agents) {

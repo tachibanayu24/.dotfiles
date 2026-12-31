@@ -31,6 +31,27 @@ def collect(**changes):
 
 
 class SidebarFeedTest(unittest.TestCase):
+    def test_disk_survives_timeout_until_retry_finishes(self):
+        storage = feed["Feed"](feed["docker_disk"], feed["DOCKER_DISK_INTERVAL"], feed["DOCKER_DISK_MAX_AGE"])
+        with patch("time.time", return_value=1000) as clock:
+            def pause(seconds):
+                clock.return_value += seconds
+                raise StopIteration
+
+            def timeout(cmd, **kwargs):
+                clock.return_value += kwargs["timeout"]
+                raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+            with patch("time.sleep", side_effect=pause):
+                with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "1GiB\t1MiB")), \
+                        self.assertRaises(StopIteration):
+                    storage.run()
+                with patch("subprocess.run", side_effect=timeout), self.assertRaises(StopIteration):
+                    storage.run()
+            # 再取得に 59 秒かかっても応答が返るまで前回の値を表示する
+            clock.return_value += 59
+            self.assertEqual(storage.latest(), [1024, 1])
+
     def test_disk_expires(self):
         slow = subprocess.TimeoutExpired("docker", 60)
         storage = feed["Feed"](feed["docker_disk"], feed["DOCKER_DISK_INTERVAL"], feed["DOCKER_DISK_MAX_AGE"])
@@ -90,6 +111,21 @@ class SidebarFeedTest(unittest.TestCase):
             self.assertIsNone(note.get("cpu"))
             self.assertEqual(note["disk"], {"pct": 6})
             self.assertEqual(note["at"], 1031)
+
+    def test_collection_times_survive_delayed_write(self):
+        with patch("time.time", return_value=1000) as clock:
+            def disk():
+                clock.return_value += 10
+                return {"pct": 6}
+
+            def carrier():
+                clock.return_value += 15
+                return True, "anchor", []
+
+            note = collect(cpu=lambda cores: {"pct": 31}, disk=disk, agent_states=lambda: [], carrier=carrier)
+            self.assertEqual(note["at"], 1025)
+            stamps = note.get("collectedAt", {})
+            self.assertEqual([stamps.get(key) for key in ("cpu", "disk", "agents")], [1000, 1010, 1010])
 
     def test_owner_exit_during_collection(self):
         # 収集を待っている間に、別のスレッドが cmux の終了を検出できること
