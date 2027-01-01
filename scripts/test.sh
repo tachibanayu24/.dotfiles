@@ -72,8 +72,9 @@ echo "== Chrome のプロファイルを確認させるフック =="
 node scripts/test-chrome-profile.mjs
 python3 -c 'import json,sys; m=[g.get("matcher") for g in json.load(open("claude/settings.json"))["hooks"]["PreToolUse"]]; sys.exit("mcp__claude-in-chrome__.*" not in m)' || die "Chrome のプロファイルを確認させるフックが settings.json に登録されていない"
 
-echo "== 掃除のスキル =="
+echo "== 自作のスキル =="
 /usr/bin/python3 scripts/test-local-cleanup.py 2> "$TMP/cleanup.log" || { cat "$TMP/cleanup.log" >&2; die "掃除のスキルのテストが失敗した"; }
+/usr/bin/python3 scripts/test-pcloud.py 2> "$TMP/pcloud.log" || { cat "$TMP/pcloud.log" >&2; die "pCloud のスキルのテストが失敗した"; }
 # 公開されるので、マシン固有のパスを含めない
 if grep -rn "/Users/" agents/skills; then die "ハードコードしたパスが含まれている"; fi
 
@@ -1189,6 +1190,8 @@ for mode in desktop headless; do
     assert_link "$home/.codex/hooks.json" "$ROOT/codex/hooks.json"
     assert_link "$home/.claude/skills/local-cleanup" "$ROOT/agents/skills/local-cleanup"
     assert_link "$home/.agents/skills/local-cleanup" "$ROOT/agents/skills/local-cleanup"
+    assert_link "$home/.claude/skills/pcloud" "$ROOT/agents/skills/pcloud"
+    assert_link "$home/.agents/skills/pcloud" "$ROOT/agents/skills/pcloud"
     assert_link "$home/.local/bin/show" "$ROOT/remote/show"
     assert_link "$home/.local/bin/agent-sessions" "$ROOT/remote/agent-sessions"
     assert_link "$home/.local/bin/remote-tidy" "$ROOT/remote/tidy"
