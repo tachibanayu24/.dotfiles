@@ -82,12 +82,13 @@ class PCloud:
             folder = self.api("createfolderifnotexists", folderid=folder, name=name)["metadata"]["folderid"]
         return folder
 
-    def upload(self, file, folder):
+    def upload(self, file, folder, replace):
         mark = secrets.token_hex(16)
         size = file.stat().st_size
         # パラメーターはファイルより前に置く（uploadfile の仕様）
         head = "".join(f'--{mark}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
-                       for k, v in (("access_token", self.token), ("folderid", folder), ("nopartial", 1)))
+                       for k, v in (("access_token", self.token), ("folderid", folder), ("nopartial", 1),
+                                    *(() if replace else (("renameifexists", 1),))))
         head += (f'--{mark}\r\nContent-Disposition: form-data; name="file"; filename="{file.name}"\r\n'
                  "Content-Type: application/octet-stream\r\n\r\n")
         first, last = head.encode(), f"\r\n--{mark}--\r\n".encode()
@@ -107,6 +108,8 @@ class PCloud:
             "Content-Length": str(len(first) + size + len(last))})["metadata"][0]
         if got["size"] != size:
             raise PCloudError(f"大きさが一致しない: {file.name}（手元 {size}、pCloud {got['size']}）")
+        if got["name"] != file.name:  # 事前の確認のあとに、ほかから同じ名前で送られた
+            raise PCloudError(f"同じ名前のファイルができていたので、上書きせずに {got['name']} として送った: {file.name}")
 
 
 def connect():
@@ -150,7 +153,7 @@ def put(cloud, to, files, replace):
             raise PCloudError(f"{to} に同じ名前のファイルがある: {'、'.join(same)}（上書きするなら --replace）")
     folder = cloud.make(names)
     for f in files:
-        cloud.upload(f, folder)
+        cloud.upload(f, folder, replace)
         print(f"送信済み: {'/'.join(names)}/{f.name}", flush=True)
     print(FOLDER_URL.format(folder))
 

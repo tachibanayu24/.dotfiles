@@ -23,3 +23,6 @@ nvim/.luarc.json
 .zim/
 .zcompdump*
 .zsh_history
+
+# Python のキャッシュ（絶対パスを含む）
+__pycache__/

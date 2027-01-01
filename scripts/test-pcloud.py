@@ -39,8 +39,13 @@ class Api(BaseHTTPRequestHandler):
                 fields[re.search(rb' name="(\w+)"', head).group(1).decode()] = data
                 name = re.search(rb'filename="(.+?)"', head)
             token, size = fields["access_token"].decode(), len(fields["file"]) - s.lost
-            s.files[(int(fields["folderid"]), name.group(1).decode())] = fields["file"]
-            out["metadata"] = [{"size": size}]
+            folder, name = int(fields["folderid"]), name.group(1).decode()
+            if s.race:
+                s.files[(folder, name)] = s.race
+            if "renameifexists" in fields and (folder, name) in s.files:
+                name = f"{name} (1)"
+            s.files[(folder, name)] = fields["file"]
+            out["metadata"] = [{"size": size, "name": name}]
         else:
             q = dict(urllib.parse.parse_qsl(body.decode()))
             token, folder = q["access_token"], int(q["folderid"])
@@ -64,7 +69,7 @@ class Api(BaseHTTPRequestHandler):
 class PCloudTest(unittest.TestCase):
     def setUp(self):
         self.srv = HTTPServer(("127.0.0.1", 0), Api)
-        self.srv.calls, self.srv.folders, self.srv.files, self.srv.lost = [], {}, {}, 0
+        self.srv.calls, self.srv.folders, self.srv.files, self.srv.lost, self.srv.race = [], {}, {}, 0, None
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.addCleanup(self.srv.server_close)
         self.addCleanup(self.srv.shutdown)
@@ -100,6 +105,12 @@ class PCloudTest(unittest.TestCase):
         self.assertEqual(self.srv.files, {(1, "a.txt"): b"old"})
         self.run_main("put", "--to", "docs", "--replace", new)
         self.assertEqual(self.srv.files, {(1, "a.txt"): b"new"})
+
+    def test_file_created_after_check_is_not_overwritten(self):
+        self.srv.race = b"other"
+        with self.assertRaisesRegex(SystemExit, "上書きせずに"):
+            self.run_main("put", "--to", "docs", self.file("a.txt", b"mine"))
+        self.assertEqual(self.srv.files, {(1, "a.txt"): b"other", (1, "a.txt (1)"): b"mine"})
 
     def test_bad_input_never_reaches_api(self):
         ok = self.file("a.txt")
