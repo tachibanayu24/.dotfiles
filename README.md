@@ -150,7 +150,10 @@ personality = "pragmatic"
 
 ## 自作のスキル
 
-`agents/skills/` に配置する。`install.sh` が、スキルごとに `~/.claude/skills/`（Claude Code）と `~/.agents/skills/`（Codex）からリンクする。`local-cleanup` は手元のマシンを掃除するスキルで、Docker、Git のブランチと worktree と stash、パッケージマネージャーのキャッシュ、長く更新していないリポジトリの生成物を調べ、選んだものだけを削除する。調査と削除の処理は `scripts/cleanup.py` にあり、単独でも実行できる（`cleanup.py scan` は何も削除しない）。
+`agents/skills/` に配置する。`install.sh` が、スキルごとに `~/.claude/skills/`（Claude Code）と `~/.agents/skills/`（Codex）からリンクする。
+
+- `local-cleanup` は手元のマシンを掃除するスキルで、Docker、Git のブランチと worktree と stash、パッケージマネージャーのキャッシュ、長く更新していないリポジトリの生成物を調べ、選んだものだけを削除する。調査と削除の処理は `scripts/cleanup.py` にあり、単独でも実行できる（`cleanup.py scan` は何も削除しない）。
+- `pcloud` は、「pCloud に送って」と頼まれたファイルを、本人の pCloud のアプリ専用のフォルダに送るスキル。トークンと API のホストは `~/.config/pcloud/env` に置く（リポジトリには含めない）
 
 ## 端末
 
