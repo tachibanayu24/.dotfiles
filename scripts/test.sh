@@ -72,6 +72,41 @@ echo "== Chrome のプロファイルを確認させるフック =="
 node scripts/test-chrome-profile.mjs
 python3 -c 'import json,sys; m=[g.get("matcher") for g in json.load(open("claude/settings.json"))["hooks"]["PreToolUse"]]; sys.exit("mcp__claude-in-chrome__.*" not in m)' || die "Chrome のプロファイルを確認させるフックが settings.json に登録されていない"
 
+echo "== cmux に渡す手番の終了 =="
+node scripts/test-cmux-stop.mjs
+
+echo "== cmux の通知フック =="
+python3 - <<'PY'
+import json, runpy, subprocess
+
+load = runpy.run_path("cmux/merge-config.py")["load"]
+hooks = load("cmux/cmux.json")["notifications"].get("hooks", [])
+assert hooks, "通知フックが登録されていない"
+muted = dict.fromkeys("record markUnread reorderWorkspace desktop sound command paneFlash".split(), False)
+effects = {**dict.fromkeys(muted, True), "sound": False}
+
+def check(origin, title, suppress=False, initial=effects, body=""):
+    data = {"version": 1, "notification": {"title": title, "body": body, "subtitle": "pane on host"},
+            "effects": initial, "context": {"appFocused": True}}
+    env = {"PATH": "/usr/bin:/bin"}
+    if origin:
+        env["CMUX_NOTIFICATION_ORIGIN"] = origin
+    output = json.dumps(data)
+    for hook in hooks:
+        output = subprocess.run(["/bin/sh", "-c", hook["command"]], env=env, input=output,
+                                capture_output=True, text=True, check=True).stdout
+    assert json.loads(output) == dict(data, effects=muted if suppress else initial), (origin, title, output)
+
+for title in ("Claude finished", "Codex finished"):
+    for origin in ("ssh-relay:a", "cloud-vm:b", "device-mac:c"):
+        check(origin, title, True)
+    check("local", title)
+    check(None, title)
+for title in ("Claude Code", "Codex", "Claude finished!", "Claude reported an error", "Codex reported an error"):
+    check("ssh-relay:a", title, body="Claude finished")
+check("ssh-relay:a", "Claude finished", True, {"desktop": True})
+PY
+
 echo "== 自作のスキル =="
 /usr/bin/python3 scripts/test-local-cleanup.py 2> "$TMP/cleanup.log" || { cat "$TMP/cleanup.log" >&2; die "掃除のスキルのテストが失敗した"; }
 /usr/bin/python3 scripts/test-pcloud.py 2> "$TMP/pcloud.log" || { cat "$TMP/pcloud.log" >&2; die "pCloud のスキルのテストが失敗した"; }
@@ -1186,6 +1221,7 @@ for mode in desktop headless; do
     assert_link "$home/.claude/settings.json" "$ROOT/claude/settings.json"
     assert_link "$home/.claude/hooks/rm-rewrite.mjs" "$ROOT/claude/hooks/rm-rewrite.mjs"
     assert_link "$home/.claude/hooks/command-guard.mjs" "$ROOT/claude/hooks/command-guard.mjs"
+    assert_link "$home/.claude/hooks/cmux-stop.mjs" "$ROOT/claude/hooks/cmux-stop.mjs"
     assert_link "$home/.claude/hooks/chrome-profile.mjs" "$ROOT/claude/hooks/chrome-profile.mjs"
     assert_link "$home/.codex/hooks.json" "$ROOT/codex/hooks.json"
     assert_link "$home/.claude/skills/local-cleanup" "$ROOT/agents/skills/local-cleanup"
@@ -1611,8 +1647,10 @@ home = os.environ["HOME"]
 # 本物は、設定の場所を指定する環境変数があれば HOME より優先する
 places = {"claude": os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"), "codex": os.environ.get("CODEX_HOME") or os.path.join(home, ".codex")}
 def entry(agent, event):
+    if event == "Stop":
+        return {"hooks": [{"command": """h=${CMUX_TUI_HOOK:-};"${h:-:}" '%s' 'Stop' 2>/dev/null||:;echo {};#cmux-tui-journal-hook""" % agent, "timeout": 5, "type": "command"}]}
     return {"hooks": [{"command": "\"${CMUX_TUI_HOOK:-:}\" '%s' '%s';#cmux-tui-journal-hook" % (agent, event), "timeout": 5, "type": "command"}]}
-events = os.environ.get("FAKE_EVENTS", "Stop,Setup").split(",")
+events = os.environ.get("FAKE_EVENTS", "Stop,Setup,PostToolUseFailure").split(",")
 for agent, name in (("claude", "settings.json"), ("codex", "hooks.json")):
     os.makedirs(places[agent], exist_ok=True)
     with open(os.path.join(places[agent], name), "w") as f:
@@ -1645,10 +1683,22 @@ cp "$ch/repo/claude/settings.json" "$ch/before.json"
 sync_hooks --check > /dev/null 2>&1 || true
 cmp -s "$ch/repo/claude/settings.json" "$ch/before.json" || die "--check が設定を書き換えた"
 sync_hooks > /dev/null || die "フックの取り込みが失敗した"
-[ "$(hook_commands "$ch/repo/claude/settings.json")" = "Setup:\"\${CMUX_TUI_HOOK:-:}\" 'claude' 'Setup' Stop:mine|\"\${CMUX_TUI_HOOK:-:}\" 'claude' 'Stop'" ] || die "Claude Code のフックが期待と異なる: $(hook_commands "$ch/repo/claude/settings.json")"
-[ "$(hook_commands "$ch/repo/codex/hooks.json")" = "Setup:\"\${CMUX_TUI_HOOK:-:}\" 'codex' 'Setup' Stop:\"\${CMUX_TUI_HOOK:-:}\" 'codex' 'Stop'" ] || die "Codex のフックが期待と異なる"
+[ "$(hook_commands "$ch/repo/claude/settings.json")" = "Setup:\"\${CMUX_TUI_HOOK:-:}\" 'claude' 'Setup' Stop:mine|h=\${CMUX_TUI_HOOK:-}" ] || die "Claude Code のフックが期待と異なる: $(hook_commands "$ch/repo/claude/settings.json")"
+[ "$(hook_commands "$ch/repo/codex/hooks.json")" = "Setup:\"\${CMUX_TUI_HOOK:-:}\" 'codex' 'Setup' Stop:h=\${CMUX_TUI_HOOK:-}" ] || die "Codex のフックが期待と異なる"
+node scripts/test-cmux-stop.mjs "$ch/repo"
 grep -q '"model": "x"' "$ch/repo/claude/settings.json" || die "フック以外の設定が消えた"
-sync_hooks --check > /dev/null || die "取り込んだ直後に --check が差分を報告した"
+# 手書きのフックを cmux のあとに追加しても、取り込み直すたびに順番が変わって差分にならないようにする
+python3 - "$ch/repo/claude/settings.json" <<'PYTHON'
+import json, sys
+path = sys.argv[1]
+with open(path) as f:
+    config = json.load(f)
+config["hooks"]["Stop"].reverse()
+with open(path, "w") as f:
+    json.dump(config, f, indent=2, ensure_ascii=False)
+    f.write("\n")
+PYTHON
+sync_hooks --check > /dev/null || die "同じフックを登録済みなのに --check が差分を報告した"
 cp "$ch/repo/claude/settings.json" "$ch/after.json"
 sync_hooks > /dev/null
 cmp -s "$ch/repo/claude/settings.json" "$ch/after.json" || die "2 回目の取り込みで設定が変わった"

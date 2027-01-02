@@ -139,6 +139,28 @@ Claude Code は、`/config` での変更、モデルの切り替え、プラグ�
 - cmux は、接続先の端末の PATH の先頭に `claude` と `codex` の shim も追加する。Codex は常駐プロセス（app-server）の環境でフックを実行するので、取り込んだフックだけでは状態と通知が届かず、shim が端末の宛先を埋め込んで Codex を起動する必要がある。`.zshrc` は PATH を組み立て直すので、最後に shim を先頭へ戻している
 - 接続先の Claude Code は、既定では読み込んだ画像を端末に表示しない。cmux の端末は画像（Kitty graphics）を手元まで転送するが、端末名を `libghostty` と名乗り、Claude Code がこれを画像に対応した端末として扱わないため。`.zshrc` が、cmux の端末の中に限って `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` を設定している（Claude Code がこの端末名に対応したら削除する。判定の結果は `claude --debug` のログの `kittyGraphics=` で確認できる）
 
+### 接続先の完了通知とエラー通知
+
+`claude/hooks/cmux-stop.mjs` は、サブエージェント自身の `Stop` と、サブエージェントが実行中の本体の `Stop` を cmux に渡さない。全員が終わって本体が再開したあとの `Stop` で通知する。バックグラウンドのシェルは終了しないことがあるので待たない。
+
+- Claude Code は `Stop` の `background_tasks` で `running` の `subagent` と `workflow` を数える
+- Codex は `$CODEX_HOME`（既定は `~/.codex`）の `state_*.sqlite` から子の会話記録の場所を読み、直近の手番が始まってから完了も中断もしていない子を数える。異常終了で残った記録を除くため、15 分を超えて更新が無いものは数えない
+
+判定できないときは `Stop` を渡す。途中の `Stop` を見送ったあと、本体が再開しなければ完了通知は出ない。
+
+`CMUX_TUI_TERMINAL_ID` があるときだけ、最後の `Stop` を渡したフックが `~/.local/bin/cmux-tui notification create` でその端末に通知する。接続先は `CMUX_TUI_SOCKET` で指定し、未設定ならセッション名 `cmux` を使う。通知の終了は待たない。
+
+- 題は「Claude Code」か「Codex」。`cwd` があればサブタイトルに「Completed in <ディレクトリ名>」を指定する
+- 本文は `last_assistant_message` の冒頭を UTF-8 で 1 KiB まで使う。空なら `transcript_path` の会話記録の末尾から最後の返信を探す。取得できなければ本文を空にする
+
+手元の `cmux/cmux.json` の [通知フック](https://github.com/manaflow-ai/cmux/blob/main/docs/notifications.md#notification-hooks) は、別のマシンから届いた「Claude finished」「Codex finished」だけを非表示にする。`jq` で通知の記録、未読、並べ替え、バナー、音、コマンド、ペインの点滅をすべて無効にする。手元で発生した通知は変更しない。接続先で本文付き通知の送信に失敗してもデーモンの完了通知は表示されない。
+
+cmux はツールの失敗と手番の異常終了を同じ「reported an error」として通知する。手番の途中の `PostToolUseFailure` は cmux に渡さず、`StopFailure` は渡す。ほかのフックには影響しない。
+
+接続先と手元の両方で `./install.sh --no-brew` を実行して反映する。`cmux/sync-hooks.py` は取り込み直すときも `Stop` の判定と `PostToolUseFailure` の除外を残す。cmux が直接書き換えて判定が外れた場合は `./scripts/test.sh` で検出できる。
+
+## Codex の既定値
+
 `~/.codex/config.toml` はリンクしない。Codex 自身が書き換え、マシン固有のパスや接続先も含まれるため。`install.sh` が、不足している項目だけを追加する（手動で設定した値は変更しない）。1 行目は、`AGENTS.md` の無いリポジトリで代わりに `CLAUDE.md` を読み込ませる設定。モデル、推論の強さ、話し方は、マシンによって結果が変わらないように統一する（未設定だと、そのマシンの Codex の既定値になる）。
 
 ```toml

@@ -93,7 +93,7 @@
       {
         "hooks": [
           {
-            "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'codex' 'Stop' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
+            "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};cmux_stop() { [ \"$1\" = : ] || node \"$HOME/.claude/hooks/cmux-stop.mjs\" \"$@\" || \"$@\"; };cmux_stop \"${h:-:}\" 'codex' 'Stop' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
             "timeout": 5,
             "type": "command"
           }

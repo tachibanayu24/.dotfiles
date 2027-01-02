@@ -61,6 +61,14 @@
   // 完了ははっきり聞こえる音、返事が必要な通知は聞き間違えない音、失敗は低い音。Claude と Codex は同じ音にする。
   // Glass、Hero、Tink は本人の好みに合わないので使わない
   "notifications": {
+    // 接続先の Stop フックが本文付きで通知するので、デーモンが送る完了通知だけを消す
+    "hooks": [
+      {
+        "id": "mute-remote-finished",
+        "command": "jq -c 'if (env.CMUX_NOTIFICATION_ORIGIN // \"\" | . != \"\" and . != \"local\") and (.notification.title | IN(\"Claude finished\", \"Codex finished\")) then .effects += {record:false, markUnread:false, reorderWorkspace:false, desktop:false, sound:false, command:false, paneFlash:false} else . end' 2>/dev/null || printf '{}'",
+        "timeoutSeconds": 1
+      }
+    ],
     // 通知を出したペインを見ている最中でも音を鳴らす（既定では鳴らない）
     "soundWhenFocused": true,
     // エージェントの情報が付かない通知（別のマシンの cmux-tui が中継する「Codex finished」など）には soundOverrides が当たらない。
