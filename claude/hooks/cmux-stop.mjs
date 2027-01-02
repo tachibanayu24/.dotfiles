@@ -6,6 +6,8 @@ import { basename, dirname, join } from "node:path";
 
 // Stop の完了通知を作らずに待機状態に戻す。Codex でも同じ状態になるかは実機で未確認。
 const IDLE_EVENT = "SessionStart";
+// フックの制限は 5 秒です。状態更新と通知に各 1.5 秒まで使い、元の Stop を渡す時間を残します。
+const CMUX_TIMEOUT_MS = 1500;
 
 export function shouldForward(agent, input, childRunning = false) {
   // 子自身のフックも親と同じ session_id で届く。子の終了は本体の終了ではない。
@@ -186,7 +188,7 @@ function notify(cli, args, input) {
   } catch {
     // 初回やキャッシュを読み取れないときは送る。
   }
-  execFileSync(cli, args, { stdio: "ignore" });
+  execFileSync(cli, args, { stdio: "ignore", timeout: CMUX_TIMEOUT_MS });
   try {
     mkdirSync(dirname(cache), { recursive: true });
     writeFileSync(cache, `${Date.now()} ${key}`, { mode: 0o600, flag: constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW });
@@ -206,6 +208,7 @@ function main(hook, agent, event) {
     const cli = findCmuxTui(process.env);
     if (args && cli && text(input.session_id)) {
       execFileSync(hook, [agent, IDLE_EVENT], {
+        timeout: CMUX_TIMEOUT_MS,
         input: JSON.stringify({ ...input, hook_event_name: IDLE_EVENT }), stdio: ["pipe", "ignore", "ignore"],
       });
       notify(cli, args, input);

@@ -36,8 +36,8 @@ def find_cmux_tui(given):
 def generate(cmux_tui):
     """空のホームディレクトリに cmux のフックを追加させ、書き込まれた内容を読み込む。手元の設定は変更させない。"""
     with tempfile.TemporaryDirectory() as home:
-        # cmux-tui は、設定の場所を指定する環境変数があれば HOME より優先する。残すと、手元の設定に書き込まれる
-        env = {key: value for key, value in os.environ.items() if key not in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")}
+        # cmux-tui は設定とフックの保存先を指定する環境変数を HOME より優先します。
+        env = {key: value for key, value in os.environ.items() if key not in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_DATA_HOME")}
         subprocess.run([cmux_tui, "agent", "hook", "install"] + [agent for agent, _, _ in TARGETS],
                        env=dict(env, HOME=home), check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=60)
         generated = {}

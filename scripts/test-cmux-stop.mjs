@@ -57,7 +57,7 @@ function run(agent, name, input, forward, extra = {}, body = null, fallback = fa
     input: raw, encoding: "utf8", env: { ...env, OUT: out, ...extra },
   });
   const calls = read(log).split("\0").filter(Boolean);
-  const idle = body !== null || extra.FAIL_IDLE;
+  const idle = body !== null || extra.FAIL_IDLE || extra.STALL === "SessionStart";
   if (idle) {
     const call = calls.shift() ?? "";
     const [args, ...lines] = call.split("\n");
@@ -86,6 +86,24 @@ exit "\${HOOK_STATUS:-0}"
 `, { mode: 0o700 });
   execFileSync("/bin/bash", ["install.sh", "--no-brew", "--headless"], { env });
   check("元のフックが .real に残る", existsSync(bin + ".real"));
+  // プロセスを強制終了せずに、5 秒の制限内にタイムアウトした場合だけ例外を再現します。
+  const timeoutStub = join(home, "timeout.cjs");
+  writeFileSync(timeoutStub, `
+const child = require("node:child_process");
+const run = child.execFileSync;
+let remaining = 5000;
+child.execFileSync = (file, args, options) => {
+  const result = run(file, args, options);
+  remaining -= options.timeout || Infinity;
+  if (args.includes(process.env.STALL) && remaining > 0) throw new Error("ETIMEDOUT");
+  return result;
+};
+`);
+  const slow = { ...remote, NODE_OPTIONS: `--require="${timeoutStub}"` };
+  run("codex", "状態更新のタイムアウト時に元の Stop を渡す", { ...stop, session_id: "slow-idle" },
+    true, { ...slow, STALL: "SessionStart" }, null, true);
+  run("codex", "通知のタイムアウト時に元の Stop を渡す", { ...stop, session_id: "slow-notify" },
+    true, { ...slow, STALL: "notification" }, "", true);
   const raw = ' {"session_id": "s"}\n\n';
   const spy = join(home, "spy");
   mkdirSync(spy);

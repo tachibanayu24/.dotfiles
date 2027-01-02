@@ -1657,6 +1657,11 @@ assert sys.argv[1:] == ["agent", "hook", "install", "claude", "codex"], sys.argv
 home = os.environ["HOME"]
 # 本物は、設定の場所を指定する環境変数があれば HOME より優先する
 places = {"claude": os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"), "codex": os.environ.get("CODEX_HOME") or os.path.join(home, ".codex")}
+data = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local/share")
+bin_dir = os.path.join(data, "cmux-tui/bin")
+os.makedirs(bin_dir, exist_ok=True)
+with open(os.path.join(bin_dir, "cmux-tui-hook"), "w") as f:
+    f.write("original\n")
 def entry(agent, event):
     if event == "Stop":
         return {"hooks": [{"command": """h=${CMUX_TUI_HOOK:-};"${h:-:}" '%s' 'Stop' 2>/dev/null||:;echo {};#cmux-tui-journal-hook""" % agent, "timeout": 5, "type": "command"}]}
@@ -1709,7 +1714,11 @@ with open(path, "w") as f:
     json.dump(config, f, indent=2, ensure_ascii=False)
     f.write("\n")
 PYTHON
-sync_hooks --check > /dev/null || die "同じフックを登録済みなのに --check が差分を報告した"
+filter="$ch/data/cmux-tui/bin/cmux-tui-hook"
+mkdir -p "$(dirname "$filter")"
+cp cmux/cmux-tui-hook "$filter"
+XDG_DATA_HOME="$ch/data" sync_hooks --check > /dev/null || die "同じフックを登録済みなのに --check が差分を報告した"
+cmp -s cmux/cmux-tui-hook "$filter" || die "--check が XDG_DATA_HOME のフィルターを上書きしました"
 cp "$ch/repo/claude/settings.json" "$ch/after.json"
 sync_hooks > /dev/null
 cmp -s "$ch/repo/claude/settings.json" "$ch/after.json" || die "2 回目の取り込みで設定が変わった"
