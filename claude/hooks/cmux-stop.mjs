@@ -1,7 +1,7 @@
 // 子の報告で本体の手番が再開するので、途中の Stop を cmux に渡すと、報告のたびに完了の通知が届く。
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { closeSync, constants, fstatSync, openSync, readFileSync, readdirSync, readSync } from "node:fs";
-import { basename, join } from "node:path";
+import { accessSync, closeSync, constants, fstatSync, openSync, readFileSync, readdirSync, readSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
 export function shouldForward(agent, input, childRunning = false) {
   // 子自身のフックも親と同じ session_id で届く。子の終了は本体の終了ではない。
@@ -152,11 +152,32 @@ export function notificationArgs(agent, input, env, tail = "") {
   return args;
 }
 
+/**
+ * cmux-tui の実行ファイル。cmux に同梱のもの、PATH にあるもの、`~/.local/bin` の順に探す（cmux/sync-hooks.py の find_cmux_tui と同じ順）。
+ * 手元の cmux は、別のマシンのデーモンが出す本文なしの完了の通知を消すので、ここで見つけられないと完了の通知が 1 件も届かない。
+ */
+export function findCmuxTui(env, executable = isExecutable) {
+  const bundled = env.CMUX_BUNDLED_CLI_PATH ? [join(dirname(env.CMUX_BUNDLED_CLI_PATH), "cmux-tui")] : [];
+  const onPath = (env.PATH ?? "").split(":").filter(Boolean).map((dir) => join(dir, "cmux-tui"));
+  const home = env.HOME ? [join(env.HOME, ".local/bin/cmux-tui")] : [];
+  return [...bundled, ...onPath, ...home].find(executable) ?? null;
+}
+
+function isExecutable(path) {
+  try {
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function notify(agent, input) {
   if (!process.env.CMUX_TUI_TERMINAL_ID) return;
   const tail = text(input?.last_assistant_message) ? "" : transcriptTail(input?.transcript_path);
   const args = notificationArgs(agent, input, process.env, tail);
-  const cli = join(process.env.HOME, ".local/bin/cmux-tui");
+  const cli = findCmuxTui(process.env);
+  if (!cli) return;
   // 通知先が応答しなくてもエージェントを待たせない。
   const child = spawn(cli, args, { detached: true, stdio: "ignore" });
   child.on("error", () => {});

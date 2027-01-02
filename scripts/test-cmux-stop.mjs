@@ -182,5 +182,15 @@ if (!process.argv[2]) {
   check("書きかけの末尾で完了を見落としても抑えない", !turnRunning(start + '{"type":'));
 }
 
+{
+  const { findCmuxTui } = await import(resolve(import.meta.dirname, "../claude/hooks/cmux-stop.mjs"));
+  const only = (...found) => (path) => found.includes(path);
+  const env = { CMUX_BUNDLED_CLI_PATH: "/app/bin/cmux", PATH: "/usr/bin:/opt/bin", HOME: "/home/me" };
+  check("同梱の cmux-tui を最初に使う", findCmuxTui(env, only("/app/bin/cmux-tui", "/opt/bin/cmux-tui")) === "/app/bin/cmux-tui");
+  check("同梱のものが無ければ PATH から探す", findCmuxTui(env, only("/opt/bin/cmux-tui", "/home/me/.local/bin/cmux-tui")) === "/opt/bin/cmux-tui");
+  check("PATH にも無ければ ~/.local/bin を使う", findCmuxTui(env, only("/home/me/.local/bin/cmux-tui")) === "/home/me/.local/bin/cmux-tui");
+  check("どこにも無ければ null", findCmuxTui(env, only()) === null);
+}
+
 console.log(`cmux の Stop: ${count} 件`);
 if (failed) process.exitCode = 1;
