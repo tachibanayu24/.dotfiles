@@ -436,6 +436,9 @@ const drag = (moved, index, extra) => {
   listed = [{ id: "real", title: "YouTube", group: "g" }, { id: "m1", title: "member one", group: "g" }];
   groups = [{ id: "g", name: "work", anchorId: "real", collapsed: false }];
   assert.ok(texts(draw()).includes("YouTube"), "本人が使っているワークスペースが、アンカーになると消える");
+  const digits = vm.runInContext("shortcutDigits", ctx)();
+  assert.equal(digits.get("real"), undefined, "本体が数えないアンカーに、Cmd+数字の番号が付く");
+  assert.equal(digits.get("m1"), 1, "アンカーの次の行の番号が、本体とずれる");
   groups = [{ id: "g", name: "work", anchorId: "anchor", collapsed: false }];
   listed = kept;
   epoch += OVERRIDE_WAIT;

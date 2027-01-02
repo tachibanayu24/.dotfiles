@@ -937,7 +937,9 @@ const flatEntries = computed(() => buildEntries(visibleWorkspaces()));
 // 最後の行は常に 9。グループの見出しと、折りたたんだグループの中の行は数えない。
 // 本体は番号を渡さないので、ここで数え直している（manaflow-ai/cmux#41741）
 const shortcutDigits = computed(() => {
-  const ids = flatEntries().filter((e) => e.kind === "ws").map((e) => e.wsId);
+  // 本体は、グループのアンカーを見出しとして扱い、数えない。見出し用ではないアンカーを行として表示していても、番号は付けない
+  const anchors = new Set((data.groups() ?? []).map((g) => g.anchorId));
+  const ids = flatEntries().filter((e) => e.kind === "ws" && !anchors.has(e.wsId)).map((e) => e.wsId);
   const out = new Map();
   ids.forEach((id, i) => {
     if (i < 8) out.set(id, i + 1);
