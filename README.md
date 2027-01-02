@@ -153,7 +153,7 @@ cmux-tui 0.1.0 は Claude Code の起動時にも `--settings` でフックを�
 
 サブエージェント自身の `Stop` と、次の作業が残る間の本体の `Stop` は渡さず、状態を `working` に保ちます。終了しないことがあるバックグラウンドのシェルは待ちません。本体が再開しなければ完了通知は届きません。
 
-- Claude Code では `background_tasks` のうち `running` の `subagent` と `workflow` を数えます
+- Claude Code では `background_tasks` のうち `running` の `subagent` と `workflow` を数えます。未完了の子の最新の記録が 15 分を超えて更新されていなければ `Stop` を渡します。更新時刻が不明な場合は実行中とみなします
 - Codex では `$CODEX_HOME`（既定は `~/.codex`）の `state_*.sqlite` から子の会話記録の場所を取得します。直近の手番が完了も中断もしていない子を数え、15 分を超えて更新がない記録は除外します
 
 最後の `Stop` では引数のイベント名と入力の `hook_event_name` だけを `SessionStart` に変更して元のスクリプトに渡します。Claude Code ではデーモンが完了通知を作らずに状態を `idle` に戻します。**Codex でも `idle` に戻るかは実機で未確認です。** 代わりに渡すイベントは `cmux-stop.mjs` の `IDLE_EVENT` で指定します。

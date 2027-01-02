@@ -1,13 +1,14 @@
 // 子の報告で本体の手番が再開するので、途中の Stop を cmux に渡すと、報告のたびに完了の通知が届く。
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 // Stop の完了通知を作らずに待機状態に戻す。Codex でも同じ状態になるかは実機で未確認。
 const IDLE_EVENT = "SessionStart";
 // フックの制限は 5 秒です。状態更新と通知に各 1.5 秒まで使い、元の Stop を渡す時間を残します。
 const CMUX_TIMEOUT_MS = 1500;
+const SUBAGENT_STALE_MS = 15 * 60_000;
 
 /**
  * ほかのエージェントがコマンドとして実行した Codex（Claude Code の Bash からの `codex exec` など）か。
@@ -17,14 +18,43 @@ export const isNested = (agent, env) => agent === "codex"
   // CLAUDE で始まる環境変数を取り除いてから Codex を起動するスクリプトがあるので、AI_AGENT も見る。
   && (env.CLAUDECODE === "1" || String(env.AI_AGENT ?? "").startsWith("claude-code"));
 
+// 更新時刻が分からない場合は background_tasks の実行中という判定を維持します。
+function claudeChildrenStale(transcript) {
+  if (typeof transcript !== "string" || !transcript.endsWith(".jsonl")) return false;
+  const dir = join(transcript.slice(0, -".jsonl".length), "subagents");
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return false;
+  }
+  let latest = null;
+  for (const name of names) {
+    if (!name.endsWith(".meta.json")) continue;
+    try {
+      const file = join(dir, name);
+      const meta = JSON.parse(readFileSync(file, "utf8"));
+      if (!meta || typeof meta !== "object" || Array.isArray(meta)) continue;
+      if (meta.finished != null && meta.finished !== false) continue;
+      const log = file.slice(0, -".meta.json".length) + ".jsonl";
+      const { mtimeMs } = statSync(log, { throwIfNoEntry: false }) ?? statSync(file);
+      if (latest === null || mtimeMs > latest) latest = mtimeMs;
+    } catch {
+      // 書きかけの記録があってもほかの子を調べます。
+    }
+  }
+  return latest !== null && Date.now() - latest > SUBAGENT_STALE_MS;
+}
+
 export function shouldForward(agent, input, childRunning = false) {
   // 子自身のフックも親と同じ session_id で届く。子の終了は本体の終了ではない。
   if (typeof input?.agent_id === "string" && input.agent_id !== "") return false;
   if (agent === "codex") return !childRunning;
   // shell や monitor は終わらないことがある。完了後に本体が再開すると分かっている種類だけを数える。
   const tasks = input?.background_tasks;
-  return !(agent === "claude" && Array.isArray(tasks) && tasks.some(task =>
-    task?.status === "running" && ["subagent", "workflow"].includes(task.type)));
+  const pending = agent === "claude" && Array.isArray(tasks) && tasks.some(task =>
+    task?.status === "running" && ["subagent", "workflow"].includes(task.type));
+  return !pending || claudeChildrenStale(input.transcript_path);
 }
 
 // 同じ子が何度も手番を持つ。以前の手番の終了や、会話の本文にあるイベント名を拾わない。
@@ -88,7 +118,7 @@ function hasRunningChild(session) {
       fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
       const { size, mtimeMs } = fstatSync(fd);
       // 異常終了すると終了の記録が残らない。状態の一覧と同じく、15 分を超えて更新の無い子は除く。
-      if (Date.now() - mtimeMs > 15 * 60_000) continue;
+      if (Date.now() - mtimeMs > SUBAGENT_STALE_MS) continue;
       if (readTurn(fd, size)) return true;
     } catch {
       // 記録の移動や削除で読めない子は数えない

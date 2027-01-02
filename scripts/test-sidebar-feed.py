@@ -239,6 +239,18 @@ class SidebarFeedTest(unittest.TestCase):
         with patch.dict(os.environ, REMOTE_DEV_HOST="box"):
             self.assertEqual(collect().get("remote", {}).get("name"), "box")
 
+    def test_session_states(self):
+        table = json.loads(Path("scripts/session-state-cases.json").read_text())
+        board = {row["state"]: row["board"] for row in table["names"]}
+        phases = json.loads(subprocess.check_output(
+            ["node", "scripts/session-state.mjs"], input=json.dumps(table["cases"]), text=True))
+        self.assertEqual(len(phases), len(table["cases"]))
+        for case, phase in zip(table["cases"], phases):
+            with self.subTest(case=case["name"]):
+                agents = [{"workspaceId": "w", "surfaceId": "s", "phase": phase}]
+                note = collect(agent_states=lambda: agents)
+                self.assertEqual([row["phase"] for row in note["agents"]], [board[case["state"]]])
+
     def test_agent_counts(self):
         agents = [{"workspaceId": "w", "phase": phase} for phase in ("waiting", "busy", "ended", "working")]
         expected = [{"workspaceId": "w", "phase": phase} for phase in ("waiting", "busy", "busy")]

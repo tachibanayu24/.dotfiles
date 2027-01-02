@@ -2,7 +2,8 @@
   "about": "セッションの状態の定義。どの状況を、実行中（working）、待機中（idle）、返事待ち（waiting）と呼ぶか。この表を、このリポジトリのフックのテストと、状況ボード（別のリポジトリ）のテストが読む。実装は別々でも、同じ状況を同じ状態と判定することを、この表で保つ。変えるときは、両方のリポジトリの写しを同じ内容にする",
   "fields": {
     "turn": "本体の手番。running（途中）、ended（終わった）、waiting（本人の返事を待っている）",
-    "background": "手番の外で実行中の作業。subagent、workflow は、完了すると本人の入力が無くても本体の手番が再開される。shell は再開されない（終わらないものがある）"
+    "background": "手番の外で実行中の作業。subagent、workflow は、完了すると本人の入力が無くても本体の手番が再開される。shell は再開されない（終わらないものがある）",
+    "recordAgeSeconds": "未完了のサブエージェントの記録が最後に更新されてからの秒数の配列。ワークフローの記録も含む。省略時は記録の時刻が不明"
   },
   "names": [
     {"state":"working","board":"busy","sidebar":"working","android":"RUN"},
@@ -15,7 +16,13 @@
     { "name": "手番の途中で、サブエージェントも実行中", "turn": "running", "background": ["subagent"], "state": "working" },
     { "name": "手番が終わり、実行中の作業が無い", "turn": "ended", "background": [], "state": "idle" },
     { "name": "手番は終わったが、サブエージェントが実行中", "turn": "ended", "background": ["subagent"], "state": "working" },
+    { "name": "手番が終わり、サブエージェントの最終更新からちょうど15分", "turn": "ended", "background": ["subagent"], "recordAgeSeconds": [900], "state": "working" },
+    { "name": "手番が終わり、サブエージェントの最終更新から15分を超えた", "turn": "ended", "background": ["subagent"], "recordAgeSeconds": [901], "state": "idle" },
+    { "name": "手番が終わり、複数のサブエージェントのうち1件だけが更新を続けている", "turn": "ended", "background": ["subagent", "subagent"], "recordAgeSeconds": [901, 10], "state": "working" },
+    { "name": "手番の途中でサブエージェントの最終更新から15分を超えた", "turn": "running", "background": ["subagent"], "recordAgeSeconds": [901], "state": "working" },
+    { "name": "本人の返事を待っている間にサブエージェントの最終更新から15分を超えた", "turn": "waiting", "background": ["subagent"], "recordAgeSeconds": [901], "state": "waiting" },
     { "name": "手番は終わったが、ワークフローが実行中", "turn": "ended", "background": ["workflow"], "state": "working" },
+    { "name": "手番が終わり、ワークフローの全記録の最終更新から15分を超えた", "turn": "ended", "background": ["workflow"], "recordAgeSeconds": [901, 1200], "state": "idle" },
     { "name": "手番が終わり、バックグラウンドのシェルだけが残っている", "turn": "ended", "background": ["shell"], "state": "idle" },
     { "name": "手番は終わったが、シェルとサブエージェントが実行中", "turn": "ended", "background": ["shell", "subagent"], "state": "working" },
     { "name": "本人の返事を待っている", "turn": "waiting", "background": [], "state": "waiting" },
