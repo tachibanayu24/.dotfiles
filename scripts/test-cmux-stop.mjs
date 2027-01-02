@@ -159,6 +159,24 @@ child.execFileSync = (file, args, options) => {
   run("claude", "ワークフローの途中は渡さない", { ...stop, background_tasks: [task("workflow")] }, false);
   run("claude", "シェルだけが残った最後の終了は渡す", { ...stop, background_tasks: [task("shell")] }, true);
 
+  const waiting = { ...reply, background_tasks: [task("subagent")] };
+  const dir = join(home, "parent", "subagents");
+  mkdirSync(dir, { recursive: true });
+  const meta = join(dir, "agent-child.meta.json");
+  writeFileSync(meta, "{}");
+  utimesSync(meta, 1, 1);
+  writeFileSync(join(dir, "agent-done.meta.json"), '{"finished":true}');
+  run("claude", "会話記録が無ければ未完了の子のメタデータの更新時刻を使う", waiting, true);
+  writeFileSync(meta, "{");
+  run("claude", "未完了の記録が読めなければ途中の終了は渡さない", waiting, false);
+  writeFileSync(join(dir, "agent-child.jsonl"), start);
+  const stale = join(dir, "agent-stale.meta.json");
+  writeFileSync(stale, "{}");
+  utimesSync(stale, 1, 1);
+  run("claude", "古い未完了の子とメタデータが書きかけの子がいれば Stop を渡さない", waiting, false);
+  writeFileSync(meta, "null");
+  run("claude", "古い未完了の子とメタデータが null の子がいれば Stop を渡さない", waiting, false);
+
   run("codex", "状態の DB が無ければ渡す", stop, true);
   const child = join(codex, "child.jsonl");
   const other = join(codex, "other.jsonl");

@@ -538,10 +538,21 @@ listed = [local, anchor];
 function publish(values) {
   anchor.description = "@sys " + JSON.stringify({ at: epoch, ...values });
 }
-for (const row of shared("session-state").names) {
+const sessions = shared("session-state");
+for (const row of sessions.names) {
   publish({ agents: [{ workspaceId: id, phase: row.board }] });
   assert.equal(lead(local)?.status ?? null, row.sidebar);
 }
+const phases = JSON.parse(require("node:child_process").execFileSync(process.execPath,
+  ["scripts/session-state.mjs"], { input: JSON.stringify(sessions.cases), encoding: "utf8" }));
+assert.equal(phases.length, sessions.cases.length);
+const sidebar = new Map(sessions.names.map(row => [row.state, row.sidebar]));
+for (const [i, row] of sessions.cases.entries()) {
+  publish({ agents: [{ workspaceId: id, phase: phases[i] }] });
+  assert.equal(lead(local)?.status ?? null, sidebar.get(row.state), row.name);
+  assert.equal(fleet().run, Number(row.state === "working"), row.name);
+}
+console.log(`サイドバーのセッション状態: ${sessions.cases.length} 件`);
 for (const row of cases.codex) {
   const lastActivityAt = epoch - row.idleSeconds;
   local.agents = [{ kind: "codex", status: row.native ?? "working", lastActivityAt, surfaceId: "S" }];
