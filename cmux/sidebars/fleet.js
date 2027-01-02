@@ -83,6 +83,7 @@ const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const now = () => Math.floor(num(data.clock()?.epoch) ?? 0); // 1 秒ごとに進む
 
 const SYS_MARK = "@sys ";
+const REMOTE_MAX_AGE = 60;
 const SYS_STALE = 30; // これより古い数値は表示しない（秒）
 const ageOf = (at) => (num(at) !== null && at <= now() ? now() - at : Infinity);
 // 説明文の一部が欠けていても、ほかの項目や内訳の行は表示できるようにする
@@ -113,36 +114,50 @@ const sysData = computed(() => {
       if (ageOf(parsed?.at) !== Infinity && (!latest || parsed.at > latest.at)) latest = parsed;
     } catch (e) { /* 書き込み途中のデータは無視する */ }
   }
+  const remote = latest?.remote;
+  const expired = remote?.at != null && ageOf(remote.at) > REMOTE_MAX_AGE;
   if (ageOf(latest?.at) < SYS_STALE) {
     const values = readings(latest);
     for (const key of ["bat", "cpu", "mem", "gpu", "disk", "net", "load"]) {
       if (ageOf(latest.collectedAt?.[key] ?? latest.at) >= SYS_STALE) values[key] = null;
     }
-    if (latest.remote) values.remote = readings(latest.remote);
+    if (remote) values.remote = expired ? { name: remote.name, up: false } : readings(remote);
     return values;
   }
+  // 手元の収集とは別に、接続先の最終成功時刻から期限を判定する
+  if (remote?.at != null) return { name: latest.name, remote: expired ? { name: remote.name, up: false } : readings(remote) };
   // 収集が止まっても所属先は変わらないので、マシン名だけは残す
   return latest?.remote?.name ? { name: latest.name, remote: { name: latest.remote.name } } : null;
 });
 
 // cmux の w.id は UUID.uuidString。CLI や環境変数から得た UUID とは、大文字と小文字をそろえて照合する。
-const boardAgents = computed(() => {
-  const sys = sysData();
-  if (!Array.isArray(sys?.agents) || ageOf(sys.collectedAt?.agents ?? sys.at) > 20) return null;
-  const visible = new Set(list(data.workspaces()).map((w) => w.id.toLowerCase()));
+function groupAgents(rows, remoteName = null) {
+  if (!Array.isArray(rows)) return null;
+  const visible = new Set(list(data.workspaces()).filter((w) => (w.remote?.target || null) === remoteName
+    && w.remote?.connected !== false).map((w) => w.id.toLowerCase()));
   const groups = new Map();
-  for (const row of sys.agents) {
+  for (const row of rows) {
     if (typeof row?.phase !== "string" || (row.workspaceId != null && typeof row.workspaceId !== "string")) return null;
     const id = row.workspaceId?.toLowerCase();
-    // 行のないセッション（別ウィンドウやバックグラウンド）も稼働計には数える。
+    // 行のないセッション（別ウィンドウやバックグラウンド）も稼働計には数える
     const key = visible.has(id) ? id : null;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push({
+      kind: row.agent ?? "claude",
       status: ({ busy: "working", waiting: "needs_input" })[row.phase] ?? row.phase,
       sinceEpoch: row.sinceEpoch, lastActivityAt: row.lastActivityAt, surfaceId: row.surfaceId,
     });
   }
   return groups;
+}
+
+const boardAgents = computed(() => {
+  const sys = sysData();
+  return ageOf(sys?.collectedAt?.agents ?? sys?.at) < SYS_STALE ? groupAgents(sys?.agents) : null;
+});
+const remoteAgents = computed(() => {
+  const remote = sysData()?.remote;
+  return remote?.up ? groupAgents(remote.agents, remote.name) : null;
 });
 
 // cmux に終了の通知が届かないことがある。手元の Claude も agent-board が失効したときに古い状態を復活させない
@@ -169,14 +184,44 @@ function stuck(w, a, index) {
   return at != null && now() - at > STUCK;
 }
 
+const paneId = (a) => a.surfaceId ? String(a.surfaceId).toLowerCase() : null;
+const isCodex = (a) => a.kind === "codex";
+
+function mergeCodex(rows, native) {
+  if (!rows.length) return native;
+  // ID が一致したペインを先に確定し、残りだけを照合する
+  const boardIds = new Set(rows.map(paneId).filter(Boolean));
+  const rest = native.filter((a) => !boardIds.has(paneId(a)));
+  if (!rest.length) return rows;
+  const nativeIds = new Set(native.map(paneId).filter(Boolean));
+  const missingId = rest.some((a) => !paneId(a));
+  const pending = rows.filter((row) => !paneId(row) || (missingId && !nativeIds.has(paneId(row))));
+  // 片方の ID が無い場合は双方の候補が 1 件ずつのときだけ差し替える
+  if (pending.length === 1) {
+    const candidates = rest.filter((a) => !paneId(a) || !paneId(pending[0]));
+    if (candidates.length === 1) return [...rows, ...rest.filter((a) => a !== candidates[0])];
+  }
+  // 対応が曖昧なときは cmux の各ペインを残す
+  return [...rows.filter((row) => !pending.includes(row)), ...rest];
+}
+
 function agentsOf(w) {
   // 切断中は終了や返事の通知も届かないので、切断前の状態は使わない
   if (remoteOf(w)?.connected === false) return [];
   const native = list(w?.agents).filter((a, index) => !stuck(w, a, index));
-  const board = boardAgents();
-  // agent-board が把握しているのは、このマシンで実行中のセッションだけ。別のマシンのワークスペースは cmux の状態を使う
-  if (!board || !w || w.remote?.target) return native;
-  return [...(board.get(w.id.toLowerCase()) ?? []), ...native.filter((a) => a.kind !== "claude")];
+  const far = isFar(w);
+  if (far && sysData().remote.up === false) return [];
+  const board = far ? remoteAgents() : remoteOf(w) ? null : boardAgents();
+  if (!board || !w) return native;
+  const rows = board.get(w.id.toLowerCase()) ?? [];
+  if (far && rows.length === 0) return native;
+  const covered = (a) => rows.some((row) => row.kind === a.kind &&
+    (!row.surfaceId || !a.surfaceId || paneId(row) === paneId(a)));
+  return [
+    ...rows.filter((row) => !isCodex(row)),
+    ...mergeCodex(rows.filter(isCodex), native.filter(isCodex)),
+    ...native.filter((a) => !isCodex(a) && (far || a.kind !== "claude") && !covered(a)),
+  ];
 }
 
 // 本人の対応が最も必要な状態のエージェントを 1 つ返す
@@ -334,20 +379,23 @@ let streak = null; // { running, since }
 // 稼働計に数えるエージェントを、このマシンの分と、接続先（REMOTE_DEV_HOST）の分に分ける。
 // 設定した接続先とは別のマシンに接続したワークスペースは、このマシンの分に数える
 const isFar = (w) => Boolean(remoteOf(w)) && remoteOf(w).target === sysData()?.remote?.name;
-// 接続先から収集した、Claude Code のセッションの数（接続したワークスペースが無いセッションも含まれる）。収集できていなければ null
-const farCounted = () => {
-  const counted = sysData()?.remote?.up ? sysData().remote.agents : null;
-  return num(counted?.run) !== null && num(counted?.all) !== null ? counted : null;
-};
 const hereAgents = () => [...list(data.workspaces()).filter((w) => !isFar(w)).flatMap(agentsOf), ...(boardAgents()?.get(null) ?? [])];
-// 収集した数があれば、Claude Code はその数に含まれているので、ワークスペースからは Claude Code 以外だけを数える
-const farAgents = () => list(data.workspaces()).filter(isFar).flatMap(agentsOf).filter((a) => !farCounted() || a.kind !== "claude");
+function farAgents() {
+  const groups = remoteAgents();
+  const spaces = list(data.workspaces()).filter(isFar);
+  if (!groups) return spaces.flatMap(agentsOf);
+  // Codex は行ごとに照合した結果を使い、行に対応しないセッションだけを別に加える
+  const rows = Array.from(groups.values()).flat().filter((row) => !isCodex(row));
+  const kinds = new Set(["claude", ...rows.map((row) => row.kind)]);
+  const unassigned = (groups.get(null) ?? []).filter(isCodex);
+  return [...rows, ...unassigned, ...spaces.flatMap(agentsOf).filter((a) => !kinds.has(a.kind))];
+}
 
 // 稼働計をマシンごとに分けるときの目盛りの上限は、そのマシンの全体の数にする
 const dialOf = (run, cap) => ({ run, cap, max: Math.max(cap, 1), peak: run });
-function tally(agents, counted = null) {
-  let run = counted?.run ?? 0;
-  let cap = counted?.all ?? 0;
+function tally(agents) {
+  let run = 0;
+  let cap = 0;
   let lastStop = null;
   let firstStart = null;
   for (const a of agents) {
@@ -365,7 +413,7 @@ function tally(agents, counted = null) {
   return { ...dialOf(run, cap), firstStart, lastStop };
 }
 const hereLoad = computed(() => (tick(), tally(hereAgents())));
-const farLoad = computed(() => (tick(), tally(farAgents(), farCounted())));
+const farLoad = computed(() => (tick(), tally(farAgents())));
 
 const fleet = computed(() => {
   const t = tick();

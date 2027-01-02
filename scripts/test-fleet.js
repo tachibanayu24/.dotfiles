@@ -82,7 +82,7 @@ note([]);
 assert.equal(fleet().cap, 1);
 for (const agents of [undefined, rows]) {
   note(agents);
-  if (agents) epoch = 101;
+  if (agents) epoch = 110;
   assert.equal(fleet().run, 1);
   assert.equal(fleet().cap, 2);
 }
@@ -119,15 +119,15 @@ listed = [w, anchor];
   assert.deepEqual(snapshot(), [31, 6, true]);
   epoch = 2000;
   assert.deepEqual(snapshot(), [undefined, 6, true]);
-  epoch = 2001;
-  assert.deepEqual(snapshot(), [undefined, 6, false]);
+  epoch = 2010;
+  assert.deepEqual(snapshot(), [undefined, undefined, false]);
   epoch = 2000;
 }
 // 正常な空の一覧が失効しても、更新の止まった手元の Claude を実行中に戻さない
 {
   const local = { id, agents: [{ kind: "claude", status: "working", lastActivityAt: 1000 }] };
   listed = [local, anchor];
-  anchor.description = '@sys {"at":1980,"agents":[]}';
+  anchor.description = '@sys {"at":1971,"agents":[]}';
   assert.equal(lead(local), null);
   epoch++;
   assert.equal(lead(local), null);
@@ -155,7 +155,7 @@ assert.equal(sizeText(4276), "4.2G");
     let value;
     return () => (value ??= read());
   } });
-  listed = [local, { id: "box", description: '@sys {"at":2000,"remote":{"name":"box","up":true,"agents":{"run":1,"all":2}}}' }];
+  listed = [local, { id: "box", description: '@sys {"at":2000,"remote":{"name":"box","up":true,"agents":[{"phase":"busy"},{"phase":"idle"}]}}' }];
   vm.runInContext(fs.readFileSync("cmux/sidebars/fleet.js", "utf8"), snapshot);
   const { hereLoad, farLoad, fleet } = vm.runInContext("({hereLoad, farLoad, fleet})", snapshot);
   assert.deepEqual([hereLoad().cap, farLoad().cap], [1, 2]);
@@ -306,7 +306,7 @@ const machine = (remote, docker) => {
   listed[1].description = "@sys " + JSON.stringify({ at: epoch, name: "here", bat: { pct: 50, ac: true }, cpu: { pct: 95 }, mem: { pct: 75 },
     gpu: { pct: 33 }, disk: { pct: 61 }, net: { down: 2e6, up: 3e3 }, github: { rev: 1, pr: 2, failed: 1, iss: 0 }, load: { a: [240, 9000] }, remote, docker });
 };
-machine({ name: "box", up: true, disk: { pct: 10 }, swap: { pct: 26 }, gpu: { pct: 97 }, agents: { run: 1, all: 3 }, docker: { n: 2 },
+machine({ name: "box", up: true, disk: { pct: 10 }, swap: { pct: 26 }, gpu: { pct: 97 }, agents: [{ phase: "busy" }, { phase: "idle" }, { phase: "waiting" }], docker: { n: 2 },
   net: { down: 1, up: 2 } },
   { n: 3, cpu: 12, mem: 2148, cap: 8192, disk: [35687, 23864], top: [["app", 2, 2048], ["lonely", 1, 100]], more: 4 });
 let drawn = draw();
@@ -353,7 +353,7 @@ assert.deepEqual(dials(draw()), ["/" + localOnly, "/2"]);
 assert.ok(!texts(draw()).includes("10%"));
 listed[3].remote.connected = false;
 listed[3].agents[0].status = "idle";
-machine({ name: "box", up: true, disk: { pct: 10 }, agents: { run: 1, all: 3 }, docker: { n: 2 }, net: { down: 1, up: 2 } },
+machine({ name: "box", up: true, disk: { pct: 10 }, agents: [{ phase: "busy" }, { phase: "idle" }, { phase: "waiting" }], docker: { n: 2 }, net: { down: 1, up: 2 } },
   { n: 3, cpu: 12, mem: 2148, cap: 8192, disk: [35687, 23864], top: [["app", 2, 2048], ["lonely", 1, 100]], more: 4 });
 drawn = draw();
 assert.ok(!texts(drawn).includes("12:00"), "稼働計を 2 つ並べるときは、時計を表示しない");
@@ -464,3 +464,89 @@ silent.sinceEpoch = epoch - 601;
 assert.equal(fleet().run, 0);
 silent.lastActivityAt = epoch;
 assert.equal(fleet().run, 1);
+
+// 同じ作業ツリー同士を優先し、単独のチェックアウトでも各表のテストは実行する。
+function shared(name) {
+  const path = require("node:path");
+  const file = name + "-cases.json";
+  const copy = JSON.parse(fs.readFileSync(path.join(__dirname, file), "utf8"));
+  const suffix = path.basename(path.dirname(__dirname)).match(/-wt-.+$/)?.[0] ?? "";
+  for (const tag of [suffix, ""]) {
+    const source = path.resolve(__dirname, "../../agent-notifier" + tag, "hooks/test", file);
+    if (!fs.existsSync(source)) continue;
+    assert.deepEqual(copy, JSON.parse(fs.readFileSync(source, "utf8")), file);
+    break;
+  }
+  return copy;
+}
+
+const cases = require("./fleet-cases.json");
+const { spanText, LOCAL_COLOR, REMOTE_COLOR, farLoad } = vm.runInContext("({spanText, LOCAL_COLOR, REMOTE_COLOR, farLoad})", ctx);
+assert.deepEqual({ here: LOCAL_COLOR, far: REMOTE_COLOR }, cases.colors);
+for (const row of shared("duration")) assert.equal(spanText(row.seconds), row.streak);
+const local = { id, agents: [] };
+listed = [local, anchor];
+function publish(values) {
+  anchor.description = "@sys " + JSON.stringify({ at: epoch, ...values });
+}
+for (const row of shared("session-state").names) {
+  publish({ agents: [{ workspaceId: id, phase: row.board }] });
+  assert.equal(lead(local)?.status ?? null, row.sidebar);
+}
+for (const row of cases.codex) {
+  const lastActivityAt = epoch - row.idleSeconds;
+  local.agents = [{ kind: "codex", status: row.native ?? "working", lastActivityAt, surfaceId: "S" }];
+  publish({});
+  assert.equal(lead(local)?.status ?? null, row.native);
+  publish({ agents: [{ agent: "codex", workspaceId: id, surfaceId: "s", phase: row.board, lastActivityAt }] });
+  assert.equal(lead(local)?.status, row.sidebar);
+  assert.equal(fleet().cap, 1);
+}
+// ペインを特定できないボードの 1 件で、別の Codex の返事待ちを消さない
+{
+  const idle = { agent: "codex", workspaceId: id, surfaceId: null, phase: "idle" };
+  const waiting = { kind: "codex", surfaceId: "B", status: "needs_input" };
+  local.agents = [{ kind: "codex", surfaceId: "A", status: "idle" }, waiting];
+  publish({ agents: [idle] });
+  assert.deepEqual([lead(local)?.status, lead(local)?.surfaceId, fleet().cap], ["needs_input", "B", 2]);
+
+  // ID が一致するペインを除いて双方に 1 件ずつ残れば、ボードの判定を使う
+  publish({ agents: [idle, { ...idle, surfaceId: "a", phase: "busy" }] });
+  assert.deepEqual([lead(local)?.status, fleet().run, fleet().cap], ["working", 1, 2]);
+
+  // cmux 側の ID が無い場合も、別のペインを一緒に差し替えない
+  local.agents = [{ ...waiting, surfaceId: null }, { kind: "codex", surfaceId: "A", status: "working" }];
+  publish({ agents: [{ ...idle, surfaceId: "a" }] });
+  assert.deepEqual([lead(local)?.status, fleet().run, fleet().cap], ["needs_input", 0, 2]);
+  local.agents = [{ ...waiting, surfaceId: null }, { kind: "codex", surfaceId: null, status: "working" }];
+  assert.deepEqual([lead(local)?.status, fleet().run, fleet().cap], ["needs_input", 1, 2]);
+}
+local.agents = [{ kind: "claude", status: "idle" }];
+for (const row of cases.local) {
+  publish({ collectedAt: { agents: epoch - row.age }, agents: [{ workspaceId: id, phase: "waiting" }] });
+  assert.equal(lead(local).status, row.keep ? "needs_input" : "idle");
+}
+const away = { ...local, remote: { target: "box", connected: true } };
+listed = [away, anchor];
+for (const row of cases.remote) {
+  publish({ remote: { name: "box", up: true, at: epoch - row.age, agents: [
+    { workspaceId: id.toLowerCase(), phase: "busy" }, { workspaceId: null, phase: "idle" },
+  ] } });
+  assert.equal(lead(away)?.status ?? null, row.keep ? "working" : null);
+  assert.deepEqual([farLoad().run, farLoad().cap], row.keep ? [1, 2] : [0, 0]);
+}
+// 接続先のボードが A だけを把握していても、cmux が検出した B の Codex を数える
+{
+  const remote = { target: "box", connected: true };
+  const running = { kind: "codex", status: "working" };
+  const a = { id: "A", remote, agents: [{ ...running, surfaceId: "one" }] };
+  const b = { id: "B", remote, agents: [{ ...running, surfaceId: "two" }] };
+  listed = [a, b, anchor];
+  const idle = { agent: "codex", workspaceId: "a", surfaceId: null, phase: "idle" };
+  publish({ remote: { name: "box", up: true, agents: [idle] } });
+  assert.deepEqual([lead(a)?.status, lead(b)?.status, farLoad().run, farLoad().cap], ["idle", "working", 1, 2]);
+
+  // 行に対応しないセッションも 1 回だけ数える
+  publish({ remote: { name: "box", up: true, agents: [idle, { ...idle, workspaceId: null, phase: "busy" }] } });
+  assert.deepEqual([farLoad().run, farLoad().cap], [2, 3]);
+}

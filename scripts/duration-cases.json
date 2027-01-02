@@ -1,0 +1,18 @@
+[
+  {"seconds":-1,"ago":"now","remaining":"reset","notice":null,"streak":"0s"},
+  {"seconds":0,"ago":"now","remaining":"reset","notice":null,"streak":"0s"},
+  {"seconds":1,"ago":"now","remaining":"1m","notice":"1 分","streak":"1s"},
+  {"seconds":59,"ago":"now","remaining":"1m","notice":"1 分","streak":"59s"},
+  {"seconds":60,"ago":"now","remaining":"1m","notice":"1 分","streak":"1m"},
+  {"seconds":75,"ago":"now","remaining":"1m","notice":"1 分","streak":"1m"},
+  {"seconds":89,"ago":"now","remaining":"1m","notice":"1 分","streak":"1m"},
+  {"seconds":90,"ago":"1m","remaining":"1m","notice":"1 分","streak":"1m"},
+  {"seconds":3599,"ago":"59m","remaining":"59m","notice":"59 分","streak":"59m"},
+  {"seconds":3600,"ago":"1h","remaining":"1h00","notice":"1 時間","streak":"1h00"},
+  {"seconds":3900,"ago":"1h","remaining":"1h05","notice":"1 時間 5 分","streak":"1h05"},
+  {"seconds":86399,"ago":"23h","remaining":"23h59","notice":"23 時間 59 分","streak":"23h59"},
+  {"seconds":86400,"ago":"24h","remaining":"1d00h","notice":"1 日","streak":"24h00"},
+  {"seconds":90000,"ago":"25h","remaining":"1d01h","notice":"1 日 1 時間","streak":"25h00"},
+  {"seconds":172799,"ago":"47h","remaining":"1d23h","notice":"1 日 23 時間","streak":"47h59"},
+  {"seconds":172800,"ago":"2d","remaining":"2d00h","notice":"2 日","streak":"48h00"}
+]

@@ -1,0 +1,22 @@
+{
+  "colors": {"here":"#f5a9c8","far":"#7dcfff"},
+  "remote": [
+    {"age":0,"keep":true},
+    {"age":59,"keep":true},
+    {"age":60,"keep":true},
+    {"age":61,"keep":false}
+  ],
+  "local": [
+    {"age":19,"keep":true},
+    {"age":20,"keep":true},
+    {"age":21,"keep":true},
+    {"age":29,"keep":true},
+    {"age":30,"keep":false}
+  ],
+  "codex": [
+    {"idleSeconds":599,"board":"busy","sidebar":"working","native":"working"},
+    {"idleSeconds":600,"board":"busy","sidebar":"working","native":"working"},
+    {"idleSeconds":601,"board":"busy","sidebar":"working","native":null},
+    {"idleSeconds":1,"board":"idle","sidebar":"idle","native":"needs_input"}
+  ]
+}

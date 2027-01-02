@@ -15,6 +15,7 @@ cmux は、cmux の中で起動したプロセスからの接続しか受け付�
 再起動した cmux のシェルが、新しいプロセスを起動する。
 """
 
+from collections import Counter
 import fcntl
 import json
 import os
@@ -30,7 +31,6 @@ from datetime import datetime, timedelta, timezone
 
 MARK = "@sys "
 SYS_MAX_AGE = 30  # サイドバーが説明文を表示する秒数
-AGENTS_MAX_AGE = 20
 INTERVAL = 5  # 収集して書き込む間隔（秒）
 GITHUB_INTERVAL = 5 * 60
 GITHUB_MAX_AGE = 30 * 60
@@ -273,6 +273,8 @@ def agent_states():
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("phase"), str):
             return None
+        if any(row.get(k) is not None and not isinstance(row[k], str) for k in ("agent", "cwd")):
+            return None
         if any(key not in row or not isinstance(row[key], (str, type(None))) for key in ("workspaceId", "surfaceId")):
             return None
     return rows
@@ -284,6 +286,13 @@ def live_agents():
     if rows is None:
         return None
     return [dict(row, phase="busy") if row["phase"] == "working" else row for row in rows if row["phase"] != "ended"]
+
+
+def agent_reading(previous, rows):
+    """成功した空の一覧も反映する。失敗したときに前回の取得時刻を更新しない。"""
+    if rows is not None:
+        return [{k: v for k, v in row.items() if k != "cwd"} for row in rows], time.time()
+    return previous if previous and fresh(previous[1], SYS_MAX_AGE) else None
 
 
 def github_counts():
@@ -458,7 +467,7 @@ def probe(directories):
     found = {name: got.get(name) for name in ("cpu", "mem", "swap", "gpu", "disk", "net")}
     agents, containers = got.get("agents"), got.get("docker")
     if agents is not None:
-        found["agents"] = {"run": sum(1 for row in agents if row["phase"] == "busy"), "all": len(agents)}
+        found["agents"] = agents
     if containers is not None:
         # ディスクは、取得に時間がかかるので渡さない
         found["docker"] = {key: containers[key] for key in ("n", "cpu", "mem", "cap", "top", "more") if key in containers}
@@ -497,13 +506,39 @@ def remote_status(host):
     return {"name": host, "up": True, **found}
 
 
+class Remote:
+    """SSH が一時的に失敗しても最後の成功から 60 秒までは同じ一覧を使う。"""
+
+    def __init__(self, host):
+        self.host = host
+        self.last = None
+
+    def __call__(self):
+        result = remote_status(self.host)
+        now = time.time()
+        if result["up"]:
+            self.last = dict(result, at=int(now))
+        if self.last and 0 <= now - self.last["at"] <= REMOTE_MAX_AGE:
+            return self.last
+        return result
+
+
 def remote_payload(machine, spaces):
-    # SSH の応答待ちや次の収集までの間に接続先や場所が変わるので、書き込む時点で ID に引き直す
-    branches = machine.get("git")
-    if not isinstance(branches, dict):
-        return machine
+    # SSH の応答待ちに接続先や場所が変わるので、書き込む時点で ID に引き直す
     current = remote_spaces(machine["name"], spaces)
-    return {**machine, "git": {space: branches[place] for space, place in current.items() if place in branches}}
+    result = machine.copy()
+    branches = machine.get("git")
+    if isinstance(branches, dict):
+        result["git"] = {space: branches[place] for space, place in current.items() if place in branches}
+    if "agents" in machine:
+        rows = machine["agents"]
+        counts = Counter(current.values())
+        counts.update(row.get("cwd") for row in rows if row.get("cwd"))
+        # 接続先の ID は手元で使えない。作業ディレクトリが双方で一意のときだけ対応させる
+        targets = {cwd: key for key, cwd in current.items() if counts[cwd] == 2}
+        result["agents"] = [dict({k: v for k, v in row.items() if k != "cwd"},
+                                 workspaceId=targets.get(row.get("cwd")), surfaceId=None) for row in rows]
+    return result
 
 
 def record(failure):
@@ -650,7 +685,7 @@ def main():
     threading.Thread(target=storage.run, daemon=True).start()
     # 別のマシンで開発するときの接続先（.zshrc の rshell と同じ）。設定していないマシンでは何もしない
     far = os.environ.get("REMOTE_DEV_HOST")
-    remote = Feed(lambda: remote_status(far), REMOTE_INTERVAL, REMOTE_MAX_AGE, keep_last=False) if far else None
+    remote = Feed(Remote(far), REMOTE_INTERVAL, REMOTE_MAX_AGE, keep_last=False) if far else None
     if remote:
         threading.Thread(target=remote.run, daemon=True).start()
     cores = int(sh("sysctl", "-n", "hw.ncpu") or 0)
@@ -659,6 +694,7 @@ def main():
     name = sh("scutil", "--get", "LocalHostName").strip() or None
     misses = 0
     owners, owners_at = None, 0.0
+    agents = None
     # ポートの所有者ごとに ps を実行するので、完了を待つとほかの値が期限切れになる
     ports = Feed(agent_ports, AGENT_PORTS_SECONDS, 2 * AGENT_PORTS_SECONDS, keep_last=False)
     threading.Thread(target=ports.run, daemon=True).start()
@@ -679,9 +715,9 @@ def main():
             owners, owners_at = tty_workspaces(), time.time()
         if owners:
             readings["load"] = workspace_load(owners), time.time()
-        agents = live_agents()
+        agents = agent_reading(agents, live_agents())
         if agents is not None:
-            readings["agents"] = agents, time.time()
+            readings["agents"] = agents
         # 収集中に人が説明文を編集することがあるので、書き込む直前に毎回確認する
         reached, target, spaces = carrier()
         misses = 0 if reached else misses + 1
@@ -692,7 +728,7 @@ def main():
         # 書き込んだあともサイドバーが各項目の取得時刻から表示期限を判定できるようにする
         payload = {"name": name, "github": github.latest(), "collectedAt": {}}
         for key, (value, stamp) in readings.items():
-            if fresh(stamp, AGENTS_MAX_AGE if key == "agents" else SYS_MAX_AGE):
+            if fresh(stamp, SYS_MAX_AGE):
                 payload[key] = value
                 payload["collectedAt"][key] = int(stamp)
         containers = docker.latest()
