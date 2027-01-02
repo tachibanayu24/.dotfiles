@@ -248,5 +248,12 @@ if (!process.argv[2]) {
   check("どこにも無ければ null", findCmuxTui(env, only()) === null);
 }
 
+{
+  const { isNested } = await import(resolve(import.meta.dirname, "../claude/hooks/cmux-stop.mjs"));
+  check("Claude Code が実行した Codex の Stop は渡さない", isNested("codex", { CLAUDECODE: "1" }));
+  check("端末で直接起動した Codex の Stop は渡す", !isNested("codex", {}));
+  check("Claude Code 自身の Stop は、入れ子として扱わない", !isNested("claude", { CLAUDECODE: "1" }));
+}
+
 console.log(`cmux の Stop: ${count} 件`);
 if (failed) process.exitCode = 1;

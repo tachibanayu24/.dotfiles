@@ -9,6 +9,12 @@ const IDLE_EVENT = "SessionStart";
 // フックの制限は 5 秒です。状態更新と通知に各 1.5 秒まで使い、元の Stop を渡す時間を残します。
 const CMUX_TIMEOUT_MS = 1500;
 
+/**
+ * ほかのエージェントがコマンドとして実行した Codex（Claude Code の Bash からの `codex exec` など）か。
+ * 端末の環境変数を引き継ぐので、その Stop は、外側のエージェントの端末の完了として届く。外側はまだ手番の途中なので、渡さない。
+ */
+export const isNested = (agent, env) => agent === "codex" && env.CLAUDECODE === "1";
+
 export function shouldForward(agent, input, childRunning = false) {
   // 子自身のフックも親と同じ session_id で届く。子の終了は本体の終了ではない。
   if (typeof input?.agent_id === "string" && input.agent_id !== "") return false;
@@ -199,6 +205,7 @@ function notify(cli, args, input) {
 
 function main(hook, agent, event) {
   const raw = readFileSync(0);
+  if (isNested(agent, process.env)) return;
   try {
     const input = JSON.parse(raw);
     const running = agent === "codex" && !input.agent_id && hasRunningChild(input.session_id);
