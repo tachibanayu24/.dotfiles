@@ -867,9 +867,14 @@ function toggleCollapse(g) {
 const groupById = (id) => (data.groups() ?? []).find((g) => g.id === id);
 const membersOf = (id) => visibleWorkspaces().filter((w) => w.group === id);
 // The anchor workspace IS the header (matching the built-in sidebar).
+// グループの見出しの代わりになるアンカーは、グループと同じ名前の、見出し用のワークスペースだけ。
+// cmux は、見出し用のワークスペースが閉じられると、残りのメンバーの先頭（本人が使っているワークスペース）をアンカーにする。
+// それを行から外すと、そのワークスペースがサイドバーから消えて、選べなくなる
+const isHeadingAnchor = (g, w) =>
+  w.id === g.anchorId && String(w.title ?? "").trim().toLowerCase() === String(g.name ?? "").trim().toLowerCase();
 const memberRowsOf = (id) => {
   const g = groupById(id);
-  return membersOf(id).filter((w) => !g || w.id !== g.anchorId);
+  return membersOf(id).filter((w) => !g || !isHeadingAnchor(g, w));
 };
 
 // One flat entry list. A group renders (header + expanded member rows) at

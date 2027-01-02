@@ -5,7 +5,8 @@ const vm = require("node:vm");
 
 const id = "ABCDEF01-1234-4567-8901-ABCDEF123456";
 const w = { id, agents: [{ kind: "claude", status: "idle" }, { kind: "codex", status: "working" }] };
-const anchor = { id: "anchor" };
+// グループの見出し用のワークスペース。題がグループの名前と同じものだけが、行として表示されない
+const anchor = { id: "anchor", title: "work" };
 let epoch = 100;
 let focused;
 let listed = [w, anchor];
@@ -422,13 +423,23 @@ assert.deepEqual(plain(sent.pop()), ["workspace.group.rename", { group_id: "g", 
 
 // ドラッグでの並べ替え。index は、ドラッグした行を除いた一覧（グループの見出しを含む）での位置
 epoch += OVERRIDE_WAIT;
-listed = [{ id: "a" }, { id: "anchor", group: "g" }, { id: "m1", group: "g" }, { id: "m2", group: "g" }, { id: "b" }, { id: "c" }];
+listed = [{ id: "a" }, { id: "anchor", title: "work", group: "g" }, { id: "m1", group: "g" }, { id: "m2", group: "g" }, { id: "b" }, { id: "c" }];
 const drag = (moved, index, extra) => {
   sent.length = 0;
   draw().find((n) => n.type === "Reorderable").on.onMove(moved, index, extra);
   epoch += OVERRIDE_WAIT;    // 先に描画した並びを、次の操作に持ち越さない
   return plain(sent).map(([verb, p]) => [verb, p.workspace_ids ? JSON.parse(p.workspace_ids).join() : p]);
 };
+// 見出し用ではないアンカー（見出し用のワークスペースが閉じられて、cmux がメンバーの先頭をアンカーにしたもの）は、行として表示する
+{
+  const kept = listed;
+  listed = [{ id: "real", title: "YouTube", group: "g" }, { id: "m1", title: "member one", group: "g" }];
+  groups = [{ id: "g", name: "work", anchorId: "real", collapsed: false }];
+  assert.ok(texts(draw()).includes("YouTube"), "本人が使っているワークスペースが、アンカーになると消える");
+  groups = [{ id: "g", name: "work", anchorId: "anchor", collapsed: false }];
+  listed = kept;
+  epoch += OVERRIDE_WAIT;
+}
 // 一覧: a, [g], m1, m2, b, c
 assert.deepEqual(drag("a", 5), [["workspace.reorder", { workspace_id: "a", index: 5 }]], "最後へ移動できない");
 assert.deepEqual(drag("c", 0), [["workspace.reorder", { workspace_id: "c", index: 0 }]], "先頭へ移動できない");
