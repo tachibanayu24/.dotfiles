@@ -353,6 +353,11 @@ const LOCAL_COLOR = "#f5a9c8"; // このマシンを表す色。別のマシン�
 const REMOTE_NEON = "#00e5ff"; // 別のマシンのワークスペースの枠線。ぼかしや影は付けず、色だけで目立たせる
 // 別のマシンに接続したワークスペース（cmux ssh）なら、その接続情報。手元のものは null
 const remoteOf = (w) => (w?.remote?.target ? w.remote : null);
+function remoteState(w) {
+  const remote = remoteOf(w);
+  if (remote?.connected !== false) return "";
+  return String(remote.state ?? "").replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g, " ").trim() || "disconnected";
+}
 // cmux は、別のマシンに接続したワークスペースのブランチを渡さない。接続先から取得した値（cmux/sidebar-feed.py）で補う
 function remoteGit(w) {
   const remote = sysData()?.remote;
@@ -1319,7 +1324,7 @@ function workspaceRow(w, entry) {
             Text(() => String(remoteOf(w())?.target ?? ""))
               .font(10).monospaced().weight("bold").lineLimit(1).truncation("tail")
               .color(() => remoteColor(w())),
-            Text(() => (remoteOf(w())?.connected === false ? String(remoteOf(w()).state || "disconnected") : ""))
+            Text(() => remoteState(w()))
               .font(9).monospaced().lineLimit(1).fixedSize().color(LOAD_HIGH),
           ])),
           Spacer({ minLength: 0 }),
@@ -1393,12 +1398,12 @@ function groupHeader(groupId) {
   const anchor = () => (data.workspaces() ?? []).find((w) => w.id === g().anchorId);
   const groupAct = (action) => () =>
     cmux("workspace.group.action", { group_id: groupId, action });
-  // グループの中で実行中のワークスペースと、返事を待っているワークスペースの数
+  // 同じワークスペースに返事待ちと実行中のセッションがあれば、両方に 1 件ずつ数える
   const tally = computed(() => {
-    const members = list(data.workspaces()).filter((w) => w.group === groupId);
+    const members = list(data.workspaces()).filter((w) => w.group === groupId).map(agentsOf);
     return {
-      waiting: members.filter((w) => isWaiting(w)).length,
-      running: members.filter((w) => lead(w)?.status === "working").length,
+      waiting: members.filter((agents) => agents.some((a) => a.status === "needs_input")).length,
+      running: members.filter((agents) => agents.some((a) => a.status === "working")).length,
     };
   });
   const waiting = () => tally().waiting;
