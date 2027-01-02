@@ -2,6 +2,7 @@
 
 import json
 import os
+from pathlib import Path
 import runpy
 import subprocess
 import tempfile
@@ -161,6 +162,42 @@ class SidebarFeedTest(unittest.TestCase):
                 with current:
                     self.assertIsNone(feed["take_lock"](222))
 
+    def test_local_timeout_keeps_original_timestamp(self):
+        with patch("time.time", return_value=1000) as clock:
+            rows = [{"phase": "waiting"}]
+            previous = feed["agent_reading"](None, rows)
+            for case in json.loads(Path("scripts/fleet-cases.json").read_text())["local"]:
+                clock.return_value = 1000 + case["age"]
+                self.assertEqual(feed["agent_reading"](previous, None), (rows, 1000) if case["keep"] else None)
+            self.assertEqual(feed["agent_reading"](previous, []), ([], 1030))
+
+    def test_remote_outage(self):
+        old = {"name": "box", "up": True, "agents": [{"phase": "busy"}]}
+        failed = {"name": "box", "up": False}
+        with patch.dict(feed, remote_status=lambda host: old), patch("time.time", return_value=1000):
+            collect_remote = feed["Remote"]("box")
+            collect_remote()
+        with patch.dict(feed, remote_status=lambda host: failed), patch("time.time") as clock:
+            for case in json.loads(Path("scripts/fleet-cases.json").read_text())["remote"]:
+                clock.return_value = 1000 + case["age"]
+                latest = collect_remote()
+                self.assertEqual(latest["up"], case["keep"])
+                if case["keep"]:
+                    self.assertEqual(latest["at"], 1000)
+
+    def test_remote_agents_only_use_unique_directories(self):
+        row = {"phase": "busy", "cwd": "/a", "surfaceId": "remote", "workspaceId": "remote"}
+        space = {"id": "W", "remote": {"destination": "box"}, "current_directory": "/a"}
+        def mapped(rows, spaces):
+            machine = {"name": "box", "up": True, "agents": rows, "git": {}}
+            return feed["remote_payload"](machine, spaces)["agents"]
+        one = mapped([row], [space])[0]
+        self.assertEqual(one["workspaceId"], "w")
+        self.assertIsNone(one.get("surfaceId"))
+        self.assertNotIn("cwd", one)
+        self.assertIsNone(mapped([row, row], [space])[0]["workspaceId"])
+        self.assertIsNone(mapped([row], [space, dict(space, id="X")])[0]["workspaceId"])
+
     def test_pending_remote(self):
         with patch.dict(os.environ, REMOTE_DEV_HOST="box"):
             self.assertEqual(collect().get("remote", {}).get("name"), "box")
@@ -169,7 +206,7 @@ class SidebarFeedTest(unittest.TestCase):
         agents = [{"phase": phase} for phase in ("busy", "ended", "working")]
         with patch.dict(feed, agent_states=lambda: agents, sh=lambda *args, **kwargs: "",
                         net_rate=lambda: None, docker_usage=lambda **kwargs: None), patch.dict(os.environ):
-            self.assertEqual(feed["probe"]([])["agents"], {"run": 2, "all": 2})
+            self.assertEqual(feed["probe"]([])["agents"], [{"phase": "busy"}] * 2)
         self.assertEqual([row["phase"] for row in collect(agent_states=lambda: agents)["agents"]], ["busy", "busy"])
 
     def test_remote_directory_changed(self):

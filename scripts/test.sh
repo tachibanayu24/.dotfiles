@@ -1084,7 +1084,7 @@ with patch.dict(g, counters=lambda: next(ticks), cpu=lambda cores: {"pct": 3}, m
     found = feed["probe"]([str(repo), "/nowhere"])
 assert found == {"cpu": {"pct": 3}, "mem": {"pct": 40}, "swap": {"pct": 12}, "gpu": {"pct": 9}, "disk": {"pct": 75},
                  "net": {"down": 8000, "up": 2000},
-                 "agents": {"run": 1, "all": 3}, "docker": {"n": 2, "cpu": 5, "mem": 300, "cap": 8000, "top": [["a", 2, 300]], "more": 0},
+                 "agents": agents, "docker": {"n": 2, "cpu": 5, "mem": 300, "cap": 8000, "top": [["a", 2, 300]], "more": 0},
                  "git": {str(repo): ["feat/x", True]}}, found
 
 # 接続先の Docker が応答しなくても、ほかの値は返す（例外で終了すると、マシンごと停止しているように見える）
@@ -1178,7 +1178,8 @@ def collect():
 os.environ.pop("REMOTE_DEV_HOST", None)
 assert "remote" not in collect(), "接続先が無いのに説明文に含めた"
 os.environ["REMOTE_DEV_HOST"] = "box"
-assert collect().get("remote") == {"name": "box", "up": True}, "接続先の状態が説明文に含まれない"
+remote = collect()["remote"]
+assert remote["name"] == "box" and remote["up"] and remote["at"] > 0, "接続先の状態が説明文に含まれない"
 PY
 rm "$STUB/ssh" "$STUB/df"
 
