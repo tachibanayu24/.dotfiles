@@ -13,7 +13,9 @@ const CMUX_TIMEOUT_MS = 1500;
  * ほかのエージェントがコマンドとして実行した Codex（Claude Code の Bash からの `codex exec` など）か。
  * 端末の環境変数を引き継ぐので、その Stop は、外側のエージェントの端末の完了として届く。外側はまだ手番の途中なので、渡さない。
  */
-export const isNested = (agent, env) => agent === "codex" && env.CLAUDECODE === "1";
+export const isNested = (agent, env) => agent === "codex"
+  // CLAUDE で始まる環境変数を取り除いてから Codex を起動するスクリプトがあるので、AI_AGENT も見る。
+  && (env.CLAUDECODE === "1" || String(env.AI_AGENT ?? "").startsWith("claude-code"));
 
 export function shouldForward(agent, input, childRunning = false) {
   // 子自身のフックも親と同じ session_id で届く。子の終了は本体の終了ではない。

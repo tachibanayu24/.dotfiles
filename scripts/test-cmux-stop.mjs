@@ -252,6 +252,9 @@ if (!process.argv[2]) {
   const { isNested } = await import(resolve(import.meta.dirname, "../claude/hooks/cmux-stop.mjs"));
   check("Claude Code が実行した Codex の Stop は渡さない", isNested("codex", { CLAUDECODE: "1" }));
   check("端末で直接起動した Codex の Stop は渡す", !isNested("codex", {}));
+  check("CLAUDE で始まる環境変数が取り除かれていても、Claude Code が実行した Codex と分かる",
+    isNested("codex", { AI_AGENT: "claude-code_2-1-358_agent" }));
+  check("ほかのエージェントの AI_AGENT は、入れ子として扱わない", !isNested("codex", { AI_AGENT: "codex" }));
   check("Claude Code 自身の Stop は、入れ子として扱わない", !isNested("claude", { CLAUDECODE: "1" }));
 }
 
