@@ -867,9 +867,14 @@ function toggleCollapse(g) {
 const groupById = (id) => (data.groups() ?? []).find((g) => g.id === id);
 const membersOf = (id) => visibleWorkspaces().filter((w) => w.group === id);
 // The anchor workspace IS the header (matching the built-in sidebar).
+// グループの見出しの代わりになるアンカーは、グループと同じ名前の、見出し用のワークスペースだけ。
+// cmux は、見出し用のワークスペースが閉じられると、残りのメンバーの先頭（本人が使っているワークスペース）をアンカーにする。
+// それを行から外すと、そのワークスペースがサイドバーから消えて、選べなくなる
+const isHeadingAnchor = (g, w) =>
+  w.id === g.anchorId && String(w.title ?? "").trim().toLowerCase() === String(g.name ?? "").trim().toLowerCase();
 const memberRowsOf = (id) => {
   const g = groupById(id);
-  return membersOf(id).filter((w) => !g || w.id !== g.anchorId);
+  return membersOf(id).filter((w) => !g || !isHeadingAnchor(g, w));
 };
 
 // One flat entry list. A group renders (header + expanded member rows) at
@@ -932,7 +937,9 @@ const flatEntries = computed(() => buildEntries(visibleWorkspaces()));
 // 最後の行は常に 9。グループの見出しと、折りたたんだグループの中の行は数えない。
 // 本体は番号を渡さないので、ここで数え直している（manaflow-ai/cmux#41741）
 const shortcutDigits = computed(() => {
-  const ids = flatEntries().filter((e) => e.kind === "ws").map((e) => e.wsId);
+  // 本体は、グループのアンカーを見出しとして扱い、数えない。見出し用ではないアンカーを行として表示していても、番号は付けない
+  const anchors = new Set((data.groups() ?? []).map((g) => g.anchorId));
+  const ids = flatEntries().filter((e) => e.kind === "ws" && !anchors.has(e.wsId)).map((e) => e.wsId);
   const out = new Map();
   ids.forEach((id, i) => {
     if (i < 8) out.set(id, i + 1);
