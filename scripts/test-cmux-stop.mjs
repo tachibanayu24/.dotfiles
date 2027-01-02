@@ -169,6 +169,13 @@ child.execFileSync = (file, args, options) => {
   run("claude", "会話記録が無ければ未完了の子のメタデータの更新時刻を使う", waiting, true);
   writeFileSync(meta, "{");
   run("claude", "未完了の記録が読めなければ途中の終了は渡さない", waiting, false);
+  writeFileSync(join(dir, "agent-child.jsonl"), start);
+  const stale = join(dir, "agent-stale.meta.json");
+  writeFileSync(stale, "{}");
+  utimesSync(stale, 1, 1);
+  run("claude", "古い未完了の子とメタデータが書きかけの子がいれば Stop を渡さない", waiting, false);
+  writeFileSync(meta, "null");
+  run("claude", "古い未完了の子とメタデータが null の子がいれば Stop を渡さない", waiting, false);
 
   run("codex", "状態の DB が無ければ渡す", stop, true);
   const child = join(codex, "child.jsonl");

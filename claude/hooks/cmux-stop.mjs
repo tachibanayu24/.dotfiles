@@ -34,13 +34,13 @@ function claudeChildrenStale(transcript) {
     try {
       const file = join(dir, name);
       const meta = JSON.parse(readFileSync(file, "utf8"));
-      if (!meta || typeof meta !== "object" || Array.isArray(meta)) continue;
+      if (!meta || typeof meta !== "object" || Array.isArray(meta)) return false;
       if (meta.finished != null && meta.finished !== false) continue;
       const log = file.slice(0, -".meta.json".length) + ".jsonl";
       const { mtimeMs } = statSync(log, { throwIfNoEntry: false }) ?? statSync(file);
       if (latest === null || mtimeMs > latest) latest = mtimeMs;
     } catch {
-      // 書きかけの記録があってもほかの子を調べます。
+      return false;
     }
   }
   return latest !== null && Date.now() - latest > SUBAGENT_STALE_MS;
