@@ -184,7 +184,7 @@ def tty_workspaces():
 
 
 def workspace_load(owners, table=None):
-    """ワークスペースごとの、CPU の使用率（1 コアが 100）と、メモリの使用量（MB）を返す。
+    """ワークスペースごとの、CPU の使用率（1 コアが 100）と、メモリの使用量（MiB）を返す。
 
     端末のプロセスとその子孫を合計する。エージェントが起動したコマンドは端末から切り離されているので、
     tty ではなく親子関係でたどる。メモリは RSS の合計で、共有メモリは重複して数える。
@@ -329,8 +329,8 @@ def github_counts():
 SIZE_UNITS = {"B": 1, "kB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12, "KiB": 2**10, "MiB": 2**20, "GiB": 2**30, "TiB": 2**40}
 
 
-def megabytes(text):
-    """docker が出力するサイズ（227.3MiB など）を MB に変換する。解析できなければ None。"""
+def mebibytes(text):
+    """docker が出力するサイズ（227.3MiB など）を MiB に変換する。解析できなければ None。"""
     found = re.fullmatch(r"([\d.]+)\s*([A-Za-z]+)", text.strip())
     if not found or found.group(2) not in SIZE_UNITS:
         return None
@@ -341,7 +341,7 @@ def megabytes(text):
 
 
 def docker_disk():
-    """イメージ、コンテナ、ボリューム、ビルドキャッシュが使っているディスクの合計と、そのうち削除できる量（MB）を返す。"""
+    """イメージ、コンテナ、ボリューム、ビルドキャッシュが使っているディスクの合計と、そのうち削除できる量（MiB）を返す。"""
     listing = sh("docker", "system", "df", "--format", "{{.Size}}\t{{.Reclaimable}}", timeout=DOCKER_DISK_TIMEOUT)
     if not listing:
         return None
@@ -349,7 +349,7 @@ def docker_disk():
     for line in listing.splitlines():
         size, _, reclaimable = line.partition("\t")
         # 削除できる量は「18.42GB (72%)」のように、割合が付くことがある
-        size, reclaimable = megabytes(size), megabytes((reclaimable.split() or [""])[0])
+        size, reclaimable = mebibytes(size), mebibytes((reclaimable.split() or [""])[0])
         if size is None or reclaimable is None:
             return None
         used += size
@@ -385,7 +385,7 @@ def docker_usage(patience=None):
         if len(fields) != 3 or fields[0] not in projects:
             continue
         ident, percent, usage = fields
-        memory = megabytes(usage.partition("/")[0])
+        memory = mebibytes(usage.partition("/")[0])
         if memory is not None:
             sizes[ident] = memory
         if re.fullmatch(r"\d+(?:\.\d+)?%?", percent):
@@ -431,11 +431,21 @@ def gather(jobs, seconds):
     return dict(found)
 
 
+def net_sample():
+    return counters(), time.monotonic()
+
+
 def net_rate():
-    before, before_at = counters(), time.time()
+    before, before_at = net_sample()
     time.sleep(1)
-    after, after_at = counters(), time.time()
+    after, after_at = net_sample()
     return rate(before, after, after_at - before_at)
+
+
+def machine_metrics(cores, memsize, network, **specific):
+    """手元と接続先の共通の収集項目。接続先では CPU 数とメモリ容量の取得も並列処理の締め切りに含める。"""
+    return {"net": network, **specific, "cpu": lambda: cpu(cores()), "mem": lambda: memory(memsize()),
+            "gpu": gpu, "disk": disk}
 
 
 def probe(directories):
@@ -453,18 +463,15 @@ def probe(directories):
                 total = int(sh("sysctl", "-n", "hw.memsize") or 0)
             return total
 
+    metrics = machine_metrics(lambda: int(sh("sysctl", "-n", "hw.ncpu") or 0), memsize, net_rate,
+                              swap=lambda: swap(memsize()))
     got = gather({
-        "cpu": lambda: cpu(int(sh("sysctl", "-n", "hw.ncpu") or 0)),
-        "mem": lambda: memory(memsize()),
-        "swap": lambda: swap(memsize()),
-        "gpu": gpu,
-        "disk": disk,
-        "net": net_rate,
+        **metrics,
         "agents": live_agents,
         "docker": lambda: docker_usage(patience=PROBE_PATIENCE),
         **{("git", directory): lambda directory=directory: git_state(directory) for directory in directories},
     }, PROBE_SECONDS)
-    found = {name: got.get(name) for name in ("cpu", "mem", "swap", "gpu", "disk", "net")}
+    found = {name: got.get(name) for name in metrics}
     agents, containers = got.get("agents"), got.get("docker")
     if agents is not None:
         found["agents"] = agents
@@ -698,18 +705,18 @@ def main():
     # ポートの所有者ごとに ps を実行するので、完了を待つとほかの値が期限切れになる
     ports = Feed(agent_ports, AGENT_PORTS_SECONDS, 2 * AGENT_PORTS_SECONDS, keep_last=False)
     threading.Thread(target=ports.run, daemon=True).start()
-    before, before_at = counters(), time.time()
+    before, before_at = net_sample()
     while True:
         time.sleep(INTERVAL)
         if not alive(host):
             return
-        after, at = counters(), time.time()
+        after, at = net_sample()
         net = rate(before, after, at - before_at)
         before, before_at = after, at
 
-        readings = {"net": (net, at)}
-        for key, read in (("bat", battery), ("cpu", lambda: cpu(cores)), ("mem", lambda: memory(total)),
-                          ("gpu", gpu), ("disk", disk)):
+        readings = {}
+        metrics = machine_metrics(lambda: cores, lambda: total, lambda: net, bat=battery)
+        for key, read in metrics.items():
             readings[key] = read(), time.time()
         if not owners or not fresh(owners_at, RESOLVE_SECONDS):
             owners, owners_at = tty_workspaces(), time.time()

@@ -32,6 +32,42 @@ def collect(**changes):
 
 
 class SidebarFeedTest(unittest.TestCase):
+    def test_machine_metrics(self):
+        # 共通の収集項目は手元と接続先の両方に渡し、取得時刻は手元で記録する
+        with patch.dict(feed, machine_metrics=lambda *args, **specific: {**specific, "extra": lambda: {"pct": 42}},
+                        agent_states=lambda: None, docker_usage=lambda **kwargs: None,
+                        sh=lambda *args, **kwargs: "1"), patch.dict(os.environ):
+            local = collect()
+            remote = feed["probe"]([])
+        self.assertEqual(local["extra"], {"pct": 42})
+        self.assertIn("extra", local["collectedAt"])
+        self.assertEqual(remote["extra"], local["extra"])
+        self.assertIn("bat", local)
+        self.assertIn("swap", remote)
+
+    def test_net_elapsed_time(self):
+        # システム時計が 1 時間進んでも、通信量は計測した 5 秒間の平均にする
+        for local in (True, False):
+            samples = iter([("en0", 0, 0), ("en0", 5000000, 500)])
+            with self.subTest(local=local), patch("time.time", return_value=1000) as clock, \
+                    patch("time.monotonic", side_effect=[10, 15]), patch("time.sleep"):
+                def counters():
+                    clock.return_value += 3605
+                    return next(samples)
+
+                with patch.dict(feed, counters=counters):
+                    if local:
+                        note = collect(counters=counters)
+                        self.assertEqual(note["collectedAt"]["net"], int(clock()))
+                        net = note["net"]
+                    else:
+                        net = feed["net_rate"]()
+                self.assertEqual(net, {"down": 8000000, "up": 800})
+
+    def test_docker_mebibytes(self):
+        self.assertEqual(feed["mebibytes"]("20GiB"), 20480)
+        self.assertAlmostEqual(feed["mebibytes"]("20GB"), 19073.486328125)
+
     def test_disk_survives_timeout_until_retry_finishes(self):
         storage = feed["Feed"](feed["docker_disk"], feed["DOCKER_DISK_INTERVAL"], feed["DOCKER_DISK_MAX_AGE"])
         with patch("time.time", return_value=1000) as clock:
@@ -108,7 +144,8 @@ class SidebarFeedTest(unittest.TestCase):
                 clock.return_value += 31
                 return {"pct": 6}
 
-            note = collect(cpu=lambda cores: {"pct": 31}, disk=slow)
+            note = collect(battery=lambda: {"pct": 87}, cpu=lambda cores: {"pct": 31}, disk=slow)
+            self.assertIsNone(note.get("bat"))
             self.assertIsNone(note.get("cpu"))
             self.assertEqual(note["disk"], {"pct": 6})
             self.assertEqual(note["at"], 1031)

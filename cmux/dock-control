@@ -7,15 +7,29 @@
 # 登録したコマンドを cmux が自動で実行するには、マシンごとに 1 回、ペインの右クリックから Auto-Restore を選ぶ（README）。
 PATH="$HOME/.local/bin:$PATH"
 
+quote() {
+    printf "'"
+    printf '%s' "$1" | sed "s/'/'\\\\''/g"
+    printf "'"
+}
+
 if command -v cmux >/dev/null 2>&1; then
-    cmux surface resume set --name "$1" --shell "'$0' $*" >/dev/null 2>&1 || true
+    resume=$(quote "$0")
+    for arg do
+        # 承認済みの通常の再開コマンドはそのままにする
+        case "$arg" in
+            ''|*[!a-zA-Z0-9_./-]*) resume="$resume $(quote "$arg")" ;;
+            *) resume="$resume $arg" ;;
+        esac
+    done
+    cmux surface resume set --name "$1" --shell "$resume" >/dev/null 2>&1 || true
 fi
 
 if command -v "$1" >/dev/null 2>&1; then
     exec "$1"
 fi
 shift
-if [ $# -gt 0 ]; then
+if [ $# -gt 0 ] && command -v "$1" >/dev/null 2>&1; then
     exec "$@"
 fi
 exec "${SHELL:-/bin/sh}"

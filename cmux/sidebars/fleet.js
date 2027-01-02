@@ -371,7 +371,7 @@ const portsOf = (w) => {
   return list(w?.ports).filter((port) => !own.has(Number(port)));
 };
 
-const FLEET_KEEP = 120; // 15 秒 × 120 = 30 分
+const FLEET_KEEP = Math.ceil(30 * 60 / BUCKET); // 直近 30 分
 const fleetHistory = new Map(); // 列 → { n, run, cap }
 let fleetSampled = -1;
 let streak = null; // { running, since }
@@ -511,13 +511,15 @@ const streakReadout = () => readout(() => (fleet().run > 0 ? "RUN" : "STOP"),
 // --- マシンの状態 -------------------------------------------------------------------
 // バッテリー、CPU、メモリ、GPU、ディスク、通信量。サイドバー自身は取得できないので、外部の常駐プロセス（cmux/sidebar-feed.py）が
 // 5 秒おきに、グループのアンカーの説明文へ `@sys {JSON}` を書き込む。ここではその値を読んで描画する
+const LOAD_WARN = "#e0af68";
+const LOAD_HIGH = "#f7768e";
 const SYS_CELLS = 8;
 // 値が大きいほど危険な項目（CPU、メモリ）の色
-const loadColor = (pct) => (pct >= 90 ? "#f7768e" : pct >= 70 ? "#e0af68" : "#7aa2f7");
+const loadColor = (pct) => (pct >= 90 ? LOAD_HIGH : pct >= 70 ? LOAD_WARN : "#7aa2f7");
 // スワップの色。値は物理メモリに対する割合なので、CPU やメモリより低い値で色を変える
-const swapColor = (pct) => (pct >= 50 ? "#f7768e" : pct >= 25 ? "#e0af68" : "#7aa2f7");
+const swapColor = (pct) => (pct >= 50 ? LOAD_HIGH : pct >= 25 ? LOAD_WARN : "#7aa2f7");
 // 値が小さいほど危険な項目（バッテリー）の色
-const chargeColor = (pct) => (pct <= 15 ? "#f7768e" : pct <= 30 ? "#e0af68" : "#9ece6a");
+const chargeColor = (pct) => (pct <= 15 ? LOAD_HIGH : pct <= 30 ? LOAD_WARN : "#9ece6a");
 
 // ビット毎秒を 3〜4 文字に収める
 function rateText(bits) {
@@ -531,18 +533,23 @@ function rateText(bits) {
 const sysLabel = (text) => Text(text).font(8).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize();
 const sysValue = (text, color) => Text(text).font(9).monospaced().weight("bold").color(color).lineLimit(1).fixedSize();
 
+const litCells = (ratio, count) => (ratio === null ? 0 : Math.max(1, Math.round(ratio * count)));
+function cells(count, ratio, color, size) {
+  const lit = computed(() => litCells(ratio(), count));
+  return HStack({ spacing: 1 }, Array.from({ length: count }, (_, i) =>
+    Rectangle()
+      .fill(() => (i < lit() ? color() : GHOST))
+      .opacity(() => (i < lit() ? 1 : 0.55))
+      .frame(size)));
+}
+
 // 名前、目盛り、割合。read は sysData から { pct, suffix? } を取り出す
 function meter(label, read, colorOf) {
   const reading = computed(() => (sysData() ? read(sysData()) : null));
   const color = () => (reading() ? colorOf(reading().pct) : FAINT);
-  const lit = (i) => Boolean(reading()) && i < Math.max(1, Math.round((reading().pct / 100) * SYS_CELLS));
   return HStack({ spacing: 4 }, [
     sysLabel(label),
-    HStack({ spacing: 1 }, Array.from({ length: SYS_CELLS }, (_, i) =>
-      Rectangle()
-        .fill(() => (lit(i) ? color() : GHOST))
-        .opacity(() => (lit(i) ? 1 : 0.55))
-        .frame({ width: 3, height: 7 }))),
+    cells(SYS_CELLS, () => (reading() ? reading().pct / 100 : null), color, { width: 3, height: 7 }),
     Spacer({ minLength: 0 }),
     sysValue(() => (reading() ? reading().pct + "%" + (reading().suffix ?? "") : "--"), color),
   ]).frame({ maxWidth: "infinity" });
@@ -581,11 +588,11 @@ function githubRow(github) {
 
 // Docker のセクション。ワークスペースの一覧の下に配置する。見出し、全体（VM のメモリに対する使用量と CPU）、
 // compose のプロジェクトごとの内訳（メモリの多い順）。Docker が起動していなければ表示しない
-const sizeText = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(1) + "G" : Math.round(mb) + "M");
+const sizeText = (mib) => (mib >= 1024 ? (mib / 1024).toFixed(1) + "G" : Math.round(mib) + "M");
 const dockerPct = (d) => (d?.cap && num(d.mem) !== null ? Math.min(100, Math.round((d.mem / d.cap) * 100)) : null);
 const DOCKER_CELLS = 24; // 全体の目盛りの数
 const DOCKER_ROW_CELLS = 8; // 内訳の目盛りの数。全体の使用量に対する割合
-const RECLAIM_WARN = 20 * 1024; // 削除できる量がこれ以上なら黄にする（MB）
+const RECLAIM_WARN_MIB = 20 * 1024; // 削除できる量がこれ以上なら黄にする（MiB）
 // Docker の区画の印。サイドバーが表示できる画像は SF Symbols だけで、Docker のロゴは表示できない
 // （Nerd Font の字形は、文字として渡しても描画されなかった）。代わりに、ロゴの形（積んだコンテナと、その下のクジラの胴体）を
 // 四角形で描く。コンテナは、下から 5 個、3 個、1 個
@@ -597,13 +604,6 @@ function dockerMark() {
     ...DOCKER_STACK.map((row) => HStack({ spacing: 1 }, [...row].map((cell) => box(cell === "#")))),
     Rectangle().fill(DOCKER_BLUE).frame({ width: 17, height: 3 }).cornerRadius(1.5),
   ]);
-}
-function cells(count, lit, color, size) {
-  return HStack({ spacing: 1 }, Array.from({ length: count }, (_, i) =>
-    Rectangle()
-      .fill(() => (i < lit() ? color() : GHOST))
-      .opacity(() => (i < lit() ? 1 : 0.55))
-      .frame(size)));
 }
 // owner は、コンテナが動いているマシン。{ icon, color, name }。name は値を返す関数で、空を返すあいだは名前を表示しない
 function dockerSection(docker, owner) {
@@ -639,7 +639,7 @@ function dockerSection(docker, owner) {
           .font(13).monospaced().weight("bold").lineLimit(1).fixedSize()
           .color(() => (docker()?.cpu != null ? rowLoadColor(docker().cpu, CPU_LIMITS, { selected: true }) : FAINT)),
       ]).frame({ maxWidth: "infinity" }),
-      cells(DOCKER_CELLS, () => (pct() === null ? 0 : Math.max(1, Math.round((pct() / 100) * DOCKER_CELLS))), color,
+      cells(DOCKER_CELLS, () => (pct() === null ? null : pct() / 100), color,
         { maxWidth: "infinity", height: 6 }),
       // ディスク。イメージ、ボリューム、ビルドキャッシュなどの合計と、そのうち削除できる量
       ForEach({ items: () => (Array.isArray(docker()?.disk) ? [docker().disk] : []), key: () => "disk" }, (disk) =>
@@ -649,7 +649,7 @@ function dockerSection(docker, owner) {
           Spacer({ minLength: 0 }),
           Text("UNUSED").font(9).monospaced().weight("bold").color(FAINT).lineLimit(1).fixedSize(),
           Text(() => sizeText(disk()[1])).font(11).monospaced().weight("bold").lineLimit(1).fixedSize()
-            .color(() => (disk()[1] >= RECLAIM_WARN ? LOAD_WARN : SUBTEXT)),
+            .color(() => (disk()[1] >= RECLAIM_WARN_MIB ? LOAD_WARN : SUBTEXT)),
         ]).frame({ maxWidth: "infinity" })),
     ])
       .paddingHorizontal(8).paddingVertical(7)
@@ -663,7 +663,7 @@ function dockerSection(docker, owner) {
         Text(() => "×" + row().count).font(9).monospaced().color(FAINT).lineLimit(1).fixedSize(),
         Spacer({ minLength: 0 }),
         cells(DOCKER_ROW_CELLS,
-          () => (docker()?.mem ? Math.max(1, Math.round((row().mem / docker().mem) * DOCKER_ROW_CELLS)) : 0),
+          () => (docker()?.mem ? row().mem / docker().mem : null),
           () => owner.color, { width: 3, height: 7 }),
         Text(() => sizeText(row().mem)).font(11).monospaced().weight("bold").color(TEXT).lineLimit(1).fixedSize()
           .frame({ width: 40 }),
@@ -687,25 +687,28 @@ function machineHeading(icon, name, color, trailing = []) {
   ]);
 }
 
+// バッテリーとスワップ以外の位置と色は手元と接続先でそろえる
+function machineMeters(first, read, net) {
+  return [
+    HStack({ spacing: 10 }, [first, meter("CPU", read("cpu"), loadColor)]),
+    HStack({ spacing: 10 }, [
+      meter("MEM", read("mem"), loadColor),
+      meter("GPU", read("gpu"), loadColor),
+    ]),
+    HStack({ spacing: 10 }, [meter("DSK", read("disk"), loadColor), netMeter(net)]),
+  ];
+}
+
 function sysPanel() {
+  const local = (key) => (d) => d[key] ?? null;
   const net = () => sysData()?.net ?? null;
   return VStack({ spacing: 4, alignment: "leading" }, [
     // 別のマシンの区画が下に並ぶときだけ、このマシンにも見出しを付けて見分けられるようにする
     ForEach({ items: () => (sysData()?.remote && sysData()?.name ? ["name"] : []), key: (k) => k }, () =>
       machineHeading("laptopcomputer", () => String(sysData()?.name ?? ""), LOCAL_COLOR)),
-    HStack({ spacing: 10 }, [
-      // + は給電中
+    ...machineMeters(
       meter("BAT", (d) => (d.bat ? { pct: d.bat.pct, suffix: d.bat.ac ? "+" : "" } : null), chargeColor),
-      meter("CPU", (d) => d.cpu ?? null, loadColor),
-    ]),
-    HStack({ spacing: 10 }, [
-      meter("MEM", (d) => d.mem ?? null, loadColor),
-      meter("GPU", (d) => d.gpu ?? null, loadColor),
-    ]),
-    HStack({ spacing: 10 }, [
-      meter("DSK", (d) => d.disk ?? null, loadColor),
-      netMeter(net),
-    ]),
+      local, net),
   ]).paddingTop(4);
 }
 
@@ -718,19 +721,7 @@ function remotePanel(remote) {
     machineHeading("server.rack", () => String(remote()?.name ?? ""), () => (remote()?.up === false ? LOAD_HIGH : REMOTE_COLOR), [
       ForEach({ items: () => (remote()?.up === false ? ["down"] : []), key: (k) => k }, () => sysValue("OFFLINE", LOAD_HIGH)),
     ]).paddingTop(6),
-    // 並びは手元のマシンのメーターとそろえる。バッテリーの位置にはスワップを表示する
-    HStack({ spacing: 10 }, [
-      meter("SWP", far("swap"), swapColor),
-      meter("CPU", far("cpu"), loadColor),
-    ]),
-    HStack({ spacing: 10 }, [
-      meter("MEM", far("mem"), loadColor),
-      meter("GPU", far("gpu"), loadColor),
-    ]),
-    HStack({ spacing: 10 }, [
-      meter("DSK", far("disk"), loadColor),
-      netMeter(net),
-    ]),
+    ...machineMeters(meter("SWP", far("swap"), swapColor), far, net),
   ]);
 }
 
@@ -1177,12 +1168,10 @@ function focusWaiting(w) {
   else selectWorkspace(w.id);
 }
 
-// ワークスペースの負荷。端末のプロセスとその子孫の、CPU の使用率（1 コアが 100）とメモリの使用量（MB）の合計。
+// ワークスペースの負荷。端末のプロセスとその子孫の、CPU の使用率（1 コアが 100）とメモリの使用量（MiB）の合計。
 // 数値は cmux/sidebar-feed.py が渡す。届いていなければ null
-const LOAD_WARN = "#e0af68";
-const LOAD_HIGH = "#f7768e";
 const CPU_LIMITS = [200, 400]; // これ以上で黄、赤（%）
-const MEM_LIMITS = [4096, 8192]; // これ以上で黄、赤（MB）
+const MEM_LIMITS = [4096, 8192]; // これ以上で黄、赤（MiB）
 function loadOf(w) {
   const pair = sysData()?.load?.[String(w?.id ?? "").toLowerCase()];
   if (!Array.isArray(pair) || num(pair[0]) === null || num(pair[1]) === null) return null;

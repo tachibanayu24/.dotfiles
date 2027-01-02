@@ -138,8 +138,28 @@ dock() { HOME="$DOCK/home" PATH="$DOCK/bin:$SAFE_PATH" SHELL=/usr/bin/true "$ROO
 [ "$(tail -1 "$DOCK/cmux.log")" = "'$ROOT/cmux/dock-control' agent-x other arg" ] || die "dock-control が、自分自身を再開コマンドとして登録しない: $(cat "$DOCK/cmux.log")"
 [ "$(dock agent-none other arg)" = "fallback arg" ] || die "dock-control が、代替のコマンドを開かない"
 dock agent-none || die "dock-control が、代替のコマンドが無いときにシェルを開かない"
+printf '#!/bin/sh\necho shell\n' > "$DOCK/bin/shell"
+chmod +x "$DOCK/bin/shell"
+[ "$(HOME="$DOCK/home" PATH="$DOCK/bin:$SAFE_PATH" SHELL="$DOCK/bin/shell" "$ROOT/cmux/dock-control" agent-none missing arg)" = shell ] ||
+    die "代替コマンドも未インストールのときにシェルを開かない"
+# 再開しても引数の境界とクォートを保つ
+printf '#!/bin/sh\nprintf "<%%s>\\n" "$@"\n' > "$DOCK/bin/args"
+chmod +x "$DOCK/bin/args"
+expected=$(dock agent-none args "a b" "" "it's" 'a$b' "x'y")
+resume=$(tail -1 "$DOCK/cmux.log")
+[ "$(HOME="$DOCK/home" PATH="$DOCK/bin:$SAFE_PATH" /bin/sh -c "$resume")" = "$expected" ] ||
+    die "再開コマンドの引数が変わった"
 # cmux が無いマシンでも開ける
 [ "$(HOME="$DOCK/home" PATH="$SAFE_PATH" "$ROOT/cmux/dock-control" agent-x)" = "board" ] || die "dock-control が、cmux の無いマシンでコマンドを開けない"
+# ドックとサイドバーは、PATH にも agent-board があれば ~/.local/bin を優先する
+printf '#!/bin/sh\nexit 1\n' > "$DOCK/bin/agent-board"
+printf '#!/bin/sh\necho "[]"\n' > "$DOCK/home/.local/bin/agent-board"
+chmod +x "$DOCK/bin/agent-board" "$DOCK/home/.local/bin/agent-board"
+dock agent-board >/dev/null || die "ドックが ~/.local/bin の agent-board を優先しない"
+HOME="$DOCK/home" PATH="$DOCK/bin:$SAFE_PATH" /usr/bin/python3 - <<'PY'
+import runpy
+assert runpy.run_path("cmux/sidebar-feed.py")["agent_states"]() == [], "サイドバーが ~/.local/bin の agent-board を優先しない"
+PY
 
 echo "== サイドバーの GitHub 集計 =="
 cat > "$STUB/gh" <<'GH'
@@ -297,7 +317,7 @@ def sh(*cmd, **kwargs):
 ticks = iter([True, True, True, True, False])
 with patch.dict(feed, sh=sh, cmux_pid=lambda: 1, take_lock=lambda host: True, alive=lambda host: next(ticks),
                 carrier=lambda: (True, "anchor", []), agent_states=lambda: None), \
-     patch("threading.Thread.start"), patch("time.sleep") as sleep, patch("time.time", lambda: 100 + 5 * sleep.call_count):
+     patch("threading.Thread.start"), patch("time.sleep") as sleep, patch("time.monotonic", lambda: 5 * sleep.call_count):
     main()
 # 取得できなかった項目だけを欠測にする。通信量は、累計を 2 回続けて取得できたら復帰する
 assert [note["cpu"] for note in notes] == [None, {"pct": 15}, {"pct": 15}, {"pct": 15}], notes
@@ -1074,13 +1094,13 @@ assert feed["git_state"](str(repo)) == ["feat/x", False], feed["git_state"](str(
 (repo / "a").write_text("a")
 assert feed["git_state"](str(repo)) == ["feat/x", True], "未コミットの変更を検出していない"
 assert feed["git_state"](os.environ["HOME"] + "/nowhere") is None
-ticks = iter([("en0", 1000, 500), ("en0", 3000, 1000)])
+ticks = iter([(("en0", 1000, 500), 10.0), (("en0", 3000, 1000), 12.0)])
 agents = [{"phase": "busy"}, {"phase": "idle"}, {"phase": "waiting"}]
 containers = {"n": 2, "cpu": 5, "mem": 300, "cap": 8000, "top": [["a", 2, 300]], "more": 0, "disk": None}
-with patch.dict(g, counters=lambda: next(ticks), cpu=lambda cores: {"pct": 3}, memory=lambda total: {"pct": 40},
+with patch.dict(g, net_sample=lambda: next(ticks), cpu=lambda cores: {"pct": 3}, memory=lambda total: {"pct": 40},
                 swap=lambda total: {"pct": 12}, gpu=lambda: {"pct": 9},
                 agent_states=lambda: agents, docker_usage=lambda disk=True, patience=None: dict(containers)), \
-     patch("time.sleep"), patch("time.time", side_effect=[10.0, 12.0]):
+     patch("time.sleep"):
     found = feed["probe"]([str(repo), "/nowhere"])
 assert found == {"cpu": {"pct": 3}, "mem": {"pct": 40}, "swap": {"pct": 12}, "gpu": {"pct": 9}, "disk": {"pct": 75},
                  "net": {"down": 8000, "up": 2000},
@@ -1090,10 +1110,10 @@ assert found == {"cpu": {"pct": 3}, "mem": {"pct": 40}, "swap": {"pct": 12}, "gp
 # 接続先の Docker が応答しなくても、ほかの値は返す（例外で終了すると、マシンごと停止しているように見える）
 def hung(disk=True, patience=None):
     raise subprocess.TimeoutExpired("docker", 1)
-ticks = iter([("en0", 1000, 500), ("en0", 3000, 1000)])
-with patch.dict(g, counters=lambda: next(ticks), cpu=lambda cores: {"pct": 3}, memory=lambda total: {"pct": 40},
+ticks = iter([(("en0", 1000, 500), 10.0), (("en0", 3000, 1000), 12.0)])
+with patch.dict(g, net_sample=lambda: next(ticks), cpu=lambda cores: {"pct": 3}, memory=lambda total: {"pct": 40},
                 agent_states=lambda: None, docker_usage=hung), \
-     patch("time.sleep"), patch("time.time", side_effect=[10.0, 12.0]):
+     patch("time.sleep"):
     found = feed["probe"]([])
 assert found["cpu"] == {"pct": 3} and "docker" not in found, found
 # 接続先の Git が遅くても、締め切りまでに取得できた値は返す
