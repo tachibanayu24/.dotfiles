@@ -21,7 +21,7 @@ dotfiles のセットアップを実行します。何度実行しても同じ�
   ./install.sh --headless          画面のないマシン向け。GUI アプリとその設定をインストールしない
   ./install.sh --no-brew           Homebrew とパッケージのインストールをスキップする
   ./install.sh --dry-run           実行内容を表示するだけで、何も変更しない
-  ./install.sh --check             何も変更せずに、リンクがリポジトリを指しているかを確認する
+  ./install.sh --check             何も変更せずに、リンクと設定と cmux-tui のフィルターを確認する
 
 リポジトリを取得する前の新しい Mac では、次の 1 行で開始できます。
   curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/install.sh | bash
@@ -244,6 +244,59 @@ link_cmux_config() {
     esac
 }
 
+# cmux-tui が同じパスに書き込んでもリポジトリの原本を壊さないように、フィルターはコピーする。
+install_cmux_hook() {
+    local src="$DOTPATH/cmux/cmux-tui-hook" dst="${CMUX_TUI_HOOK:-${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}"
+    local real="$dst.real" marker="# dotfiles: cmux-tui-hook-filter" save="" bak="" tmp
+    [ -e "$dst" ] || [ -L "$dst" ] || [ -e "$real" ] || return 0
+    if [ ! -f "$dst" ] || [ -L "$dst" ] || [ -L "$real" ] || { [ -e "$real" ] && [ ! -f "$real" ]; }; then
+        fail "cmux-tui のフックと退避先を確認してください: ${dst}、$real"
+        return 0
+    fi
+    if grep -Fqx "$marker" "$dst"; then
+        if [ ! -x "$real" ] || grep -Fqx "$marker" "$real"; then
+            fail "元の cmux-tui のフックを実行できません: $real"
+            return 0
+        fi
+        if [ -x "$dst" ] && cmp -s "$src" "$dst"; then
+            echo "✓ $dst"
+            return 0
+        fi
+        save="$dst"  # 古いフィルターだけを更新する
+    elif [ ! -x "$dst" ]; then
+        fail "cmux-tui のフックを実行できません: $dst"
+        return 0
+    elif [ -f "$real" ]; then
+        save="$real"  # cmux-tui がフックを書き直したので、以前の原本を退避する
+    fi
+    if [ "$CHECK" -eq 1 ]; then
+        fail "cmux-tui のフィルターを再配置してください: $dst"
+        return 0
+    fi
+    if [ -n "$save" ]; then
+        ensure_backup_dir
+        bak="$BACKUP_DIR/cmux-tui/$(basename "$save")"
+        run mkdir -p "$(dirname "$bak")"
+        run cp -p "$save" "$bak" || { fail "退避できませんでした: $save"; return 0; }
+    fi
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "  (dry-run) 元のフックを $real に残してフィルターを配置します: $dst"
+        return 0
+    fi
+    # 両方のコピーが終わるまで実行中のフックに触れない。先に .real を用意してから入口を切り替える。
+    tmp="$(mktemp -d "$dst.XXXXXX")"
+    if cp -p "$src" "$tmp/filter" && [ -x "$tmp/filter" ] &&
+        { [ "$save" = "$dst" ] || { cp -p "$dst" "$tmp/real" && mv "$tmp/real" "$real"; }; } &&
+        mv "$tmp/filter" "$dst"; then
+        echo "+ $dst"
+    else
+        if [ "$save" = "$real" ]; then cp -p "$bak" "$real"; fi
+        fail "cmux-tui のフィルターを配置できませんでした: $dst"
+    fi
+    rm -f "$tmp/filter" "$tmp/real"
+    rmdir "$tmp"
+}
+
 # Antigravity のフックの設定には、cmux も自分の定義を書き込む。リンクにすると失われるので、リポジトリの定義だけを混ぜ込む
 set_antigravity_hooks() {
     local src="$DOTPATH/antigravity/hooks.json" dst="$HOME/.gemini/config/hooks.json" merge="$DOTPATH/antigravity/merge-hooks.py" state bak
@@ -378,7 +431,7 @@ if [ "$RUN_BREW" -eq 1 ]; then
         fi
     done
 elif [ "$CHECK" -eq 1 ]; then
-    echo "確認しません（--check の対象はリンクだけです）"
+    echo "パッケージは確認しません（--check）"
 else
     echo "スキップしました（--no-brew）"
 fi
@@ -420,6 +473,8 @@ echo ""
 echo "=== Codex の設定 ==="
 link "$DOTPATH/codex/hooks.json" "$HOME/.codex/hooks.json"
 set_codex_config
+
+install_cmux_hook
 
 echo ""
 echo "=== Antigravity の設定 ==="

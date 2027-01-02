@@ -1,0 +1,12 @@
+#!/bin/sh
+# dotfiles: cmux-tui-hook-filter
+# cmux-tui が起動時に追加するフックと、設定に登録したフックの両方がここを通る。
+real="$0.real"
+case "$2" in
+    PostToolUseFailure) exit 0 ;;
+    Stop)
+        # Node.js が起動できなければ標準入力はまだ元のまま。読み取ったあとの失敗は Node.js 側で処理する。
+        node "$HOME/.claude/hooks/cmux-stop.mjs" "$real" "$@" && exit 0
+        ;;
+esac
+exec "$real" "$@"

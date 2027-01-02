@@ -17,7 +17,7 @@ curl -fsSL https://raw.githubusercontent.com/tachibanayu24/.dotfiles/master/inst
 ./install.sh --headless  # 画面のないマシン向け。GUI アプリとその設定をインストールしない
 ./install.sh --no-brew   # Homebrew とパッケージのインストールをスキップする
 ./install.sh --dry-run   # 実行内容を表示するだけで、何も変更しない
-./install.sh --check     # 何も変更せずに、リンクがリポジトリを指しているかを確認する
+./install.sh --check     # 何も変更せずに、リンクと設定と cmux-tui のフィルターを確認する
 ```
 
 `install.sh` は途中で質問せず、何度実行しても同じ結果になる。リンクの作成先に既にファイルやリンクがあるときは、削除せずに `~/.dotfiles-backup/<日時>-<乱数>/` へ退避する。失敗した処理があれば最後にまとめて表示し、終了コード 1 で終了する。
@@ -141,23 +141,30 @@ Claude Code は、`/config` での変更、モデルの切り替え、プラグ�
 
 ### 接続先の完了通知とエラー通知
 
-`claude/hooks/cmux-stop.mjs` は、サブエージェント自身の `Stop` と、サブエージェントが実行中の本体の `Stop` を cmux に渡さない。全員が終わって本体が再開したあとの `Stop` で通知する。バックグラウンドのシェルは終了しないことがあるので待たない。
+接続先で cmux-tui のフックをインストールしたあとに `./install.sh --no-brew` を実行します。画面のないマシンでは `--headless` も付けます。フックが未インストールならフィルターの配置はスキップします。
 
-- Claude Code は `Stop` の `background_tasks` で `running` の `subagent` と `workflow` を数える
-- Codex は `$CODEX_HOME`（既定は `~/.codex`）の `state_*.sqlite` から子の会話記録の場所を読み、直近の手番が始まってから完了も中断もしていない子を数える。異常終了で残った記録を除くため、15 分を超えて更新が無いものは数えない
+cmux-tui 0.1.0 は Claude Code の起動時にも `--settings` でフックを追加します。どちらの設定も同じ `CMUX_TUI_HOOK` を呼びます。接続先の通知には手元の cmux の `notifications.hooks` が適用されないため、デーモンに届く前にこの共通のスクリプトでイベントを選別します。
 
-判定できないときは `Stop` を渡す。途中の `Stop` を見送ったあと、本体が再開しなければ完了通知は出ない。
+- `install.sh` は元のスクリプトを同じ場所に `cmux-tui-hook.real` として保存し、`cmux/cmux-tui-hook` を `CMUX_TUI_HOOK` の場所にコピーします。既定は `${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook` です
+- cmux-tui の更新やフックの再インストール後は `./install.sh --check` で確認します。フィルターが上書きされていたら `./install.sh --no-brew` を再実行します。以前の `.real` は `~/.dotfiles-backup` に退避し、新しい原本を `.real` に保存します。フィルターだけが残って原本がない場合は先に cmux-tui のフックを再インストールします
+- `cmux/sync-hooks.py` はエージェントの設定に cmux-tui が生成したフックをそのまま取り込みます。フィルターの配置は `install.sh` が担当します
 
-`CMUX_TUI_TERMINAL_ID` があるときだけ、最後の `Stop` を渡したフックが `~/.local/bin/cmux-tui notification create` でその端末に通知する。接続先は `CMUX_TUI_SOCKET` で指定し、未設定ならセッション名 `cmux` を使う。通知の終了は待たない。
+フィルターは `PostToolUseFailure` を破棄し、`Stop` のときだけ Node.js で `claude/hooks/cmux-stop.mjs` を実行します。`StopFailure` を含むほかのイベントは元のスクリプトにそのまま渡します。
 
-- 題は「Claude Code」か「Codex」。`cwd` があればサブタイトルに「Completed in <ディレクトリ名>」を指定する
-- 本文は `last_assistant_message` の冒頭を UTF-8 で 1 KiB まで使う。空なら `transcript_path` の会話記録の末尾から最後の返信を探す。取得できなければ本文を空にする
+サブエージェント自身の `Stop` と、次の作業が残る間の本体の `Stop` は渡さず、状態を `working` に保ちます。終了しないことがあるバックグラウンドのシェルは待ちません。本体が再開しなければ完了通知は届きません。
 
-手元の `cmux/cmux.json` の [通知フック](https://github.com/manaflow-ai/cmux/blob/main/docs/notifications.md#notification-hooks) は、別のマシンから届いた「Claude finished」「Codex finished」だけを非表示にする。`jq` で通知の記録、未読、並べ替え、バナー、音、コマンド、ペインの点滅をすべて無効にする。手元で発生した通知は変更しない。接続先で本文付き通知の送信に失敗してもデーモンの完了通知は表示されない。
+- Claude Code では `background_tasks` のうち `running` の `subagent` と `workflow` を数えます
+- Codex では `$CODEX_HOME`（既定は `~/.codex`）の `state_*.sqlite` から子の会話記録の場所を取得します。直近の手番が完了も中断もしていない子を数え、15 分を超えて更新がない記録は除外します
 
-cmux はツールの失敗と手番の異常終了を同じ「reported an error」として通知する。手番の途中の `PostToolUseFailure` は cmux に渡さず、`StopFailure` は渡す。ほかのフックには影響しない。
+最後の `Stop` では引数のイベント名と入力の `hook_event_name` だけを `SessionStart` に変更して元のスクリプトに渡します。Claude Code ではデーモンが完了通知を作らずに状態を `idle` に戻します。**Codex でも `idle` に戻るかは実機で未確認です。** 代わりに渡すイベントは `cmux-stop.mjs` の `IDLE_EVENT` で指定します。
 
-接続先と手元の両方で `./install.sh --no-brew` を実行して反映する。`cmux/sync-hooks.py` は取り込み直すときも `Stop` の判定と `PostToolUseFailure` の除外を残す。cmux が直接書き換えて判定が外れた場合は `./scripts/test.sh` で検出できる。
+その後に `cmux-tui notification create` で `CMUX_TUI_TERMINAL_ID` の端末へ通知します。接続先は `CMUX_TUI_SOCKET` で指定し、未設定ならセッション名 `cmux` を使います。
+
+- 題は「Claude Code」か「Codex」です。`cwd` があればサブタイトルは「Completed in <ディレクトリ名>」です
+- 本文は `last_assistant_message` の冒頭を UTF-8 で 1 KiB まで使います。空なら `transcript_path` の会話記録の末尾から最後の返信を探します。取得できなければ本文は空になります
+- 直前に送信した通知と入力のハッシュと送信時刻を `~/.cache/cmux-tui-last-stop` に記録し、5 秒以内の重複送信を省きます。同時に送信した場合はデーモンが同じ文面の通知をまとめます
+
+端末 ID や実行ファイルがない場合、判定や状態更新に失敗した場合、通知コマンドが失敗した場合は元の `Stop` を入力ごと渡します。この場合はデーモンが本文なしの完了通知を作ります。
 
 ## Codex の既定値
 

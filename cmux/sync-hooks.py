@@ -51,26 +51,11 @@ def is_cmux(hook):
     return MARK in hook.get("command", "")
 
 
-def wrap_stop(hook):
-    """取り込み直しても Stop の判定を残す。node やリンクが無いマシンでは元のコマンドに標準入力を渡す。"""
-    command = hook["command"]
-    target = '"${h:-:}"'
-    if command.count(target) != 1:
-        sys.exit("cmux の Stop の呼び出し方が変わったため、フックを取り込めません")
-    wrapper = 'cmux_stop() { [ "$1" = : ] || node "$HOME/.claude/hooks/cmux-stop.mjs" "$@" || "$@"; };cmux_stop '
-    return dict(hook, command=command.replace(target, wrapper + target))
-
-
 def merge(hooks, generated):
     """cmux のフックだけを置き換える。自分で書いたフックとその順番は変えない。"""
     merged = {}
     for event in [*hooks, *sorted(generated.keys() - hooks.keys())]:
         groups = generated.get(event, [])
-        # cmux はツールの失敗と手番の異常終了を同じエラーとして通知する。異常終了だけを渡す。
-        if event == "PostToolUseFailure":
-            groups = []
-        elif event == "Stop":
-            groups = [dict(group, hooks=[wrap_stop(h) if is_cmux(h) else h for h in group["hooks"]]) for group in groups]
         kept = []
         for group in hooks.get(event, []):
             # 末尾に追加し直すと、cmux のあとに手書きのフックがあるだけで --check が差分を報告する
