@@ -1,15 +1,14 @@
-// 設定に登録された Stop を実行する。cmux がコマンドを元に戻すと、判定だけのテストでは気付けない。
+// 一時 HOME にインストールしたフィルターを、設定経由と cmux-tui の直接呼び出しの両方で実行する。
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 
 const files = { claude: "claude/settings.json", codex: "codex/hooks.json" };
 const commands = {};
-const notifications = [];
-const home = mkdtempSync(join(tmpdir(), "cmux-stop-"));
-const bin = join(home, "cmux hook");
+const home = mkdtempSync(join(tmpdir(), "cmux stop-"));
+const bin = join(home, ".local/share/cmux-tui/bin/cmux-tui-hook");
 const log = join(home, "log");
 const codex = join(home, "codex");
 const hook = join(home, ".claude/hooks/cmux-stop.mjs");
@@ -24,7 +23,9 @@ for (const [agent, file] of Object.entries(files)) {
   const { hooks } = JSON.parse(readFileSync(join(process.argv[2] ?? ".", file), "utf8"));
   const cmux = event => (hooks[event] ?? []).flatMap(g => g.hooks).map(h => h.command)
     .filter(c => c.endsWith("#cmux-tui-journal-hook"));
-  check(`${agent} のツールの失敗を cmux に渡さない`, cmux("PostToolUseFailure").length === 0);
+  if (agent === "claude" || process.argv[2]) {
+    check(`${agent} の PostToolUseFailure も生成されたとおりに取り込む`, cmux("PostToolUseFailure").length === 1);
+  }
   if (agent === "claude" && !process.argv[2]) {
     check("Claude の異常終了は cmux に渡す", cmux("StopFailure").length === 1);
     check("ツールの失敗に対するほかのフックは残す", hooks.PostToolUseFailure?.some(g =>
@@ -32,6 +33,7 @@ for (const [agent, file] of Object.entries(files)) {
   }
   if (cmux("Stop").length !== 1) throw new Error(`${file} の cmux の Stop が 1 件ではありません`);
   commands[agent] = cmux("Stop")[0];
+  check(`${agent} の設定は Stop を加工しない`, !commands[agent].includes("cmux_stop"));
 }
 
 const stop = { session_id: "parent", hook_event_name: "Stop" };
@@ -43,36 +45,94 @@ const abort = event("turn_aborted");
 
 const remote = { CMUX_TUI_TERMINAL_ID: "term_abc", CMUX_TUI_SESSION_ID: "session_xyz",
   CMUX_TUI_SOCKET: join(home, "session socket") };
-function run(agent, name, input, forward, extra = {}, body = null) {
+const cli = join(home, ".local/bin/cmux-tui");
+const env = { HOME: home, CODEX_HOME: codex, CMUX_TUI_HOOK: bin, PATH: `${home}/.local/bin:/usr/bin:/bin` };
+const read = path => existsSync(path) ? readFileSync(path, "utf8") : "";
+function run(agent, name, input, forward, extra = {}, body = null, fallback = false) {
   const raw = typeof input === "string" ? input : JSON.stringify(input, null, 2) + "\n";
-  const out = join(home, `notification-${notifications.length}`);
-  const env = { HOME: home, CODEX_HOME: codex, CMUX_TUI_HOOK: bin, OUT: out,
-    PATH: `${home}/.local/bin:${process.env.PATH}`, ...extra };
+  const out = join(home, "notification");
   rmSync(log, { force: true });
-  const r = spawnSync("/bin/sh", ["-c", commands[agent]], { input: raw, encoding: "utf8", env });
-  const got = existsSync(log) ? readFileSync(log, "utf8") : null;
+  rmSync(out, { force: true });
+  const r = spawnSync("/bin/sh", ["-c", commands[agent]], {
+    input: raw, encoding: "utf8", env: { ...env, OUT: out, ...extra },
+  });
+  const calls = read(log).split("\0").filter(Boolean);
+  const idle = body !== null || extra.FAIL_IDLE || extra.STALL === "SessionStart";
+  if (idle) {
+    const call = calls.shift() ?? "";
+    const [args, ...lines] = call.split("\n");
+    check(`${agent} の待機状態への遷移: ${name}`, args === `${agent} SessionStart` &&
+      isDeepStrictEqual(JSON.parse(lines.join("\n")), { ...input, hook_event_name: "SessionStart" }));
+  }
+  const expected = forward && (!idle || fallback) ? [`${agent} Stop\n${raw}`] : [];
   check(`${agent} の Stop: ${name}`, r.status === 0 && r.stdout === "{}\n" && r.stderr === "" &&
-    got === (forward ? `${agent} Stop\n${raw}` : null));
+    isDeepStrictEqual(calls, expected));
   const args = ["--socket", remote.CMUX_TUI_SOCKET, "notification", "create",
     "--title", agent === "claude" ? "Claude Code" : "Codex", "--body", body, "--terminal", "term_abc"];
   if (input.cwd) args.push("--subtitle", "Completed in my project");
-  notifications.push({ agent, name, out, expected: body === null ? null : args.join("\0") + "\0" });
+  check(`${agent} の通知: ${name}`, read(out) === (body === null ? "" : args.join("\0") + "\0"));
 }
 
 try {
-  mkdirSync(join(home, ".claude/hooks"), { recursive: true });
   mkdirSync(join(home, ".local/bin"), { recursive: true });
-  writeFileSync(join(home, ".local/bin/cmux-tui"), '#!/bin/sh\nprintf "%s\\0" "$@" >> "$OUT"\nexit 1\n', { mode: 0o700 });
-  symlinkSync(resolve("claude/hooks/cmux-stop.mjs"), hook);
-  writeFileSync(bin, '#!/bin/sh\necho "$@" >> "$HOME/log"\ncat >> "$HOME/log"\nexit 1\n', { mode: 0o700 });
+  mkdirSync(join(home, ".local/share/cmux-tui/bin"), { recursive: true });
+  mkdirSync(codex);
+  symlinkSync(process.execPath, join(home, ".local/bin/node"));
+  writeFileSync(cli, '#!/bin/sh\nprintf "%s\\0" "$@" >> "$OUT"\nexit "${FAIL_NOTIFY:-0}"\n', { mode: 0o700 });
+  writeFileSync(bin, `#!/bin/sh
+{ echo "$@"; cat; printf '\\0'; } >> "$HOME/log"
+if [ "$2" = SessionStart ]; then exit "\${FAIL_IDLE:-0}"; fi
+exit "\${HOOK_STATUS:-0}"
+`, { mode: 0o700 });
+  execFileSync("/bin/bash", ["install.sh", "--no-brew", "--headless"], { env });
+  check("元のフックが .real に残る", existsSync(bin + ".real"));
+  // プロセスを強制終了せずに、5 秒の制限内にタイムアウトした場合だけ例外を再現します。
+  const timeoutStub = join(home, "timeout.cjs");
+  writeFileSync(timeoutStub, `
+const child = require("node:child_process");
+const run = child.execFileSync;
+let remaining = 5000;
+child.execFileSync = (file, args, options) => {
+  const result = run(file, args, options);
+  remaining -= options.timeout || Infinity;
+  if (args.includes(process.env.STALL) && remaining > 0) throw new Error("ETIMEDOUT");
+  return result;
+};
+`);
+  const slow = { ...remote, NODE_OPTIONS: `--require="${timeoutStub}"` };
+  run("codex", "状態更新のタイムアウト時に元の Stop を渡す", { ...stop, session_id: "slow-idle" },
+    true, { ...slow, STALL: "SessionStart" }, null, true);
+  run("codex", "通知のタイムアウト時に元の Stop を渡す", { ...stop, session_id: "slow-notify" },
+    true, { ...slow, STALL: "notification" }, "", true);
+  const raw = ' {"session_id": "s"}\n\n';
+  const spy = join(home, "spy");
+  mkdirSync(spy);
+  writeFileSync(join(spy, "node"), '#!/bin/sh\necho node >> "$HOME/log"\n', { mode: 0o700 });
+  for (const event of ["PostToolUseFailure", "StopFailure", "SessionStart", "UserPromptSubmit", "PostToolUse"]) {
+    rmSync(log, { force: true });
+    const r = spawnSync(bin, ["claude", event, "extra"], { input: raw,
+      env: { ...env, PATH: `${spy}:/bin`, HOOK_STATUS: "7", FAIL_IDLE: "7" } });
+    const skip = event === "PostToolUseFailure";
+    check(`${event} は Node.js を起動せずに処理する`, r.status === (skip ? 0 : 7) &&
+      read(log) === (skip ? "" : `claude ${event} extra\n${raw}\0`));
+  }
   for (const agent of ["claude", "codex"]) {
     const body = "完了しました。\n'$HOME' `date`";
     const done = { ...stop, cwd: "/work/my project/", last_assistant_message: body };
     run(agent, "最後の返信を 1 回だけ通知する", done, true, remote, body);
+    rmSync(log, { force: true });
+    const duplicate = join(home, "duplicate");
+    const direct = spawnSync(bin, [agent, "Stop"], { input: JSON.stringify(done, null, 2) + "\n",
+      env: { ...env, ...remote, OUT: duplicate } });
+    check(`${agent} の別経路から届いた同じ Stop は再通知しない`,
+      direct.status === 0 && !existsSync(duplicate) && !read(log).includes(`${agent} Stop\n`));
+    run(agent, "状態の更新に失敗したら元の Stop を渡す", stop, true, { ...remote, FAIL_IDLE: "1" }, null, true);
+    run(agent, "送信に失敗したら元の Stop を渡す", stop, true, { ...remote, FAIL_NOTIFY: "1" }, "", true);
+    run(agent, "送信失敗後は再試行できる", stop, true, remote, "");
     run(agent, "端末 ID が無ければ通知しない", done, true, { ...remote, CMUX_TUI_TERMINAL_ID: "" });
     run(agent, "子自身の終了を通知しない", { ...done, agent_id: "child" }, false, remote);
     run(agent, "子自身の終了を渡さない", { ...stop, agent_id: "child" }, false);
-    run(agent, "判定できなくても引数と標準入力をそのまま渡す", "{broken", true);
+    run(agent, "判定できなくても引数と標準入力をそのまま渡す", "{broken", true, remote);
     run(agent, "node が無くても渡す", stop, true, { PATH: "/bin" });
     run(agent, "cmux の外では何もしない", stop, false, { CMUX_TUI_HOOK: "" });
   }
@@ -100,7 +160,6 @@ try {
   run("claude", "シェルだけが残った最後の終了は渡す", { ...stop, background_tasks: [task("shell")] }, true);
 
   run("codex", "状態の DB が無ければ渡す", stop, true);
-  mkdirSync(codex);
   const child = join(codex, "child.jsonl");
   const other = join(codex, "other.jsonl");
   const db = join(codex, "state_10.sqlite");
@@ -139,14 +198,11 @@ try {
   rmSync(child);
   run("codex", "子の会話記録が読めなければ渡す", stop, true);
   writeFileSync(db, "broken");
-  run("codex", "DB が壊れていても渡す", { ...stop, last_assistant_message: "完了" }, true, remote, "完了");
+  run("codex", "DB が壊れていたら元の Stop を渡す", { ...stop, last_assistant_message: "完了" }, true, remote);
+  rmSync(cli);
+  run("claude", "cmux-tui が無ければ元の Stop を渡す", stop, true, remote);
   rmSync(hook);
   run("claude", "リンクが無くても渡す", stop, true);
-  // フックは通知の終了を待たない。スタブが引数を書き出すまで待ってから全件を照合する。
-  for (let i = 0; i < 50 && notifications.some(n => n.expected !== null && !existsSync(n.out)); i++) await delay(10);
-  for (const { agent, name, out, expected } of notifications) {
-    check(`${agent} の通知: ${name}`, (existsSync(out) ? readFileSync(out, "utf8") : null) === expected);
-  }
 } finally {
   rmSync(home, { recursive: true, force: true });
 }

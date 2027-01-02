@@ -185,7 +185,7 @@
         "hooks": [
           {
             "async": true,
-            "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};cmux_stop() { [ \"$1\" = : ] || node \"$HOME/.claude/hooks/cmux-stop.mjs\" \"$@\" || \"$@\"; };cmux_stop \"${h:-:}\" 'claude' 'Stop' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
+            "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'claude' 'Stop' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
             "timeout": 5,
             "type": "command"
           }
@@ -378,6 +378,16 @@
             "type": "command",
             "command": "[ ! -e ~/.claude/hooks/agent-notifier-hook.mjs ] || node ~/.claude/hooks/agent-notifier-hook.mjs",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "async": true,
+            "command": "h=${CMUX_TUI_HOOK:-${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}};\"${h:-:}\" 'claude' 'PostToolUseFailure' 2>/dev/null||:;echo {};#cmux-tui-journal-hook",
+            "timeout": 5,
+            "type": "command"
           }
         ]
       }

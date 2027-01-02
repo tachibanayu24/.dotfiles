@@ -11,6 +11,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 # 本物の brew、code、git を呼び出さないよう、PATH を最小限にする。必要なスタブは STUB に配置する
 SAFE_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+unset CMUX_TUI_HOOK XDG_DATA_HOME
 STUB="$TMP/stub"
 mkdir -p "$STUB"
 
@@ -75,37 +76,47 @@ python3 -c 'import json,sys; m=[g.get("matcher") for g in json.load(open("claude
 echo "== cmux に渡す手番の終了 =="
 node scripts/test-cmux-stop.mjs
 
-echo "== cmux の通知フック =="
-python3 - <<'PY'
-import json, runpy, subprocess
-
-load = runpy.run_path("cmux/merge-config.py")["load"]
-hooks = load("cmux/cmux.json")["notifications"].get("hooks", [])
-assert hooks, "通知フックが登録されていない"
-muted = dict.fromkeys("record markUnread reorderWorkspace desktop sound command paneFlash".split(), False)
-effects = {**dict.fromkeys(muted, True), "sound": False}
-
-def check(origin, title, suppress=False, initial=effects, body=""):
-    data = {"version": 1, "notification": {"title": title, "body": body, "subtitle": "pane on host"},
-            "effects": initial, "context": {"appFocused": True}}
-    env = {"PATH": "/usr/bin:/bin"}
-    if origin:
-        env["CMUX_NOTIFICATION_ORIGIN"] = origin
-    output = json.dumps(data)
-    for hook in hooks:
-        output = subprocess.run(["/bin/sh", "-c", hook["command"]], env=env, input=output,
-                                capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == dict(data, effects=muted if suppress else initial), (origin, title, output)
-
-for title in ("Claude finished", "Codex finished"):
-    for origin in ("ssh-relay:a", "cloud-vm:b", "device-mac:c"):
-        check(origin, title, True)
-    check("local", title)
-    check(None, title)
-for title in ("Claude Code", "Codex", "Claude finished!", "Claude reported an error", "Codex reported an error"):
-    check("ssh-relay:a", title, body="Claude finished")
-check("ssh-relay:a", "Claude finished", True, {"desktop": True})
-PY
+echo "== cmux-tui のフィルターの再配置 =="
+home="$TMP/hook home"
+hook="$home/.local/share/cmux-tui/bin/cmux-tui-hook"
+mkdir -p "$home"
+install "$home" --headless > /dev/null
+[ ! -e "$hook" ] && [ ! -e "$hook.real" ] || die "cmux-tui が無いのにフックを作成した"
+mkdir -p "$(dirname "$hook")"
+printf '#!/bin/sh\necho v1\n' > "$hook"
+chmod +x "$hook"
+for version in v1 v2; do
+    cp "$hook" "$TMP/$version"
+    if HOME="$home" PATH="$SAFE_PATH" /bin/bash install.sh --headless --check > "$TMP/check.log" 2>&1; then
+        die "--check がフィルターの上書きを検出しなかった"
+    fi
+    grep -Fq "$hook" "$TMP/check.log" || die "--check がフックの場所を報告しなかった"
+    install "$home" --headless --dry-run > /dev/null
+    cmp -s "$hook" "$TMP/$version" || die "--check または --dry-run がフックを書き換えた"
+    install "$home" --headless > /dev/null
+    [ ! -L "$hook" ] && cmp -s "$hook" cmux/cmux-tui-hook || die "フィルターが実ファイルとして配置されていない"
+    [ -x "$hook.real" ] && cmp -s "$hook.real" "$TMP/$version" || die "元のフックを保存できていない"
+    [ "$("$hook" claude SessionStart)" = "$version" ] || die "フィルターが古いフックを呼び出した"
+    install "$home" --headless --check > /dev/null
+    snapshot "$home" > "$TMP/before.txt"
+    install "$home" --headless > /dev/null
+    snapshot "$home" > "$TMP/after.txt"
+    cmp -s "$TMP/before.txt" "$TMP/after.txt" || die "再実行でフィルターか退避先が変わった"
+    if [ "$version" = v1 ]; then
+        printf '#!/bin/sh\necho v2\n' > "$hook"
+    fi
+done
+grep -rq "echo v1" "$home/.dotfiles-backup" || die "以前の .real を退避しなかった"
+echo "# old" >> "$hook"
+install "$home" --headless > /dev/null
+cmp -s "$hook" cmux/cmux-tui-hook && cmp -s "$hook.real" "$TMP/v2" || die "古いフィルターを元のフックと取り違えた"
+mv "$hook.real" "$TMP/saved"
+for flag in --check --no-brew; do
+    if HOME="$home" PATH="$SAFE_PATH" /bin/bash install.sh --headless "$flag" > "$TMP/check.log" 2>&1; then
+        die ".real の欠落を検出しなかった"
+    fi
+    [ ! -e "$hook.real" ] || die "フィルター自身を .real として保存した"
+done
 
 echo "== 自作のスキル =="
 /usr/bin/python3 scripts/test-local-cleanup.py 2> "$TMP/cleanup.log" || { cat "$TMP/cleanup.log" >&2; die "掃除のスキルのテストが失敗した"; }
@@ -1646,6 +1657,11 @@ assert sys.argv[1:] == ["agent", "hook", "install", "claude", "codex"], sys.argv
 home = os.environ["HOME"]
 # 本物は、設定の場所を指定する環境変数があれば HOME より優先する
 places = {"claude": os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"), "codex": os.environ.get("CODEX_HOME") or os.path.join(home, ".codex")}
+data = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local/share")
+bin_dir = os.path.join(data, "cmux-tui/bin")
+os.makedirs(bin_dir, exist_ok=True)
+with open(os.path.join(bin_dir, "cmux-tui-hook"), "w") as f:
+    f.write("original\n")
 def entry(agent, event):
     if event == "Stop":
         return {"hooks": [{"command": """h=${CMUX_TUI_HOOK:-};"${h:-:}" '%s' 'Stop' 2>/dev/null||:;echo {};#cmux-tui-journal-hook""" % agent, "timeout": 5, "type": "command"}]}
@@ -1683,8 +1699,8 @@ cp "$ch/repo/claude/settings.json" "$ch/before.json"
 sync_hooks --check > /dev/null 2>&1 || true
 cmp -s "$ch/repo/claude/settings.json" "$ch/before.json" || die "--check が設定を書き換えた"
 sync_hooks > /dev/null || die "フックの取り込みが失敗した"
-[ "$(hook_commands "$ch/repo/claude/settings.json")" = "Setup:\"\${CMUX_TUI_HOOK:-:}\" 'claude' 'Setup' Stop:mine|h=\${CMUX_TUI_HOOK:-}" ] || die "Claude Code のフックが期待と異なる: $(hook_commands "$ch/repo/claude/settings.json")"
-[ "$(hook_commands "$ch/repo/codex/hooks.json")" = "Setup:\"\${CMUX_TUI_HOOK:-:}\" 'codex' 'Setup' Stop:h=\${CMUX_TUI_HOOK:-}" ] || die "Codex のフックが期待と異なる"
+[ "$(hook_commands "$ch/repo/claude/settings.json")" = "PostToolUseFailure:\"\${CMUX_TUI_HOOK:-:}\" 'claude' 'PostToolUseFailure' Setup:\"\${CMUX_TUI_HOOK:-:}\" 'claude' 'Setup' Stop:mine|h=\${CMUX_TUI_HOOK:-}" ] || die "Claude Code のフックが期待と異なる: $(hook_commands "$ch/repo/claude/settings.json")"
+[ "$(hook_commands "$ch/repo/codex/hooks.json")" = "PostToolUseFailure:\"\${CMUX_TUI_HOOK:-:}\" 'codex' 'PostToolUseFailure' Setup:\"\${CMUX_TUI_HOOK:-:}\" 'codex' 'Setup' Stop:h=\${CMUX_TUI_HOOK:-}" ] || die "Codex のフックが期待と異なる"
 node scripts/test-cmux-stop.mjs "$ch/repo"
 grep -q '"model": "x"' "$ch/repo/claude/settings.json" || die "フック以外の設定が消えた"
 # 手書きのフックを cmux のあとに追加しても、取り込み直すたびに順番が変わって差分にならないようにする
@@ -1698,7 +1714,11 @@ with open(path, "w") as f:
     json.dump(config, f, indent=2, ensure_ascii=False)
     f.write("\n")
 PYTHON
-sync_hooks --check > /dev/null || die "同じフックを登録済みなのに --check が差分を報告した"
+filter="$ch/data/cmux-tui/bin/cmux-tui-hook"
+mkdir -p "$(dirname "$filter")"
+cp cmux/cmux-tui-hook "$filter"
+XDG_DATA_HOME="$ch/data" sync_hooks --check > /dev/null || die "同じフックを登録済みなのに --check が差分を報告した"
+cmp -s cmux/cmux-tui-hook "$filter" || die "--check が XDG_DATA_HOME のフィルターを上書きしました"
 cp "$ch/repo/claude/settings.json" "$ch/after.json"
 sync_hooks > /dev/null
 cmp -s "$ch/repo/claude/settings.json" "$ch/after.json" || die "2 回目の取り込みで設定が変わった"

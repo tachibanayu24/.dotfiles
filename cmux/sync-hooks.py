@@ -36,8 +36,8 @@ def find_cmux_tui(given):
 def generate(cmux_tui):
     """空のホームディレクトリに cmux のフックを追加させ、書き込まれた内容を読み込む。手元の設定は変更させない。"""
     with tempfile.TemporaryDirectory() as home:
-        # cmux-tui は、設定の場所を指定する環境変数があれば HOME より優先する。残すと、手元の設定に書き込まれる
-        env = {key: value for key, value in os.environ.items() if key not in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")}
+        # cmux-tui は設定とフックの保存先を指定する環境変数を HOME より優先します。
+        env = {key: value for key, value in os.environ.items() if key not in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_DATA_HOME")}
         subprocess.run([cmux_tui, "agent", "hook", "install"] + [agent for agent, _, _ in TARGETS],
                        env=dict(env, HOME=home), check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=60)
         generated = {}
@@ -51,26 +51,11 @@ def is_cmux(hook):
     return MARK in hook.get("command", "")
 
 
-def wrap_stop(hook):
-    """取り込み直しても Stop の判定を残す。node やリンクが無いマシンでは元のコマンドに標準入力を渡す。"""
-    command = hook["command"]
-    target = '"${h:-:}"'
-    if command.count(target) != 1:
-        sys.exit("cmux の Stop の呼び出し方が変わったため、フックを取り込めません")
-    wrapper = 'cmux_stop() { [ "$1" = : ] || node "$HOME/.claude/hooks/cmux-stop.mjs" "$@" || "$@"; };cmux_stop '
-    return dict(hook, command=command.replace(target, wrapper + target))
-
-
 def merge(hooks, generated):
     """cmux のフックだけを置き換える。自分で書いたフックとその順番は変えない。"""
     merged = {}
     for event in [*hooks, *sorted(generated.keys() - hooks.keys())]:
         groups = generated.get(event, [])
-        # cmux はツールの失敗と手番の異常終了を同じエラーとして通知する。異常終了だけを渡す。
-        if event == "PostToolUseFailure":
-            groups = []
-        elif event == "Stop":
-            groups = [dict(group, hooks=[wrap_stop(h) if is_cmux(h) else h for h in group["hooks"]]) for group in groups]
         kept = []
         for group in hooks.get(event, []):
             # 末尾に追加し直すと、cmux のあとに手書きのフックがあるだけで --check が差分を報告する
