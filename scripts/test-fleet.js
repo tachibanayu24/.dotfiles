@@ -502,6 +502,25 @@ for (const row of cases.codex) {
   assert.equal(lead(local)?.status, row.sidebar);
   assert.equal(fleet().cap, 1);
 }
+// ペインを特定できないボードの 1 件で、別の Codex の返事待ちを消さない
+{
+  const idle = { agent: "codex", workspaceId: id, surfaceId: null, phase: "idle" };
+  const waiting = { kind: "codex", surfaceId: "B", status: "needs_input" };
+  local.agents = [{ kind: "codex", surfaceId: "A", status: "idle" }, waiting];
+  publish({ agents: [idle] });
+  assert.deepEqual([lead(local)?.status, lead(local)?.surfaceId, fleet().cap], ["needs_input", "B", 2]);
+
+  // ID が一致するペインを除いて双方に 1 件ずつ残れば、ボードの判定を使う
+  publish({ agents: [idle, { ...idle, surfaceId: "a", phase: "busy" }] });
+  assert.deepEqual([lead(local)?.status, fleet().run, fleet().cap], ["working", 1, 2]);
+
+  // cmux 側の ID が無い場合も、別のペインを一緒に差し替えない
+  local.agents = [{ ...waiting, surfaceId: null }, { kind: "codex", surfaceId: "A", status: "working" }];
+  publish({ agents: [{ ...idle, surfaceId: "a" }] });
+  assert.deepEqual([lead(local)?.status, fleet().run, fleet().cap], ["needs_input", 0, 2]);
+  local.agents = [{ ...waiting, surfaceId: null }, { kind: "codex", surfaceId: null, status: "working" }];
+  assert.deepEqual([lead(local)?.status, fleet().run, fleet().cap], ["needs_input", 1, 2]);
+}
 local.agents = [{ kind: "claude", status: "idle" }];
 for (const row of cases.local) {
   publish({ collectedAt: { agents: epoch - row.age }, agents: [{ workspaceId: id, phase: "waiting" }] });
@@ -515,4 +534,19 @@ for (const row of cases.remote) {
   ] } });
   assert.equal(lead(away)?.status ?? null, row.keep ? "working" : null);
   assert.deepEqual([farLoad().run, farLoad().cap], row.keep ? [1, 2] : [0, 0]);
+}
+// 接続先のボードが A だけを把握していても、cmux が検出した B の Codex を数える
+{
+  const remote = { target: "box", connected: true };
+  const running = { kind: "codex", status: "working" };
+  const a = { id: "A", remote, agents: [{ ...running, surfaceId: "one" }] };
+  const b = { id: "B", remote, agents: [{ ...running, surfaceId: "two" }] };
+  listed = [a, b, anchor];
+  const idle = { agent: "codex", workspaceId: "a", surfaceId: null, phase: "idle" };
+  publish({ remote: { name: "box", up: true, agents: [idle] } });
+  assert.deepEqual([lead(a)?.status, lead(b)?.status, farLoad().run, farLoad().cap], ["idle", "working", 1, 2]);
+
+  // 行に対応しないセッションも 1 回だけ数える
+  publish({ remote: { name: "box", up: true, agents: [idle, { ...idle, workspaceId: null, phase: "busy" }] } });
+  assert.deepEqual([farLoad().run, farLoad().cap], [2, 3]);
 }

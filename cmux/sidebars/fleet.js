@@ -184,6 +184,27 @@ function stuck(w, a, index) {
   return at != null && now() - at > STUCK;
 }
 
+const paneId = (a) => a.surfaceId ? String(a.surfaceId).toLowerCase() : null;
+const isCodex = (a) => a.kind === "codex";
+
+function mergeCodex(rows, native) {
+  if (!rows.length) return native;
+  // ID が一致したペインを先に確定し、残りだけを照合する
+  const boardIds = new Set(rows.map(paneId).filter(Boolean));
+  const rest = native.filter((a) => !boardIds.has(paneId(a)));
+  if (!rest.length) return rows;
+  const nativeIds = new Set(native.map(paneId).filter(Boolean));
+  const missingId = rest.some((a) => !paneId(a));
+  const pending = rows.filter((row) => !paneId(row) || (missingId && !nativeIds.has(paneId(row))));
+  // 片方の ID が無い場合は双方の候補が 1 件ずつのときだけ差し替える
+  if (pending.length === 1) {
+    const candidates = rest.filter((a) => !paneId(a) || !paneId(pending[0]));
+    if (candidates.length === 1) return [...rows, ...rest.filter((a) => a !== candidates[0])];
+  }
+  // 対応が曖昧なときは cmux の各ペインを残す
+  return [...rows.filter((row) => !pending.includes(row)), ...rest];
+}
+
 function agentsOf(w) {
   // 切断中は終了や返事の通知も届かないので、切断前の状態は使わない
   if (remoteOf(w)?.connected === false) return [];
@@ -193,11 +214,14 @@ function agentsOf(w) {
   const board = far ? remoteAgents() : remoteOf(w) ? null : boardAgents();
   if (!board || !w) return native;
   const rows = board.get(w.id.toLowerCase()) ?? [];
-  // Codex は cmux から一覧を取れないマシンもある。ボードで判定できたペインだけを差し替える
-  const covered = (a) => rows.some((row) => row.kind === a.kind &&
-    (!row.surfaceId || !a.surfaceId || String(row.surfaceId).toLowerCase() === String(a.surfaceId).toLowerCase()));
   if (far && rows.length === 0) return native;
-  return [...rows, ...native.filter((a) => (far || a.kind !== "claude") && !covered(a))];
+  const covered = (a) => rows.some((row) => row.kind === a.kind &&
+    (!row.surfaceId || !a.surfaceId || paneId(row) === paneId(a)));
+  return [
+    ...rows.filter((row) => !isCodex(row)),
+    ...mergeCodex(rows.filter(isCodex), native.filter(isCodex)),
+    ...native.filter((a) => !isCodex(a) && (far || a.kind !== "claude") && !covered(a)),
+  ];
 }
 
 // 本人の対応が最も必要な状態のエージェントを 1 つ返す
@@ -360,10 +384,11 @@ function farAgents() {
   const groups = remoteAgents();
   const spaces = list(data.workspaces()).filter(isFar);
   if (!groups) return spaces.flatMap(agentsOf);
-  // 行と一意に対応しないセッションも一覧から一度だけ数える
-  const rows = Array.from(groups.values()).flat();
+  // Codex は行ごとに照合した結果を使い、行に対応しないセッションだけを別に加える
+  const rows = Array.from(groups.values()).flat().filter((row) => !isCodex(row));
   const kinds = new Set(["claude", ...rows.map((row) => row.kind)]);
-  return [...rows, ...spaces.flatMap(agentsOf).filter((a) => !kinds.has(a.kind))];
+  const unassigned = (groups.get(null) ?? []).filter(isCodex);
+  return [...rows, ...unassigned, ...spaces.flatMap(agentsOf).filter((a) => !kinds.has(a.kind))];
 }
 
 // 稼働計をマシンごとに分けるときの目盛りの上限は、そのマシンの全体の数にする
