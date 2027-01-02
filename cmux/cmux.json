@@ -63,6 +63,9 @@
   "notifications": {
     // 通知を出したペインを見ている最中でも音を鳴らす（既定では鳴らない）
     "soundWhenFocused": true,
+    // エージェントの情報が付かない通知（別のマシンの cmux-tui が中継する「Codex finished」など）には soundOverrides が当たらない。
+    // 既定の音を完了の音と同じにして、どのマシンの通知も同じ音で鳴らす
+    "sound": "Ping",
     "soundOverrides": {
       "claude": {
         "turnDone": { "sound": "Ping" },
