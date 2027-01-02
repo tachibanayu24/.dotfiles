@@ -240,11 +240,12 @@ class SidebarFeedTest(unittest.TestCase):
             self.assertEqual(collect().get("remote", {}).get("name"), "box")
 
     def test_agent_counts(self):
-        agents = [{"phase": phase} for phase in ("busy", "ended", "working")]
+        agents = [{"workspaceId": "w", "phase": phase} for phase in ("waiting", "busy", "ended", "working")]
+        expected = [{"workspaceId": "w", "phase": phase} for phase in ("waiting", "busy", "busy")]
         with patch.dict(feed, agent_states=lambda: agents, sh=lambda *args, **kwargs: "",
                         net_rate=lambda: None, docker_usage=lambda **kwargs: None), patch.dict(os.environ):
-            self.assertEqual(feed["probe"]([])["agents"], [{"phase": "busy"}] * 2)
-        self.assertEqual([row["phase"] for row in collect(agent_states=lambda: agents)["agents"]], ["busy", "busy"])
+            self.assertEqual(feed["probe"]([])["agents"], expected)
+        self.assertEqual(collect(agent_states=lambda: agents)["agents"], expected)
 
     def test_remote_directory_changed(self):
         # SSH の応答を待っているあいだに同じワークスペースで別の場所へ移動した

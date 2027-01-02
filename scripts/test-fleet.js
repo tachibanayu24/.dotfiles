@@ -313,6 +313,22 @@ const draw = () => walk(root().node);
 const texts = (nodes) => nodes.flatMap((n) => n.texts);
 const withText = (nodes, text, action) => nodes.filter((n) => n.on[action] && texts(walk({ ...n, menu: undefined })).includes(text));
 groups = [{ id: "g", name: "work", anchorId: "anchor", collapsed: false }];
+// 返事待ちと実行中が混在するときも、見出しは状態ごとにワークスペースを 1 回ずつ、稼働計はセッションごとに数える
+{
+  const { hereLoad, farLoad } = vm.runInContext("({hereLoad, farLoad})", ctx);
+  const local = { id: "m1", group: "g" };
+  const remote = { id: "m2", group: "g", remote: { target: "box", connected: true } };
+  const phases = ["waiting", "busy", "busy"];
+  listed = [{ id: "anchor", group: "g", description: "@sys " + JSON.stringify({
+    at: epoch, agents: phases.map((phase) => ({ workspaceId: local.id, phase })),
+    remote: { name: "box", up: true, agents: phases.map((phase) => ({ workspaceId: null, phase })) },
+  }) }, local, remote];
+  // 接続先の作業ディレクトリが重なると、行には cmux の状態を使う
+  remote.agents = ["working", "working", "needs_input"].map((status) => ({ kind: "claude", status }));
+  assert.deepEqual([hereLoad().run, hereLoad().cap, farLoad().run, farLoad().cap], [2, 3, 2, 3]);
+  assert.deepEqual([lead(local).status, lead(remote).status], ["needs_input", "needs_input"]);
+  assert.deepEqual(texts(draw()).filter((text) => /^[◆▸]\d+$/.test(text)), ["◆2", "▸2"]);
+}
 listed = [
   { id: "a", title: "alpha", color: "#3c4a6f", selected: true, unread: 12, branch: "feat/y", dirty: true, ports: [3000, 3001], tabs: [{}, {}],
     pr: { number: 7, status: "open", url: "https://example.com/7" }, agents: [{ kind: "codex", status: "needs_input", surfaceId: "pane" }] },
@@ -352,6 +368,12 @@ for (const text of ["alpha", "WAIT", "feat/y", "#7", ":3000+", "240%", "8.8G", "
   assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
 }
 assert.ok(!texts(drawn).includes("OFFLINE"));
+// 接続エラーは改行や制御文字を除いて 1 行で表示する
+listed[3].remote.state = "接続失敗\r\n再試行\t不可\0\x1b\x7f\u0085\u2028\u2029";
+assert.ok(texts(draw()).includes("接続失敗 再試行 不可"), "接続エラーに改行や制御文字が残った");
+listed[3].remote.state = "\r\n\0";
+assert.ok(texts(draw()).includes("disconnected"));
+listed[3].remote.state = "lost";
 // 接続先があるときは、稼働計をマシンごとに 1 つずつ並べる。接続先の分は、接続先から収集した数（実行中 1、全体 3）を表示する。
 // 手元の分には、接続先に接続したワークスペースのエージェントを含めない
 // 接続先の Claude Code は収集した数を使い、それ以外のエージェント（Codex など）は、接続したワークスペースの分を加える。
