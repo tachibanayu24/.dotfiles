@@ -99,6 +99,9 @@ assert.equal(fleet().run, 2);
 assert.equal(fleet().cap, 3);
 // 不正な時刻や未来の説明文が、別のアンカーの有効な値を隠さない
 const { sysData } = vm.runInContext("({sysData})", ctx);
+const mark = require("node:child_process").execFileSync("python3",
+  ["-c", 'import runpy; print(runpy.run_path("cmux/sidebar-feed.py")["MARK"], end="")'], { encoding: "utf8" });
+assert.equal(vm.runInContext("SYS_MARK", ctx), mark);
 const candidate = (at) => ({ id: "other", description: "@sys " + JSON.stringify({ at }) });
 for (const at of [undefined, null, "2000", 5600]) {
   listed = [candidate(at), anchor];
@@ -148,6 +151,25 @@ assert.equal(rowLoadColor(9000, MEM_LIMITS, w), LOAD_HIGH);
 assert.notEqual(rowLoadColor(199, CPU_LIMITS, w), LOAD_WARN);
 assert.equal(sizeText(598), "598M");
 assert.equal(sizeText(4276), "4.2G");
+assert.equal(vm.runInContext("RECLAIM_WARN_MIB", ctx), 20 * 1024);
+// 1 列の秒数や警告色を変更しても、履歴は 30 分で、行とメーターの色は一致する
+{
+  const variant = vm.createContext({ ...ctx, sidebar: () => {} });
+  const source = fs.readFileSync("cmux/sidebars/fleet.js", "utf8")
+    .replace(/const BUCKET = \d+;/, "const BUCKET = 10;")
+    .replace(/const LOAD_WARN = .*?;/, 'const LOAD_WARN = "#ffaa00";')
+    .replace(/const LOAD_HIGH = .*?;/, 'const LOAD_HIGH = "#ff0000";');
+  vm.runInContext(source, variant);
+  const { BUCKET, FLEET_KEEP, loadColor, swapColor, chargeColor } =
+    vm.runInContext("({BUCKET, FLEET_KEEP, loadColor, swapColor, chargeColor})", variant);
+  assert.equal(BUCKET * FLEET_KEEP, 30 * 60);
+  for (const [color, warn, high] of [[loadColor, 70, 90], [swapColor, 25, 50], [chargeColor, 30, 15]]) {
+    assert.deepEqual([color(warn), color(high)], ["#ffaa00", "#ff0000"]);
+  }
+}
+const { litCells } = vm.runInContext("({litCells})", ctx);
+assert.deepEqual([null, 0, 0.01, 0.5, 1].map((ratio) => litCells(ratio, 8)), [0, 1, 1, 4, 8]);
+assert.equal(litCells(0.31, 24), 7);
 // 同じ描画中に状態が更新されても、全体の数には各稼働計が読み取った値を使う
 {
   const local = { id, agents: [{ kind: "codex", status: "working" }, { kind: "codex", status: "ended" }] };
@@ -314,7 +336,12 @@ let drawn = draw();
 const meters = ["BAT", "SWP", "CPU", "MEM", "GPU", "DSK", "NET"];
 assert.deepEqual(texts(drawn).filter((text) => meters.includes(text)).slice(0, 12),
   ["BAT", "CPU", "MEM", "GPU", "DSK", "NET", "SWP", "CPU", "MEM", "GPU", "DSK", "NET"], "メーターの並びが期待と異なる");
-for (const text of ["33%", "61%", "26%", "97%", "10%"]) assert.ok(texts(drawn).includes(text), "描画されていない: " + text);
+const meterRows = drawn.filter((n) => n.type === "HStack" && n.children.length === 2
+  && meters.includes(texts(walk(n))[0])).map((n) => texts(walk(n)));
+assert.deepEqual(meterRows, [
+  ["BAT", "50%+", "CPU", "95%"], ["MEM", "75%", "GPU", "33%"], ["DSK", "61%", "NET", "↓2.0M", "↑3k"],
+  ["SWP", "26%", "CPU", "--"], ["MEM", "--", "GPU", "97%"], ["DSK", "10%", "NET", "↓0", "↑0"],
+]);
 // スワップは、物理メモリに対する割合なので、25% から黄、50% から赤にする
 const { swapColor } = vm.runInContext("({swapColor})", ctx);
 // Docker の印は、コンテナを下から 5 個、3 個、1 個積んだ形
